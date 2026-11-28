@@ -6,14 +6,14 @@ Mark M1 "done" only after Mario runs this protocol or explicitly defers it.
 
 ## Production rule
 
-**No schema rollout to the production cloud database until this protocol passed on the development instance AND a full export backup (the app export backup) exists.** Never run it against the production database.
+**No schema rollout to the production cloud database until this protocol passed on the development instance AND a full backup made with Export & backup exists.** Never run it against the production database.
 
 ## Setup
 
 1. **Dedicated development database.** Mario creates it: `npx dexie-cloud create`. Use a throwaway email for the sign-in. Credentials (`dexie-cloud.json`, `dexie-cloud.key`) are never committed (they are git-ignored; check `git status`).
 2. Put its URL in `.env.local` as `VITE_DEXIE_CLOUD_URL` (see `ENVIRONMENT.md`). Never use the production URL.
 3. **Two browser profiles = two devices.** Use two separate Chrome profiles (or two different browsers) so IndexedDB is not shared.
-   - **Device A**: runs the **v1.4.0 build** (old code, no `series` table, no reconciliation). Serve it from a checkout of the v1.4.0 tag on its own port.
+   - **Device A**: runs the **v1.4.0 build** (old code, no `series` table, no reconciliation). Serve it from a checkout of the baseline commit f653776 (app v1.4.0) on its own port.
    - **Device B**: runs the **M1 build** (this branch) on another port.
 4. Both builds point at the same development database and sign in with the same account.
 5. Seed A with legacy data: at least 6 logs across 2 sessions, including a BO3 with 2 games sharing a `seriesId`, and 1 log whose session has been deleted (unresolvable, must stay "unknown version").
@@ -65,7 +65,7 @@ Notes for every scenario: use the browser console (`db`, exposed in dev builds) 
 |---|---|
 | Steps | 1. On B, create a BO3 series (creates the `series` row and its games in one transaction). 2. Reproduce a split arrival: on a third clean M1 profile (or A after upgrading), sync while partially connected, or take the network offline mid-sync with DevTools throttling so the row and the games land in different syncs. If it cannot be forced, record "not reproducible" and rely on the unit test. |
 | Expected detection | `groupIntoSeries` flags the series `inconsistent` while only the row or only some games are present. |
-| Expected handling | Shown as pending / inconsistent, excluded from plan progress and match stats until consistent. Re-evaluated live: the flag clears by itself once both arrive, with no reload. |
+| Expected handling | Shown as pending / inconsistent, excluded from plan progress until consistent. Re-evaluated live: the flag clears by itself once both arrive, with no reload. |
 | Check | Flag present during the gap, gone after the second sync. Final record matches the source device. |
 
 ### S6. Conflicting active sessions

@@ -2,7 +2,7 @@
 
 Contract for every environment variable in Let's Get Serious. `.env.example` (versioned, no values) is the machine-readable list; this file explains it. The two must always list the same variables.
 
-**Today only `VITE_DEXIE_CLOUD_URL` is used.** Every other variable is reserved for M6 (AI review). Missing M6 variables never break `yarn dev`, `yarn test`, `yarn lint` or `yarn build`.
+**Of the contract variables, only `VITE_DEXIE_CLOUD_URL` is used today.** Every other variable in the inventory is reserved for M6 (AI review). Missing M6 variables never break `yarn dev`, `yarn test`, `yarn lint` or `yarn build`.
 
 ## Inventory
 
@@ -28,6 +28,10 @@ No new variable is needed for Meta Intelligence. Limitless Play stays keyless, a
 - Server-only values are read through `process.env` inside Vercel Functions (`/api/*`) and nowhere else. They must never be imported by anything under `src/`.
 - A `VITE_` name is never reused for a private value (no `VITE_OPENAI_API_KEY`, ever).
 - `.env.example` holds names only. Never put real values in it.
+
+## Known legacy exception
+
+`src/services/pokewallet.ts` still reads `import.meta.env.VITE_POKEWALLET_API_KEY` as a fallback before the key saved in Settings (localStorage). This is not part of the contract and violates the `VITE_` rule above: a value set there ships in the browser bundle. **Do not set it in any environment.** Enter the PokeWallet key in Settings instead. Removing the fallback is tracked as a follow-up outside M1.
 
 ## Where the OpenAI key must never live
 
@@ -95,4 +99,4 @@ Vercel does not hot-apply variable edits. Change the value, then redeploy (Dashb
 | AI shows "Not configured" (M6) | `AI_REVIEW_ENABLED` is not `true`, or `OPENAI_API_KEY` / model variables missing in that environment | Set the missing variables in the right scope and redeploy |
 | AI rejects a signed-in user (M6) | User not in `LGS_AI_ALLOWED_USERS`, or `DEXIE_CLOUD_URL` does not match the database the user signed in to | Fix the allowlist or URL |
 | `yarn build` fails over missing env | Should not happen: no variable is required to build | Report it as a bug |
-| Key found in bundle or logs | A secret was put in a `VITE_` variable or logged | Revoke and rotate immediately, then remove the cause |
+| Key found in bundle or logs | A secret was put in a `VITE_` variable (for example `VITE_POKEWALLET_API_KEY`, see Known legacy exception) or logged | Revoke and rotate immediately, then remove the cause |
