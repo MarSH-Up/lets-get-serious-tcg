@@ -1,0 +1,1825 @@
+[
+  {
+    "name": "player-01",
+    "country": null,
+    "decklist": {
+      "pokemon": [
+        {
+          "count": 4,
+          "set": "PRE",
+          "number": "35",
+          "name": "Duskull"
+        },
+        {
+          "count": 3,
+          "set": "PRE",
+          "number": "36",
+          "name": "Dusclops"
+        },
+        {
+          "count": 4,
+          "set": "PRE",
+          "number": "37",
+          "name": "Dusknoir"
+        },
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "104",
+          "name": "Mega Kangaskhan ex"
+        },
+        {
+          "count": 3,
+          "set": "DLR",
+          "number": "88",
+          "name": "Talonflame ex"
+        },
+        {
+          "count": 2,
+          "set": "SSP",
+          "number": "76",
+          "name": "Latias ex"
+        },
+        {
+          "count": 2,
+          "set": "POR",
+          "number": "62",
+          "name": "Meowth ex"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "142",
+          "name": "Fezandipiti ex"
+        },
+        {
+          "count": 1,
+          "set": "TWM",
+          "number": "141",
+          "name": "Bloodmoon Ursaluna ex"
+        }
+      ],
+      "trainer": [
+        {
+          "count": 3,
+          "set": "WHT",
+          "number": "84",
+          "name": "Hilda"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "119",
+          "name": "Lillie's Determination"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "114",
+          "name": "Boss's Orders"
+        },
+        {
+          "count": 2,
+          "set": "JTG",
+          "number": "143",
+          "name": "Black Belt's Training"
+        },
+        {
+          "count": 1,
+          "set": "POR",
+          "number": "76",
+          "name": "Judge"
+        },
+        {
+          "count": 1,
+          "set": "PFL",
+          "number": "87",
+          "name": "Dawn"
+        },
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "131",
+          "name": "Ultra Ball"
+        },
+        {
+          "count": 3,
+          "set": "SSP",
+          "number": "175",
+          "name": "Dusk Ball"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "125",
+          "name": "Rare Candy"
+        },
+        {
+          "count": 2,
+          "set": "TEF",
+          "number": "144",
+          "name": "Buddy-Buddy Poffin"
+        },
+        {
+          "count": 2,
+          "set": "CRI",
+          "number": "82",
+          "name": "Special Red Card"
+        },
+        {
+          "count": 1,
+          "set": "MEG",
+          "number": "130",
+          "name": "Switch"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "196",
+          "name": "Night Stretcher"
+        },
+        {
+          "count": 2,
+          "set": "SSP",
+          "number": "177",
+          "name": "Gravity Mountain"
+        }
+      ],
+      "energy": [
+        {
+          "count": 4,
+          "set": "WHT",
+          "number": "86",
+          "name": "Ignition Energy"
+        },
+        {
+          "count": 1,
+          "set": "TEF",
+          "number": "162",
+          "name": "Neo Upper Energy"
+        }
+      ]
+    },
+    "deck": {
+      "id": "talonflame-dusknoir",
+      "name": "Talonflame Dusknoir",
+      "icons": [
+        "talonflame",
+        "dusknoir"
+      ]
+    },
+    "placing": 1,
+    "player": "player-01",
+    "record": {
+      "wins": 5,
+      "losses": 1,
+      "ties": 0
+    },
+    "drop": null
+  },
+  {
+    "name": "player-02",
+    "country": "MY",
+    "decklist": {
+      "pokemon": [
+        {
+          "count": 4,
+          "set": "PBL",
+          "number": "5",
+          "name": "Poltchageist"
+        },
+        {
+          "count": 3,
+          "set": "PBL",
+          "number": "6",
+          "name": "Sinistcha"
+        },
+        {
+          "count": 4,
+          "set": "PBL",
+          "number": "39",
+          "name": "Dhelmise"
+        },
+        {
+          "count": 3,
+          "set": "JTG",
+          "number": "120",
+          "name": "Dunsparce"
+        },
+        {
+          "count": 2,
+          "set": "TEF",
+          "number": "129",
+          "name": "Dudunsparce"
+        },
+        {
+          "count": 1,
+          "set": "JTG",
+          "number": "121",
+          "name": "Dudunsparce ex"
+        },
+        {
+          "count": 2,
+          "set": "PBL",
+          "number": "33",
+          "name": "Shuppet"
+        },
+        {
+          "count": 3,
+          "set": "PBL",
+          "number": "34",
+          "name": "Banette"
+        },
+        {
+          "count": 1,
+          "set": "TWM",
+          "number": "141",
+          "name": "Bloodmoon Ursaluna ex"
+        },
+        {
+          "count": 1,
+          "set": "SSP",
+          "number": "76",
+          "name": "Latias ex"
+        },
+        {
+          "count": 1,
+          "set": "JTG",
+          "number": "56",
+          "name": "Lillie's Clefairy ex"
+        }
+      ],
+      "trainer": [
+        {
+          "count": 4,
+          "set": "PBL",
+          "number": "78",
+          "name": "Gwynn"
+        },
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "119",
+          "name": "Lillie's Determination"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "114",
+          "name": "Boss's Orders"
+        },
+        {
+          "count": 2,
+          "set": "TEF",
+          "number": "147",
+          "name": "Explorer's Guidance"
+        },
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "131",
+          "name": "Ultra Ball"
+        },
+        {
+          "count": 4,
+          "set": "POR",
+          "number": "81",
+          "name": "Poké Pad"
+        },
+        {
+          "count": 3,
+          "set": "ASC",
+          "number": "196",
+          "name": "Night Stretcher"
+        },
+        {
+          "count": 1,
+          "set": "CRI",
+          "number": "82",
+          "name": "Special Red Card"
+        },
+        {
+          "count": 3,
+          "set": "CRI",
+          "number": "80",
+          "name": "Prism Tower"
+        }
+      ],
+      "energy": [
+        {
+          "count": 4,
+          "set": "POR",
+          "number": "88",
+          "name": "Telepathic Psychic Energy"
+        },
+        {
+          "count": 2,
+          "set": "MEE",
+          "number": "13",
+          "name": "Psychic Energy"
+        },
+        {
+          "count": 1,
+          "set": "TWM",
+          "number": "167",
+          "name": "Legacy Energy"
+        }
+      ]
+    },
+    "deck": {
+      "id": "dhelmise-pbl",
+      "name": "Dhelmise",
+      "icons": [
+        "dhelmise",
+        "banette"
+      ]
+    },
+    "placing": 2,
+    "player": "player-02",
+    "record": {
+      "wins": 5,
+      "losses": 1,
+      "ties": 0
+    },
+    "drop": null
+  },
+  {
+    "name": "player-03",
+    "country": "MY",
+    "decklist": {
+      "pokemon": [
+        {
+          "count": 4,
+          "set": "JTG",
+          "number": "97",
+          "name": "N's Zorua"
+        },
+        {
+          "count": 4,
+          "set": "JTG",
+          "number": "98",
+          "name": "N's Zoroark ex"
+        },
+        {
+          "count": 2,
+          "set": "TWM",
+          "number": "95",
+          "name": "Munkidori"
+        },
+        {
+          "count": 2,
+          "set": "ASC",
+          "number": "155",
+          "name": "N's Zekrom"
+        },
+        {
+          "count": 1,
+          "set": "JTG",
+          "number": "96",
+          "name": "N's Purrloin"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "16",
+          "name": "Budew"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "142",
+          "name": "Fezandipiti ex"
+        },
+        {
+          "count": 1,
+          "set": "SFA",
+          "number": "39",
+          "name": "Pecharunt ex"
+        },
+        {
+          "count": 1,
+          "set": "MEG",
+          "number": "88",
+          "name": "Yveltal"
+        },
+        {
+          "count": 1,
+          "set": "JTG",
+          "number": "116",
+          "name": "N's Reshiram"
+        }
+      ],
+      "trainer": [
+        {
+          "count": 3,
+          "set": "SSP",
+          "number": "170",
+          "name": "Cyrano"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "119",
+          "name": "Lillie's Determination"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "114",
+          "name": "Boss's Orders"
+        },
+        {
+          "count": 2,
+          "set": "POR",
+          "number": "76",
+          "name": "Judge"
+        },
+        {
+          "count": 1,
+          "set": "JTG",
+          "number": "143",
+          "name": "Black Belt's Training"
+        },
+        {
+          "count": 1,
+          "set": "PRE",
+          "number": "112",
+          "name": "Janine's Secret Art"
+        },
+        {
+          "count": 4,
+          "set": "TEF",
+          "number": "144",
+          "name": "Buddy-Buddy Poffin"
+        },
+        {
+          "count": 3,
+          "set": "JTG",
+          "number": "153",
+          "name": "N's PP Up"
+        },
+        {
+          "count": 2,
+          "set": "POR",
+          "number": "81",
+          "name": "Poké Pad"
+        },
+        {
+          "count": 2,
+          "set": "ASC",
+          "number": "196",
+          "name": "Night Stretcher"
+        },
+        {
+          "count": 1,
+          "set": "TWM",
+          "number": "163",
+          "name": "Secret Box"
+        },
+        {
+          "count": 1,
+          "set": "CRI",
+          "number": "82",
+          "name": "Special Red Card"
+        },
+        {
+          "count": 1,
+          "set": "MEG",
+          "number": "131",
+          "name": "Ultra Ball"
+        },
+        {
+          "count": 2,
+          "set": "PRE",
+          "number": "95",
+          "name": "Binding Mochi"
+        },
+        {
+          "count": 1,
+          "set": "DLR",
+          "number": "91",
+          "name": "Custom Vest"
+        },
+        {
+          "count": 2,
+          "set": "DRI",
+          "number": "180",
+          "name": "Team Rocket's Watchtower"
+        },
+        {
+          "count": 1,
+          "set": "JTG",
+          "number": "152",
+          "name": "N's Castle"
+        },
+        {
+          "count": 1,
+          "set": "SSP",
+          "number": "177",
+          "name": "Gravity Mountain"
+        }
+      ],
+      "energy": [
+        {
+          "count": 8,
+          "set": "MEE",
+          "number": "15",
+          "name": "Darkness Energy"
+        }
+      ]
+    },
+    "deck": {
+      "id": "n-zoroark",
+      "name": "N's Zoroark",
+      "icons": [
+        "zoroark"
+      ]
+    },
+    "placing": 3,
+    "player": "player-03",
+    "record": {
+      "wins": 5,
+      "losses": 1,
+      "ties": 0
+    },
+    "drop": null
+  },
+  {
+    "name": "player-04",
+    "country": "SE",
+    "decklist": {
+      "pokemon": [
+        {
+          "count": 4,
+          "set": "TWM",
+          "number": "128",
+          "name": "Dreepy"
+        },
+        {
+          "count": 4,
+          "set": "TWM",
+          "number": "129",
+          "name": "Drakloak"
+        },
+        {
+          "count": 3,
+          "set": "TWM",
+          "number": "130",
+          "name": "Dragapult ex"
+        },
+        {
+          "count": 2,
+          "set": "TWM",
+          "number": "95",
+          "name": "Munkidori"
+        },
+        {
+          "count": 2,
+          "set": "ASC",
+          "number": "16",
+          "name": "Budew"
+        },
+        {
+          "count": 1,
+          "set": "TEF",
+          "number": "128",
+          "name": "Dunsparce"
+        },
+        {
+          "count": 1,
+          "set": "TEF",
+          "number": "129",
+          "name": "Dudunsparce"
+        },
+        {
+          "count": 1,
+          "set": "POR",
+          "number": "62",
+          "name": "Meowth ex"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "142",
+          "name": "Fezandipiti ex"
+        }
+      ],
+      "trainer": [
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "119",
+          "name": "Lillie's Determination"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "114",
+          "name": "Boss's Orders"
+        },
+        {
+          "count": 2,
+          "set": "SCR",
+          "number": "133",
+          "name": "Crispin"
+        },
+        {
+          "count": 1,
+          "set": "POR",
+          "number": "76",
+          "name": "Judge"
+        },
+        {
+          "count": 1,
+          "set": "POR",
+          "number": "84",
+          "name": "Rosa's Encouragement"
+        },
+        {
+          "count": 4,
+          "set": "TEF",
+          "number": "144",
+          "name": "Buddy-Buddy Poffin"
+        },
+        {
+          "count": 4,
+          "set": "POR",
+          "number": "71",
+          "name": "Crushing Hammer"
+        },
+        {
+          "count": 4,
+          "set": "POR",
+          "number": "81",
+          "name": "Poké Pad"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "131",
+          "name": "Ultra Ball"
+        },
+        {
+          "count": 3,
+          "set": "ASC",
+          "number": "196",
+          "name": "Night Stretcher"
+        },
+        {
+          "count": 1,
+          "set": "TWM",
+          "number": "165",
+          "name": "Unfair Stamp"
+        },
+        {
+          "count": 2,
+          "set": "MEG",
+          "number": "127",
+          "name": "Risky Ruins"
+        }
+      ],
+      "energy": [
+        {
+          "count": 3,
+          "set": "MEE",
+          "number": "10",
+          "name": "Fire Energy"
+        },
+        {
+          "count": 3,
+          "set": "MEE",
+          "number": "15",
+          "name": "Darkness Energy"
+        },
+        {
+          "count": 3,
+          "set": "MEE",
+          "number": "13",
+          "name": "Psychic Energy"
+        }
+      ]
+    },
+    "deck": {
+      "id": "dragapult-ex",
+      "name": "Dragapult",
+      "icons": [
+        "dragapult"
+      ]
+    },
+    "placing": 4,
+    "player": "player-04",
+    "record": {
+      "wins": 5,
+      "losses": 1,
+      "ties": 0
+    },
+    "drop": null
+  },
+  {
+    "name": "player-05",
+    "country": "ID",
+    "decklist": {
+      "pokemon": [
+        {
+          "count": 4,
+          "set": "JTG",
+          "number": "97",
+          "name": "N's Zorua"
+        },
+        {
+          "count": 4,
+          "set": "JTG",
+          "number": "98",
+          "name": "N's Zoroark ex"
+        },
+        {
+          "count": 2,
+          "set": "TWM",
+          "number": "95",
+          "name": "Munkidori"
+        },
+        {
+          "count": 2,
+          "set": "SFA",
+          "number": "39",
+          "name": "Pecharunt ex"
+        },
+        {
+          "count": 2,
+          "set": "ASC",
+          "number": "155",
+          "name": "N's Zekrom"
+        },
+        {
+          "count": 1,
+          "set": "POR",
+          "number": "62",
+          "name": "Meowth ex"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "142",
+          "name": "Fezandipiti ex"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "16",
+          "name": "Budew"
+        }
+      ],
+      "trainer": [
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "119",
+          "name": "Lillie's Determination"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "114",
+          "name": "Boss's Orders"
+        },
+        {
+          "count": 2,
+          "set": "POR",
+          "number": "76",
+          "name": "Judge"
+        },
+        {
+          "count": 1,
+          "set": "SSP",
+          "number": "170",
+          "name": "Cyrano"
+        },
+        {
+          "count": 1,
+          "set": "JTG",
+          "number": "143",
+          "name": "Black Belt's Training"
+        },
+        {
+          "count": 4,
+          "set": "TEF",
+          "number": "144",
+          "name": "Buddy-Buddy Poffin"
+        },
+        {
+          "count": 4,
+          "set": "JTG",
+          "number": "153",
+          "name": "N's PP Up"
+        },
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "131",
+          "name": "Ultra Ball"
+        },
+        {
+          "count": 2,
+          "set": "POR",
+          "number": "81",
+          "name": "Poké Pad"
+        },
+        {
+          "count": 2,
+          "set": "ASC",
+          "number": "196",
+          "name": "Night Stretcher"
+        },
+        {
+          "count": 1,
+          "set": "CRI",
+          "number": "82",
+          "name": "Special Red Card"
+        },
+        {
+          "count": 1,
+          "set": "TWM",
+          "number": "163",
+          "name": "Secret Box"
+        },
+        {
+          "count": 2,
+          "set": "PRE",
+          "number": "95",
+          "name": "Binding Mochi"
+        },
+        {
+          "count": 2,
+          "set": "DRI",
+          "number": "180",
+          "name": "Team Rocket's Watchtower"
+        },
+        {
+          "count": 1,
+          "set": "SSP",
+          "number": "177",
+          "name": "Gravity Mountain"
+        },
+        {
+          "count": 1,
+          "set": "JTG",
+          "number": "152",
+          "name": "N's Castle"
+        }
+      ],
+      "energy": [
+        {
+          "count": 8,
+          "set": "MEE",
+          "number": "15",
+          "name": "Darkness Energy"
+        }
+      ]
+    },
+    "deck": {
+      "id": "n-zoroark",
+      "name": "N's Zoroark",
+      "icons": [
+        "zoroark"
+      ]
+    },
+    "placing": null,
+    "player": "player-05",
+    "record": {
+      "wins": 0,
+      "losses": 3,
+      "ties": 0
+    },
+    "drop": 3
+  },
+  {
+    "name": "player-06",
+    "country": "NL",
+    "decklist": {
+      "pokemon": [
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "76",
+          "name": "Riolu"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "77",
+          "name": "Mega Lucario ex"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "75",
+          "name": "Solrock"
+        },
+        {
+          "count": 2,
+          "set": "MEG",
+          "number": "72",
+          "name": "Makuhita"
+        },
+        {
+          "count": 2,
+          "set": "MEG",
+          "number": "73",
+          "name": "Hariyama"
+        },
+        {
+          "count": 2,
+          "set": "MEG",
+          "number": "74",
+          "name": "Lunatone"
+        },
+        {
+          "count": 1,
+          "set": "POR",
+          "number": "62",
+          "name": "Meowth ex"
+        }
+      ],
+      "trainer": [
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "119",
+          "name": "Lillie's Determination"
+        },
+        {
+          "count": 2,
+          "set": "MEG",
+          "number": "132",
+          "name": "Wally's Compassion"
+        },
+        {
+          "count": 2,
+          "set": "POR",
+          "number": "76",
+          "name": "Judge"
+        },
+        {
+          "count": 2,
+          "set": "MEG",
+          "number": "114",
+          "name": "Boss's Orders"
+        },
+        {
+          "count": 4,
+          "set": "POR",
+          "number": "81",
+          "name": "Poké Pad"
+        },
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "116",
+          "name": "Fighting Gong"
+        },
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "124",
+          "name": "Premium Power Pro"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "131",
+          "name": "Ultra Ball"
+        },
+        {
+          "count": 2,
+          "set": "MEG",
+          "number": "130",
+          "name": "Switch"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "181",
+          "name": "Air Balloon"
+        },
+        {
+          "count": 1,
+          "set": "TEF",
+          "number": "154",
+          "name": "Maximum Belt"
+        },
+        {
+          "count": 1,
+          "set": "SSP",
+          "number": "177",
+          "name": "Gravity Mountain"
+        },
+        {
+          "count": 1,
+          "set": "PFL",
+          "number": "85",
+          "name": "Battle Cage"
+        }
+      ],
+      "energy": [
+        {
+          "count": 11,
+          "set": "MEE",
+          "number": "14",
+          "name": "Fighting Energy"
+        },
+        {
+          "count": 1,
+          "set": "POR",
+          "number": "87",
+          "name": "Rocky Fighting Energy"
+        }
+      ]
+    },
+    "deck": {
+      "id": "lucario-hariyama",
+      "name": "Lucario Hariyama",
+      "icons": [
+        "lucario-mega",
+        "hariyama"
+      ]
+    },
+    "placing": null,
+    "player": "player-06",
+    "record": {
+      "wins": 1,
+      "losses": 2,
+      "ties": 0
+    },
+    "drop": 3
+  },
+  {
+    "name": "player-07",
+    "country": "CO",
+    "decklist": {
+      "pokemon": [
+        {
+          "count": 4,
+          "set": "PRE",
+          "number": "35",
+          "name": "Duskull"
+        },
+        {
+          "count": 3,
+          "set": "PRE",
+          "number": "36",
+          "name": "Dusclops"
+        },
+        {
+          "count": 3,
+          "set": "PRE",
+          "number": "37",
+          "name": "Dusknoir"
+        },
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "104",
+          "name": "Mega Kangaskhan ex"
+        },
+        {
+          "count": 3,
+          "set": "DLR",
+          "number": "88",
+          "name": "Talonflame ex"
+        },
+        {
+          "count": 2,
+          "set": "SSP",
+          "number": "76",
+          "name": "Latias ex"
+        },
+        {
+          "count": 2,
+          "set": "POR",
+          "number": "62",
+          "name": "Meowth ex"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "142",
+          "name": "Fezandipiti ex"
+        },
+        {
+          "count": 1,
+          "set": "TWM",
+          "number": "141",
+          "name": "Bloodmoon Ursaluna ex"
+        }
+      ],
+      "trainer": [
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "119",
+          "name": "Lillie's Determination"
+        },
+        {
+          "count": 3,
+          "set": "WHT",
+          "number": "84",
+          "name": "Hilda"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "114",
+          "name": "Boss's Orders"
+        },
+        {
+          "count": 2,
+          "set": "JTG",
+          "number": "143",
+          "name": "Black Belt's Training"
+        },
+        {
+          "count": 1,
+          "set": "POR",
+          "number": "76",
+          "name": "Judge"
+        },
+        {
+          "count": 1,
+          "set": "PFL",
+          "number": "87",
+          "name": "Dawn"
+        },
+        {
+          "count": 4,
+          "set": "SSP",
+          "number": "175",
+          "name": "Dusk Ball"
+        },
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "131",
+          "name": "Ultra Ball"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "125",
+          "name": "Rare Candy"
+        },
+        {
+          "count": 2,
+          "set": "TEF",
+          "number": "144",
+          "name": "Buddy-Buddy Poffin"
+        },
+        {
+          "count": 2,
+          "set": "CRI",
+          "number": "82",
+          "name": "Special Red Card"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "196",
+          "name": "Night Stretcher"
+        },
+        {
+          "count": 1,
+          "set": "MEG",
+          "number": "130",
+          "name": "Switch"
+        },
+        {
+          "count": 2,
+          "set": "TWM",
+          "number": "153",
+          "name": "Jamming Tower"
+        }
+      ],
+      "energy": [
+        {
+          "count": 4,
+          "set": "WHT",
+          "number": "86",
+          "name": "Ignition Energy"
+        },
+        {
+          "count": 1,
+          "set": "TEF",
+          "number": "162",
+          "name": "Neo Upper Energy"
+        }
+      ]
+    },
+    "deck": {
+      "id": "talonflame-dusknoir",
+      "name": "Talonflame Dusknoir",
+      "icons": [
+        "talonflame",
+        "dusknoir"
+      ]
+    },
+    "placing": null,
+    "player": "player-07",
+    "record": {
+      "wins": 1,
+      "losses": 2,
+      "ties": 1
+    },
+    "drop": 4
+  },
+  {
+    "name": "player-08",
+    "country": "NZ",
+    "decklist": {
+      "pokemon": [
+        {
+          "count": 2,
+          "set": "CRI",
+          "number": "11",
+          "name": "Fennekin"
+        },
+        {
+          "count": 1,
+          "set": "CRI",
+          "number": "12",
+          "name": "Braixen"
+        },
+        {
+          "count": 2,
+          "set": "PBL",
+          "number": "8",
+          "name": "Mega Delphox ex"
+        },
+        {
+          "count": 2,
+          "set": "JTG",
+          "number": "77",
+          "name": "Swinub"
+        },
+        {
+          "count": 1,
+          "set": "JTG",
+          "number": "78",
+          "name": "Piloswine"
+        },
+        {
+          "count": 2,
+          "set": "JTG",
+          "number": "79",
+          "name": "Mamoswine ex"
+        },
+        {
+          "count": 2,
+          "set": "PBL",
+          "number": "66",
+          "name": "Pikipek"
+        },
+        {
+          "count": 1,
+          "set": "PBL",
+          "number": "67",
+          "name": "Trumbeak"
+        },
+        {
+          "count": 3,
+          "set": "PBL",
+          "number": "68",
+          "name": "Toucannon"
+        },
+        {
+          "count": 2,
+          "set": "TWM",
+          "number": "33",
+          "name": "Infernape"
+        },
+        {
+          "count": 2,
+          "set": "TWM",
+          "number": "112",
+          "name": "Cornerstone Mask Ogerpon ex"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "142",
+          "name": "Fezandipiti ex"
+        }
+      ],
+      "trainer": [
+        {
+          "count": 4,
+          "set": "WHT",
+          "number": "84",
+          "name": "Hilda"
+        },
+        {
+          "count": 3,
+          "set": "TEF",
+          "number": "145",
+          "name": "Ciphermaniac's Codebreaking"
+        },
+        {
+          "count": 2,
+          "set": "MEG",
+          "number": "119",
+          "name": "Lillie's Determination"
+        },
+        {
+          "count": 2,
+          "set": "MEG",
+          "number": "114",
+          "name": "Boss's Orders"
+        },
+        {
+          "count": 1,
+          "set": "POR",
+          "number": "76",
+          "name": "Judge"
+        },
+        {
+          "count": 3,
+          "set": "POR",
+          "number": "81",
+          "name": "Poké Pad"
+        },
+        {
+          "count": 2,
+          "set": "MEG",
+          "number": "125",
+          "name": "Rare Candy"
+        },
+        {
+          "count": 2,
+          "set": "MEG",
+          "number": "131",
+          "name": "Ultra Ball"
+        },
+        {
+          "count": 2,
+          "set": "TEF",
+          "number": "144",
+          "name": "Buddy-Buddy Poffin"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "196",
+          "name": "Night Stretcher"
+        },
+        {
+          "count": 1,
+          "set": "MEG",
+          "number": "116",
+          "name": "Fighting Gong"
+        },
+        {
+          "count": 1,
+          "set": "MEG",
+          "number": "130",
+          "name": "Switch"
+        },
+        {
+          "count": 1,
+          "set": "TEF",
+          "number": "157",
+          "name": "Prime Catcher"
+        },
+        {
+          "count": 1,
+          "set": "CRI",
+          "number": "82",
+          "name": "Special Red Card"
+        },
+        {
+          "count": 1,
+          "set": "DRI",
+          "number": "168",
+          "name": "Sacred Ash"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "181",
+          "name": "Air Balloon"
+        },
+        {
+          "count": 2,
+          "set": "SFA",
+          "number": "54",
+          "name": "Academy at Night"
+        },
+        {
+          "count": 1,
+          "set": "SCR",
+          "number": "131",
+          "name": "Area Zero Underdepths"
+        }
+      ],
+      "energy": [
+        {
+          "count": 4,
+          "set": "MEE",
+          "number": "14",
+          "name": "Fighting Energy"
+        },
+        {
+          "count": 4,
+          "set": "MEE",
+          "number": "10",
+          "name": "Fire Energy"
+        }
+      ]
+    },
+    "deck": {
+      "id": "toucannon-pbl",
+      "name": "Toucannon",
+      "icons": [
+        "toucannon"
+      ]
+    },
+    "placing": null,
+    "player": "player-08",
+    "record": {
+      "wins": 0,
+      "losses": 2,
+      "ties": 1
+    },
+    "drop": 3
+  },
+  {
+    "name": "player-09",
+    "country": null,
+    "decklist": {
+      "pokemon": [
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "54",
+          "name": "Abra"
+        },
+        {
+          "count": 1,
+          "set": "TWM",
+          "number": "80",
+          "name": "Abra"
+        },
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "55",
+          "name": "Kadabra"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "56",
+          "name": "Alakazam"
+        },
+        {
+          "count": 3,
+          "set": "JTG",
+          "number": "120",
+          "name": "Dunsparce"
+        },
+        {
+          "count": 2,
+          "set": "TEF",
+          "number": "129",
+          "name": "Dudunsparce"
+        },
+        {
+          "count": 2,
+          "set": "JTG",
+          "number": "56",
+          "name": "Lillie's Clefairy ex"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "142",
+          "name": "Fezandipiti ex"
+        },
+        {
+          "count": 1,
+          "set": "DRI",
+          "number": "10",
+          "name": "Shaymin"
+        },
+        {
+          "count": 1,
+          "set": "SFA",
+          "number": "40",
+          "name": "Genesect"
+        }
+      ],
+      "trainer": [
+        {
+          "count": 4,
+          "set": "PFL",
+          "number": "87",
+          "name": "Dawn"
+        },
+        {
+          "count": 4,
+          "set": "WHT",
+          "number": "84",
+          "name": "Hilda"
+        },
+        {
+          "count": 2,
+          "set": "MEG",
+          "number": "114",
+          "name": "Boss's Orders"
+        },
+        {
+          "count": 4,
+          "set": "TEF",
+          "number": "144",
+          "name": "Buddy-Buddy Poffin"
+        },
+        {
+          "count": 4,
+          "set": "POR",
+          "number": "81",
+          "name": "Poké Pad"
+        },
+        {
+          "count": 2,
+          "set": "MEG",
+          "number": "125",
+          "name": "Rare Candy"
+        },
+        {
+          "count": 2,
+          "set": "PFL",
+          "number": "94",
+          "name": "Wondrous Patch"
+        },
+        {
+          "count": 1,
+          "set": "CRI",
+          "number": "82",
+          "name": "Special Red Card"
+        },
+        {
+          "count": 1,
+          "set": "DRI",
+          "number": "168",
+          "name": "Sacred Ash"
+        },
+        {
+          "count": 2,
+          "set": "JTG",
+          "number": "151",
+          "name": "Lillie's Pearl"
+        },
+        {
+          "count": 1,
+          "set": "TWM",
+          "number": "158",
+          "name": "Lucky Helmet"
+        },
+        {
+          "count": 4,
+          "set": "PFL",
+          "number": "85",
+          "name": "Battle Cage"
+        }
+      ],
+      "energy": [
+        {
+          "count": 4,
+          "set": "POR",
+          "number": "88",
+          "name": "Telepathic Psychic Energy"
+        },
+        {
+          "count": 2,
+          "set": "MEE",
+          "number": "13",
+          "name": "Psychic Energy"
+        },
+        {
+          "count": 1,
+          "set": "TEF",
+          "number": "161",
+          "name": "Mist Energy"
+        },
+        {
+          "count": 1,
+          "set": "SSP",
+          "number": "191",
+          "name": "Enriching Energy"
+        }
+      ]
+    },
+    "deck": {
+      "id": "alakazam-dudunsparce",
+      "name": "Alakazam Dudunsparce",
+      "icons": [
+        "alakazam",
+        "dudunsparce"
+      ]
+    },
+    "placing": null,
+    "player": "player-09",
+    "record": {
+      "wins": 0,
+      "losses": 1,
+      "ties": 0
+    },
+    "drop": 1
+  },
+  {
+    "name": "player-10",
+    "country": "US",
+    "decklist": {
+      "pokemon": [
+        {
+          "count": 3,
+          "set": "SCR",
+          "number": "57",
+          "name": "Slowpoke"
+        },
+        {
+          "count": 3,
+          "set": "SCR",
+          "number": "58",
+          "name": "Slowking"
+        },
+        {
+          "count": 3,
+          "set": "MEG",
+          "number": "104",
+          "name": "Mega Kangaskhan ex"
+        },
+        {
+          "count": 2,
+          "set": "SSP",
+          "number": "76",
+          "name": "Latias ex"
+        },
+        {
+          "count": 2,
+          "set": "SFA",
+          "number": "47",
+          "name": "Kyurem"
+        },
+        {
+          "count": 1,
+          "set": "CRI",
+          "number": "61",
+          "name": "Metagross"
+        },
+        {
+          "count": 1,
+          "set": "PFL",
+          "number": "34",
+          "name": "Pawmot"
+        },
+        {
+          "count": 1,
+          "set": "DLR",
+          "number": "45",
+          "name": "Giratina"
+        },
+        {
+          "count": 1,
+          "set": "TWM",
+          "number": "95",
+          "name": "Munkidori"
+        },
+        {
+          "count": 1,
+          "set": "POR",
+          "number": "62",
+          "name": "Meowth ex"
+        },
+        {
+          "count": 1,
+          "set": "JTG",
+          "number": "56",
+          "name": "Lillie's Clefairy ex"
+        },
+        {
+          "count": 1,
+          "set": "ASC",
+          "number": "142",
+          "name": "Fezandipiti ex"
+        },
+        {
+          "count": 1,
+          "set": "30C",
+          "number": "66",
+          "name": "Mew ex"
+        }
+      ],
+      "trainer": [
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "119",
+          "name": "Lillie's Determination"
+        },
+        {
+          "count": 3,
+          "set": "TEF",
+          "number": "145",
+          "name": "Ciphermaniac's Codebreaking"
+        },
+        {
+          "count": 1,
+          "set": "SCR",
+          "number": "133",
+          "name": "Crispin"
+        },
+        {
+          "count": 4,
+          "set": "MEG",
+          "number": "131",
+          "name": "Ultra Ball"
+        },
+        {
+          "count": 4,
+          "set": "POR",
+          "number": "81",
+          "name": "Poké Pad"
+        },
+        {
+          "count": 3,
+          "set": "PFL",
+          "number": "94",
+          "name": "Wondrous Patch"
+        },
+        {
+          "count": 3,
+          "set": "ASC",
+          "number": "196",
+          "name": "Night Stretcher"
+        },
+        {
+          "count": 1,
+          "set": "MEG",
+          "number": "130",
+          "name": "Switch"
+        },
+        {
+          "count": 1,
+          "set": "TWM",
+          "number": "163",
+          "name": "Secret Box"
+        },
+        {
+          "count": 1,
+          "set": "TWM",
+          "number": "158",
+          "name": "Lucky Helmet"
+        },
+        {
+          "count": 4,
+          "set": "SFA",
+          "number": "54",
+          "name": "Academy at Night"
+        }
+      ],
+      "energy": [
+        {
+          "count": 4,
+          "set": "POR",
+          "number": "88",
+          "name": "Telepathic Psychic Energy"
+        },
+        {
+          "count": 4,
+          "set": "MEE",
+          "number": "13",
+          "name": "Psychic Energy"
+        },
+        {
+          "count": 2,
+          "set": "MEE",
+          "number": "15",
+          "name": "Darkness Energy"
+        }
+      ]
+    },
+    "deck": {
+      "id": "slowking-scr",
+      "name": "Slowking",
+      "icons": [
+        "slowking"
+      ]
+    },
+    "placing": null,
+    "player": "player-10",
+    "record": {
+      "wins": 0,
+      "losses": 2,
+      "ties": 0
+    },
+    "drop": 2
+  }
+]

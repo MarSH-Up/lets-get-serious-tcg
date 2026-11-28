@@ -1,0 +1,25 @@
+{
+  "id": "6b09cc81ada8eea1c94d4083",
+  "game": "PTCG",
+  "format": "STANDARD",
+  "name": "Saturday's Random Tourney (Open)",
+  "date": "2026-11-28T14:00:00.000Z",
+  "players": 52,
+  "organizer": {
+    "id": 1216,
+    "name": "Shiny Eevee Tourneys"
+  },
+  "platform": "PTCGL",
+  "decklists": true,
+  "multideck": false,
+  "isPublic": true,
+  "isOnline": true,
+  "phases": [
+    {
+      "phase": 1,
+      "type": "SWISS",
+      "rounds": 6,
+      "mode": "BO1"
+    }
+  ]
+}
