@@ -5,13 +5,18 @@ import { MemoryRouter } from 'react-router-dom'
 import { toast } from 'sonner'
 import MatchHistory from './MatchHistory'
 import type { MatchLog } from '../types'
+import { UndoConflictError, type Mutation } from '../db/seriesRepo'
 
-const deleteSeries = vi.fn().mockResolvedValue([{ id: 'g1' }, { id: 'g2' }, { id: 'g3' }])
-const restoreMatches = vi.fn()
+const mutation = {
+  before: { seriesId: 'bo3', row: null, games: [{ id: 'g1' }, { id: 'g2' }, { id: 'g3' }] },
+  after: { seriesId: 'bo3', row: null, games: [] },
+} as unknown as Mutation
+const deleteSeries = vi.fn().mockResolvedValue(mutation)
+const undo = vi.fn().mockResolvedValue(undefined)
 
 let seeded: MatchLog[] = []
 vi.mock('../hooks/useMatches', () => ({
-  useMatches: () => ({ matches: seeded, loading: false, deleteSeries, restoreMatches }),
+  useMatches: () => ({ matches: seeded, loading: false, deleteSeries, undo }),
 }))
 vi.mock('../hooks/useIsDesktop', () => ({ useIsDesktop: () => true }))
 // The Toaster lives in App, so assert on the toast the page raises.
@@ -51,8 +56,10 @@ describe('History with a best-of-three', () => {
   beforeEach(() => {
     n = 0
     deleteSeries.mockClear()
-    restoreMatches.mockClear()
+    undo.mockReset()
+    undo.mockResolvedValue(undefined)
     vi.mocked(toast.success).mockClear()
+    vi.mocked(toast.error).mockClear()
     // One BO3 won 2-1 — the bug was that this showed up as three separate logs.
     seeded = [
       game({ id: 'g1', seriesId: 'bo3', gameNumber: 1, result: 'win' }),
@@ -115,7 +122,21 @@ describe('History with a best-of-three', () => {
     expect(options.action?.label).toBe('Undo')
 
     options.action!.onClick()
-    expect(restoreMatches).toHaveBeenCalledWith([{ id: 'g1' }, { id: 'g2' }, { id: 'g3' }])
+    expect(undo).toHaveBeenCalledWith(mutation)
+  })
+
+  it('explains when the match changed and undo is no longer possible', async () => {
+    undo.mockRejectedValue(new UndoConflictError())
+    renderHistory()
+    fireEvent.click(screen.getByText('Gardevoir ex'))
+    fireEvent.click(screen.getByText('Delete match'))
+    fireEvent.click(screen.getByText('Delete'))
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    const options = vi.mocked(toast.success).mock.calls[0][1] as { action?: { label: string; onClick: () => void } }
+    options.action!.onClick()
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('This match changed since; undo is no longer possible'))
   })
 })
 

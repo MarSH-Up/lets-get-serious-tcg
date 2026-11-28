@@ -1,0 +1,369 @@
+import { v4 as uuidv4 } from 'uuid'
+import { db } from './database'
+import { contextFromGame, inPlayOrder } from '../utils/series'
+import type {
+  AssessmentScope,
+  Deck,
+  DeckVersion,
+  MatchLog,
+  MatchResult,
+  SeriesContext,
+  SeriesEnd,
+  SeriesRow,
+  Session,
+} from '../types'
+
+/**
+ * The only write path for multi-game data. Every mutation runs in one Dexie
+ * transaction over the series row and its games, and returns the state before
+ * and after so the caller can offer an exact undo.
+ */
+
+export type NewGame = Omit<MatchLog, 'id' | 'seriesId' | 'createdAt' | 'myDeckId' | 'myDeckVersionId'
+  | 'sessionId' | 'sessionDate' | 'sessionType' | 'location' | 'myDeck' | 'myDeckVersion' | 'bestOf'>
+
+export interface NewSeriesInput {
+  session: Session
+  deck: Deck
+  version: DeckVersion
+  context: Omit<SeriesContext, 'sessionId' | 'sessionDate' | 'sessionType' | 'location' | 'myDeck' | 'myDeckVersion' | 'bestOf'>
+  bestOf?: 1 | 3
+  end: SeriesEnd
+  resultOverride?: MatchResult
+  assessmentScope?: AssessmentScope
+  /** May be empty only for concession, administrative and intentional_draw. */
+  games: NewGame[]
+}
+
+export const GAME_EDITABLE = ['result', 'firstOrSecond', 'gameNumber', 'setupQuality', 'brickLevel', 'pilotScore',
+  'prizeImpactLevel', 'prizeIssueType', 'prizePlayaroundQuality', 'keyPrizedCards',
+  'turningPoint', 'keyDecision', 'deadCard', 'standoutCard', 'notes'] as const
+export const SERIES_CONTEXT_EDITABLE = ['opponentDeck', 'opponentArchetypeId', 'opponentDeckConfidence', 'roundNumber',
+  'format', 'primaryCause', 'secondaryCause', 'avoidableLoss', 'matchupFamiliarity'] as const
+
+export type GameEdit = Partial<Pick<MatchLog, typeof GAME_EDITABLE[number]>>
+export type SeriesContextEdit = Partial<Pick<MatchLog, typeof SERIES_CONTEXT_EDITABLE[number]>>
+
+/** State of a series at one moment. `row: null` means the series had no row. */
+export interface SeriesSnapshot {
+  seriesId: string
+  row: SeriesRow | null
+  games: MatchLog[]
+}
+
+export interface Mutation {
+  before: SeriesSnapshot
+  after: SeriesSnapshot
+}
+
+export class SeriesValidationError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'SeriesValidationError'
+  }
+}
+
+export class UndoConflictError extends Error {
+  constructor(message = 'This match changed since; undo is no longer possible') {
+    super(message)
+    this.name = 'UndoConflictError'
+  }
+}
+
+type SeriesLevel = Pick<MatchLog, typeof SERIES_CONTEXT_EDITABLE[number]>
+
+const KNOWN_ENDS: readonly SeriesEnd[] = ['decided', 'time', 'concession', 'administrative', 'intentional_draw', 'abandoned']
+const OVERRIDE_RESULTS: Partial<Record<SeriesEnd, readonly MatchResult[]>> = {
+  concession: ['win', 'loss'],
+  administrative: ['win', 'loss', 'tie'],
+  intentional_draw: ['tie'],
+}
+const LEGACY_FIX_KEYS = ['end', 'resultOverride', 'removeGameIds'] as const
+const PLAN_PATCH_KEYS = ['testingPlanId', 'addedToPlanAt'] as const
+
+let makeId: () => string = () => uuidv4()
+
+/** Test seam: replaces the id generator so a test can force a collision. */
+export function setIdFactory(factory: () => string): void {
+  makeId = factory
+}
+
+export function resetIdFactory(): void {
+  makeId = () => uuidv4()
+}
+
+function now(): string {
+  return new Date().toISOString()
+}
+
+/** Drops undefined-valued keys so stored rows carry no empty fields. */
+function compact<T extends object>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T
+}
+
+function definedKeys(value: object): string[] {
+  return Object.entries(value).filter(([, v]) => v !== undefined).map(([k]) => k)
+}
+
+/** Structural equality where a missing key and an undefined value are the same. */
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const keys = definedKeys(a)
+  if (keys.length !== definedKeys(b).length) return false
+  const left = a as Record<string, unknown>
+  const right = b as Record<string, unknown>
+  return keys.every(k => deepEqual(left[k], right[k]))
+}
+
+/** Runtime allowlist: TypeScript types vanish at runtime, so unknown keys are refused here. */
+function assertOnlyKeys(value: unknown, allowed: readonly string[], what: string): void {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new SeriesValidationError(`Invalid ${what}`)
+  }
+  const refused = Object.keys(value).filter(k => !allowed.includes(k))
+  if (refused.length > 0) {
+    throw new SeriesValidationError(`${what} cannot change: ${refused.join(', ')}`)
+  }
+}
+
+function validateOutcome(end: SeriesEnd, override: MatchResult | undefined, bestOf: number, results: MatchResult[]): void {
+  if (!KNOWN_ENDS.includes(end)) throw new SeriesValidationError(`Unknown end: ${String(end)}`)
+  if (bestOf !== 1 && bestOf !== 3) throw new SeriesValidationError('A match is best of 1 or best of 3')
+
+  const allowedOverrides = OVERRIDE_RESULTS[end]
+  if (allowedOverrides && !override) throw new SeriesValidationError(`A ${end} needs a result`)
+  if (allowedOverrides && override && !allowedOverrides.includes(override)) {
+    throw new SeriesValidationError(`A ${end} cannot end in ${override}`)
+  }
+  if (!allowedOverrides && override !== undefined) {
+    throw new SeriesValidationError(`A ${end} takes its result from the games`)
+  }
+  if (results.length === 0 && !allowedOverrides) throw new SeriesValidationError(`A ${end} needs at least one game`)
+  if (results.length > bestOf) throw new SeriesValidationError(`Best of ${bestOf} allows at most ${bestOf} games`)
+
+  if (end !== 'decided') return
+  const wins = results.filter(r => r === 'win').length
+  const losses = results.filter(r => r === 'loss').length
+  const decided = bestOf === 3 ? wins >= 2 || losses >= 2 : results.length === 1
+  if (!decided) throw new SeriesValidationError('A decided match needs a winner')
+}
+
+/** Series-level facts from the context; optional ones fall back to the lead game. */
+function seriesLevel(context: SeriesLevel, lead?: SeriesLevel): SeriesLevel {
+  return {
+    opponentDeck: context.opponentDeck,
+    opponentArchetypeId: context.opponentArchetypeId ?? lead?.opponentArchetypeId,
+    opponentDeckConfidence: context.opponentDeckConfidence,
+    roundNumber: context.roundNumber ?? lead?.roundNumber,
+    format: context.format ?? lead?.format,
+    primaryCause: context.primaryCause,
+    secondaryCause: context.secondaryCause ?? lead?.secondaryCause,
+    avoidableLoss: context.avoidableLoss ?? lead?.avoidableLoss,
+    matchupFamiliarity: context.matchupFamiliarity ?? lead?.matchupFamiliarity,
+  }
+}
+
+async function readSeries(seriesId: string): Promise<SeriesSnapshot> {
+  const [row, linked, standalone] = await Promise.all([
+    db.series.get(seriesId),
+    db.matchLogs.where('seriesId').equals(seriesId).toArray(),
+    db.matchLogs.get(seriesId),
+  ])
+  // A legacy log never given a seriesId is a series of one keyed by its own id.
+  const games = standalone && standalone.seriesId === undefined ? [...linked, standalone] : linked
+  games.sort((a, b) => a.id.localeCompare(b.id))
+  return { seriesId, row: row ?? null, games }
+}
+
+function sameSnapshot(a: SeriesSnapshot, b: SeriesSnapshot): boolean {
+  return a.seriesId === b.seriesId && deepEqual(a.row, b.row) && deepEqual(a.games, b.games)
+}
+
+/** Identity of a row built for a series that only had games. */
+function legacyRowBase(seriesId: string, games: MatchLog[]): Omit<SeriesRow, 'verification'> {
+  const ordered = [...games].sort(inPlayOrder)
+  const lead = ordered[0]
+  const earliest = games.reduce((min, g) => (g.createdAt < min ? g.createdAt : min), lead.createdAt)
+  return {
+    id: seriesId,
+    sessionId: lead.sessionId,
+    myDeckId: lead.myDeckId,
+    myDeckVersionId: lead.myDeckVersionId,
+    bestOf: lead.bestOf,
+    context: compact(contextFromGame(lead)),
+    // Keeps the series in its place in History instead of jumping to the top.
+    createdAt: earliest,
+    updatedAt: now(),
+  }
+}
+
+export async function createSeries(input: NewSeriesInput): Promise<{ row: SeriesRow; games: MatchLog[] }> {
+  return db.transaction('rw', [db.sessions, db.series, db.matchLogs], async () => {
+    const session = await db.sessions.get(input.session.id)
+    if (!session) throw new SeriesValidationError('The session no longer exists')
+    if (input.version.deckId !== input.deck.id) throw new SeriesValidationError('The version belongs to another deck')
+    if (session.myDeckVersionId !== input.version.id) {
+      throw new SeriesValidationError('The session is played with another deck version')
+    }
+
+    const bestOf = input.bestOf ?? session.bestOf ?? 1
+    validateOutcome(input.end, input.resultOverride, bestOf, input.games.map(g => g.result))
+
+    const createdAt = now()
+    const id = makeId()
+    const level = seriesLevel(input.context, input.games[0])
+    const identity = {
+      sessionId: session.id,
+      sessionDate: session.sessionDate,
+      sessionType: session.type,
+      location: session.location,
+      myDeck: input.deck.name,
+      myDeckVersion: input.version.versionLabel,
+      bestOf,
+    }
+
+    const row: SeriesRow = compact({
+      id,
+      sessionId: session.id,
+      myDeckId: input.deck.id,
+      myDeckVersionId: input.version.id,
+      bestOf,
+      verification: 'verified',
+      end: input.end,
+      resultOverride: input.resultOverride,
+      assessmentScope: input.assessmentScope,
+      context: compact({ ...level, ...identity }),
+      createdAt,
+      updatedAt: createdAt,
+    })
+    // Series-level facts always come from the context, so every game copy agrees.
+    const games = input.games.map((game, index): MatchLog => compact({
+      ...game,
+      ...level,
+      ...identity,
+      id: makeId(),
+      seriesId: id,
+      myDeckId: input.deck.id,
+      myDeckVersionId: input.version.id,
+      gameNumber: index + 1,
+      createdAt,
+    }))
+
+    await db.series.add(row)
+    if (games.length > 0) await db.matchLogs.bulkAdd(games)
+    return { row, games }
+  })
+}
+
+export async function updateGame(id: string, edit: GameEdit): Promise<Mutation> {
+  assertOnlyKeys(edit, GAME_EDITABLE, 'A game')
+  return db.transaction('rw', db.series, db.matchLogs, async () => {
+    const game = await db.matchLogs.get(id)
+    if (!game) throw new SeriesValidationError('Game not found')
+    const before = await readSeries(game.seriesId ?? game.id)
+    if (before.row?.assessmentScope === 'series' && ('setupQuality' in edit || 'brickLevel' in edit)) {
+      throw new SeriesValidationError('Setup is assessed for the whole match; edit it on the match')
+    }
+    await db.matchLogs.update(id, edit)
+    return { before, after: await readSeries(before.seriesId) }
+  })
+}
+
+/** Writes series-level facts to the row context (when a row exists) and every game copy. */
+export async function updateSeriesContext(seriesId: string, edit: SeriesContextEdit): Promise<Mutation> {
+  assertOnlyKeys(edit, SERIES_CONTEXT_EDITABLE, 'A match')
+  return db.transaction('rw', db.series, db.matchLogs, async () => {
+    const before = await readSeries(seriesId)
+    if (!before.row && before.games.length === 0) throw new SeriesValidationError('Match not found')
+    if (before.row) {
+      await db.series.put({ ...before.row, context: compact({ ...before.row.context, ...edit }), updatedAt: now() })
+    }
+    await db.matchLogs.bulkUpdate(before.games.map(g => ({ key: g.id, changes: edit })))
+    return { before, after: await readSeries(seriesId) }
+  })
+}
+
+export async function deleteSeries(seriesId: string): Promise<Mutation> {
+  return db.transaction('rw', db.series, db.matchLogs, async () => {
+    const before = await readSeries(seriesId)
+    if (!before.row && before.games.length === 0) throw new SeriesValidationError('Match not found')
+    await db.series.delete(seriesId)
+    await db.matchLogs.bulkDelete(before.games.map(g => g.id))
+    return { before, after: { seriesId, row: null, games: [] } }
+  })
+}
+
+/** Manual fix for a suspicious legacy series: records how it ended and marks it verified. */
+export async function correctLegacySeries(
+  seriesId: string,
+  fix: { end: SeriesEnd; resultOverride?: MatchResult; removeGameIds?: string[] },
+): Promise<Mutation> {
+  assertOnlyKeys(fix, LEGACY_FIX_KEYS, 'A correction')
+  return db.transaction('rw', db.series, db.matchLogs, async () => {
+    const before = await readSeries(seriesId)
+    if (before.row?.verification === 'verified') throw new SeriesValidationError('Only legacy matches can be corrected')
+    if (before.games.length === 0) throw new SeriesValidationError('Match not found')
+
+    const removeIds = fix.removeGameIds ?? []
+    const ownIds = new Set(before.games.map(g => g.id))
+    if (removeIds.some(gameId => !ownIds.has(gameId))) {
+      throw new SeriesValidationError('Only games of this match can be removed')
+    }
+    const remaining = before.games.filter(g => !removeIds.includes(g.id))
+    const base = before.row ?? legacyRowBase(seriesId, before.games)
+    validateOutcome(fix.end, fix.resultOverride, base.bestOf ?? 1, remaining.map(g => g.result))
+
+    const row: SeriesRow = compact({
+      ...base,
+      verification: 'verified',
+      end: fix.end,
+      resultOverride: fix.resultOverride,
+      updatedAt: now(),
+    })
+    if (removeIds.length > 0) await db.matchLogs.bulkDelete(removeIds)
+    await db.series.put(row)
+    return { before, after: await readSeries(seriesId) }
+  })
+}
+
+/** Gives a legacy series a row (e.g. to join a plan) without inventing how it ended. */
+export async function materializeLegacyRow(
+  seriesId: string,
+  patch: Pick<SeriesRow, 'testingPlanId' | 'addedToPlanAt'>,
+): Promise<Mutation> {
+  assertOnlyKeys(patch, PLAN_PATCH_KEYS, 'A legacy row')
+  return db.transaction('rw', db.series, db.matchLogs, async () => {
+    const before = await readSeries(seriesId)
+    if (before.row) throw new SeriesValidationError('This match already has a row')
+    if (before.games.length === 0) throw new SeriesValidationError('Match not found')
+
+    const row: SeriesRow = compact({
+      ...legacyRowBase(seriesId, before.games),
+      verification: 'legacy_assumed',
+      testingPlanId: patch.testingPlanId,
+      addedToPlanAt: patch.addedToPlanAt,
+    })
+    await db.series.add(row)
+    return { before, after: await readSeries(seriesId) }
+  })
+}
+
+/** Restores the exact state before `m`, refusing if the series changed since. */
+export async function undo(m: Mutation): Promise<void> {
+  const { seriesId } = m.after
+  if (m.before.seriesId !== seriesId) throw new SeriesValidationError('Invalid undo')
+  await db.transaction('rw', db.series, db.matchLogs, async () => {
+    const current = await readSeries(seriesId)
+    if (!sameSnapshot(current, m.after)) throw new UndoConflictError()
+
+    if (m.before.row) await db.series.put(m.before.row)
+    else await db.series.delete(seriesId)
+
+    const restoredIds = new Set(m.before.games.map(g => g.id))
+    const extra = current.games.filter(g => !restoredIds.has(g.id)).map(g => g.id)
+    if (extra.length > 0) await db.matchLogs.bulkDelete(extra)
+    if (m.before.games.length > 0) await db.matchLogs.bulkPut(m.before.games)
+  })
+}

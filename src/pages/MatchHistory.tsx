@@ -6,6 +6,7 @@ import { useMatches } from '@/hooks/useMatches'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { SeriesEntry } from '@/components/SeriesEntry'
 import { groupIntoSeries, type MatchSeries } from '@/utils/series'
+import { UndoConflictError } from '@/db/seriesRepo'
 
 // ── Design tokens ──────────────────────────────────────────────────────────────
 
@@ -39,7 +40,7 @@ function tally(series: MatchSeries[]) {
 export default function MatchHistory() {
   const navigate = useNavigate()
   const isDesktop = useIsDesktop()
-  const { matches, loading, deleteSeries, restoreMatches } = useMatches()
+  const { matches, loading, deleteSeries, undo } = useMatches()
 
   // A BO3 counts once: the record is measured in matches, not games.
   const allSeries = groupIntoSeries(matches)
@@ -57,10 +58,19 @@ export default function MatchHistory() {
   const gameCount = matches.length
 
   async function handleDeleteSeries(series: MatchSeries) {
-    const removed = await deleteSeries(series.seriesId)
-    toast.success(removed.length > 1 ? `Match deleted (${removed.length} games)` : 'Log deleted', {
+    const mutation = await deleteSeries(series.seriesId)
+    const count = mutation.before.games.length
+    toast.success(count > 1 ? `Match deleted (${count} games)` : 'Log deleted', {
       duration: 10000,
-      action: { label: 'Undo', onClick: () => { restoreMatches(removed) } },
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          undo(mutation).catch((error: unknown) => {
+            if (!(error instanceof UndoConflictError)) throw error
+            toast.error('This match changed since; undo is no longer possible')
+          })
+        },
+      },
     })
   }
 

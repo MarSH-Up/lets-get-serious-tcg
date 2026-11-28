@@ -40,7 +40,8 @@ export function seriesRecord(games: MatchLog[]): SeriesRecord {
   return { wins, losses, ties, result }
 }
 
-function inPlayOrder(a: MatchLog, b: MatchLog): number {
+/** Game number first, then creation time for games logged without one. */
+export function inPlayOrder(a: MatchLog, b: MatchLog): number {
   const ga = a.gameNumber ?? 0
   const gb = b.gameNumber ?? 0
   if (ga !== gb) return ga - gb
@@ -58,7 +59,8 @@ export function resolveSeriesResult(games: MatchLog[], row?: SeriesRow): SeriesR
   return record
 }
 
-function contextFromGame(g: MatchLog): SeriesContext {
+/** Series-level facts as recorded on one game; used when no series row exists. */
+export function contextFromGame(g: MatchLog): SeriesContext {
   return {
     sessionId: g.sessionId,
     sessionDate: g.sessionDate,
@@ -73,6 +75,9 @@ function contextFromGame(g: MatchLog): SeriesContext {
     roundNumber: g.roundNumber,
     primaryCause: g.primaryCause,
     avoidableLoss: g.avoidableLoss,
+    format: g.format,
+    secondaryCause: g.secondaryCause,
+    matchupFamiliarity: g.matchupFamiliarity,
   }
 }
 

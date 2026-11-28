@@ -1,10 +1,40 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/database'
-import type { MatchLog, Session } from '../types'
+import type { MatchLog, SeriesRow, Session } from '../types'
 
 export interface DeletedSession {
   session: Session
   games: MatchLog[]
+  series: SeriesRow[]
+}
+
+/**
+ * Removes a session together with everything logged in it, and returns what
+ * was removed so the caller can offer an undo. Deleting a session while
+ * keeping its games or series would leave rows nothing points at, so all go.
+ */
+export async function removeSession(sessionId: string): Promise<DeletedSession | null> {
+  return db.transaction('rw', db.sessions, db.matchLogs, db.series, async () => {
+    const session = await db.sessions.get(sessionId)
+    if (!session) return null
+    const [games, series] = await Promise.all([
+      db.matchLogs.where('sessionId').equals(sessionId).toArray(),
+      db.series.where('sessionId').equals(sessionId).toArray(),
+    ])
+    await db.matchLogs.bulkDelete(games.map(g => g.id))
+    await db.series.bulkDelete(series.map(r => r.id))
+    await db.sessions.delete(sessionId)
+    return { session, games, series }
+  })
+}
+
+/** Puts a deleted session, its games and its series rows back exactly as they were. */
+export async function restoreRemovedSession(removed: DeletedSession): Promise<void> {
+  await db.transaction('rw', db.sessions, db.matchLogs, db.series, async () => {
+    await db.sessions.put(removed.session)
+    if (removed.games.length) await db.matchLogs.bulkPut(removed.games)
+    if (removed.series.length) await db.series.bulkPut(removed.series)
+  })
 }
 
 /** Live view of every session together with the games logged into them. */
@@ -20,31 +50,6 @@ export function useSessions() {
   const sessions = data?.sessions ?? []
   const matches = data?.matches ?? []
 
-  /**
-   * Removes a session together with everything logged in it, and returns what
-   * was removed so the caller can offer an undo. Deleting a session while
-   * keeping its games would leave games nothing points at, so both go.
-   */
-  async function deleteSession(sessionId: string): Promise<DeletedSession | null> {
-    const session = await db.sessions.get(sessionId)
-    if (!session) return null
-    const games = await db.matchLogs.where('sessionId').equals(sessionId).toArray()
-
-    await db.transaction('rw', db.sessions, db.matchLogs, async () => {
-      await db.matchLogs.bulkDelete(games.map(g => g.id))
-      await db.sessions.delete(sessionId)
-    })
-    return { session, games }
-  }
-
-  /** Puts a deleted session and its games back exactly as they were. */
-  async function restoreSession(removed: DeletedSession) {
-    await db.transaction('rw', db.sessions, db.matchLogs, async () => {
-      await db.sessions.put(removed.session)
-      if (removed.games.length) await db.matchLogs.bulkPut(removed.games)
-    })
-  }
-
   async function endSession(sessionId: string) {
     await db.sessions.update(sessionId, { isActive: false })
   }
@@ -52,5 +57,13 @@ export function useSessions() {
   /** Kept for callers written before live queries; reads refresh on their own now. */
   async function refresh(): Promise<void> {}
 
-  return { sessions, matches, loading: data === undefined, refresh, deleteSession, restoreSession, endSession }
+  return {
+    sessions,
+    matches,
+    loading: data === undefined,
+    refresh,
+    deleteSession: removeSession,
+    restoreSession: restoreRemovedSession,
+    endSession,
+  }
 }

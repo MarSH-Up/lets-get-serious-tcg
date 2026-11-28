@@ -112,6 +112,9 @@ export interface SeriesContext {
   roundNumber?: number
   primaryCause: string
   avoidableLoss?: boolean
+  format?: GameFormat
+  secondaryCause?: string
+  matchupFamiliarity?: Familiarity
 }
 
 export type SeriesVerification = 'verified' | 'legacy_assumed'

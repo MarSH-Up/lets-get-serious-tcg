@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { v4 as uuidv4 } from 'uuid'
 import { db } from '../db/database'
+import { deleteSeries as deleteSeriesTx, undo, type Mutation } from '../db/seriesRepo'
 import type { MatchLog } from '../types'
 
 /**
@@ -47,14 +48,12 @@ export function useMatches(sessionId?: string) {
     return removed
   }
 
-  /** Deletes every game of a series and returns them, so a delete is undoable. */
-  async function deleteSeries(seriesId: string): Promise<MatchLog[]> {
-    const removed = await db.matchLogs.where('seriesId').equals(seriesId).toArray()
-    await db.matchLogs.bulkDelete(removed.map(m => m.id))
-    return removed
+  /** Deletes the series row and every game in one transaction; pass the result to `undo`. */
+  async function deleteSeries(seriesId: string): Promise<Mutation> {
+    return deleteSeriesTx(seriesId)
   }
 
-  /** Puts deleted games back exactly as they were. */
+  /** Puts a single deleted log back. Series deletes use `undo` instead. */
   async function restoreMatches(rows: MatchLog[]) {
     if (rows.length === 0) return
     await db.matchLogs.bulkPut(rows)
@@ -84,6 +83,7 @@ export function useMatches(sessionId?: string) {
     updateMatch,
     deleteMatch,
     deleteSeries,
+    undo,
     restoreMatches,
     newSeriesId,
     getMatch,
