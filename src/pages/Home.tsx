@@ -235,7 +235,7 @@ export default function Home() {
 
     const deckPerf = Object.entries(
       allSeries.reduce<Record<string, { w: number; l: number; t: number }>>((acc, s) => {
-        const key = s.lead.myDeck
+        const key = s.context.myDeck
         if (!acc[key]) acc[key] = { w: 0, l: 0, t: 0 }
         if (s.result === 'win') acc[key].w++
         else if (s.result === 'loss') acc[key].l++
@@ -247,7 +247,7 @@ export default function Home() {
 
     const matchupPerf = Object.entries(
       allSeries.reduce<Record<string, { w: number; l: number; t: number }>>((acc, s) => {
-        const key = opponentGroupKey(s.lead)
+        const key = opponentGroupKey(s.context)
         if (!key) return acc
         if (!acc[key]) acc[key] = { w: 0, l: 0, t: 0 }
         if (s.result === 'win') acc[key].w++

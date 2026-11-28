@@ -149,7 +149,7 @@ export default function Stats() {
   // Matchups (min 2 games, top 10 by volume) — grouped by archetype when linked
   const matchupMap = new Map<string, MatchResult[]>()
   allSeries.forEach(s => {
-    const k = opponentGroupKey(s.lead)
+    const k = opponentGroupKey(s.context)
     if (!k) return
     const arr = matchupMap.get(k) ?? []
     arr.push(s.result)

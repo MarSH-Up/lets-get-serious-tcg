@@ -24,7 +24,7 @@ const LEGACY_PREFIX = 'legacy:'
 
 // Stable grouping key for matchup stats: archetype id when linked, the raw
 // free text otherwise, so unmigrated logs still aggregate by exact name.
-export function opponentGroupKey(m: MatchLog): string {
+export function opponentGroupKey(m: Pick<MatchLog, 'opponentArchetypeId' | 'opponentDeck'>): string {
   if (m.opponentArchetypeId) return m.opponentArchetypeId
   const text = m.opponentDeck.trim()
   return text ? `${LEGACY_PREFIX}${text}` : ''

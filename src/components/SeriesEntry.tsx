@@ -79,7 +79,7 @@ export function SeriesEntry({
 
   function primaryAction() {
     if (multiGame) setOpen(o => !o)
-    else onEditGame(lead.id)
+    else if (lead) onEditGame(lead.id)
   }
 
   return (
@@ -113,12 +113,12 @@ export function SeriesEntry({
 
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 14, fontWeight: 600, color: T.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {lead.opponentDeck}
+            {series.context.opponentDeck}
           </div>
           <div style={{ display: 'flex', gap: 8, marginTop: 2, fontFamily: T.mono, fontSize: 10, color: T.ink3, letterSpacing: '0.06em' }}>
-            {lead.roundNumber != null && <span>R{String(lead.roundNumber).padStart(2, '0')}</span>}
-            <span>{lead.myDeck}{lead.myDeckVersion ? ` ${lead.myDeckVersion}` : ''}</span>
-            {!multiGame && <span>{lead.firstOrSecond === 'first' ? '1ST' : '2ND'} · SETUP {lead.setupQuality}</span>}
+            {series.context.roundNumber != null && <span>R{String(series.context.roundNumber).padStart(2, '0')}</span>}
+            <span>{series.context.myDeck}{series.context.myDeckVersion ? ` ${series.context.myDeckVersion}` : ''}</span>
+            {!multiGame && lead && <span>{lead.firstOrSecond === 'first' ? '1ST' : '2ND'} · SETUP {lead.setupQuality}</span>}
           </div>
         </div>
 

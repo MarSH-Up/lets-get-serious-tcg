@@ -94,6 +94,49 @@ export interface Archetype {
   updatedAt: string
 }
 
+export type SeriesEnd = 'decided' | 'time' | 'concession' | 'administrative' | 'intentional_draw' | 'abandoned'
+export type AssessmentScope = 'game' | 'series'
+
+/** Series-level facts, kept on the row so a series with zero games still has context. */
+export interface SeriesContext {
+  sessionId: string
+  sessionDate: string
+  sessionType: SessionType
+  location: string
+  myDeck: string
+  myDeckVersion: string
+  bestOf?: 1 | 3
+  opponentDeck: string
+  opponentArchetypeId?: string
+  opponentDeckConfidence: OpponentConfidence
+  roundNumber?: number
+  primaryCause: string
+  avoidableLoss?: boolean
+}
+
+export type SeriesVerification = 'verified' | 'legacy_assumed'
+
+export interface SeriesRow {
+  /** Equals the seriesId of its games. */
+  id: string
+  sessionId: string
+  myDeckId?: string
+  myDeckVersionId?: string
+  bestOf?: 1 | 3
+  /** 'verified' rows always have `end`; 'legacy_assumed' rows never do. */
+  verification: SeriesVerification
+  end?: SeriesEnd
+  /** Required for concession, administrative and intentional_draw. */
+  resultOverride?: MatchResult
+  testingPlanId?: string
+  addedToPlanAt?: string
+  assessmentScope?: AssessmentScope
+  context: SeriesContext
+  note?: string
+  createdAt: string
+  updatedAt: string
+}
+
 export interface MatchLog {
   id: string
   /** Groups the games of one match. BO1 logs are a series of one. */
@@ -104,6 +147,8 @@ export interface MatchLog {
   location: string
   myDeck: string
   myDeckVersion: string
+  myDeckId?: string
+  myDeckVersionId?: string
   bestOf?: 1 | 3
   opponentDeck: string
   opponentArchetypeId?: string

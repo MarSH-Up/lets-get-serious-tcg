@@ -1,4 +1,4 @@
-import type { MatchLog, MatchResult } from '../types'
+import type { MatchLog, MatchResult, SeriesContext, SeriesEnd, SeriesRow } from '../types'
 
 export interface SeriesRecord {
   wins: number
@@ -7,13 +7,28 @@ export interface SeriesRecord {
   result: MatchResult
 }
 
+export type SeriesStatus = 'verified' | 'legacy_assumed_finalized' | 'not_finalized'
+export type Suspicion =
+  | 'bo3_undecided'
+  | 'game_number_gap'
+  | 'game_number_duplicate'
+  | 'mixed_context'
+  | 'row_games_mismatch'
+
 export interface MatchSeries extends SeriesRecord {
   seriesId: string
   games: MatchLog[]
-  /** First game in play order — carries the shared context (opponent, deck, round). */
-  lead: MatchLog
+  /** First game in play order. Undefined for a series with zero games. */
+  lead?: MatchLog
+  /** Shared facts: from the series row when one exists, otherwise from the lead game. */
+  context: SeriesContext
   isBO3: boolean
   createdAt: string
+  row?: SeriesRow
+  end?: SeriesEnd
+  status: SeriesStatus
+  finalized: boolean
+  suspicious: Suspicion[]
 }
 
 /** A series is won when it took more games than it dropped, regardless of BO1 or BO3. */
@@ -32,12 +47,69 @@ function inPlayOrder(a: MatchLog, b: MatchLog): number {
   return a.createdAt.localeCompare(b.createdAt)
 }
 
+const OVERRIDE_ENDS: SeriesEnd[] = ['concession', 'administrative', 'intentional_draw']
+
+/** Games decide the result, except for ends where the row carries an explicit override. */
+export function resolveSeriesResult(games: MatchLog[], row?: SeriesRow): SeriesRecord {
+  const record = seriesRecord(games)
+  if (row?.resultOverride && row.end && OVERRIDE_ENDS.includes(row.end)) {
+    return { ...record, result: row.resultOverride }
+  }
+  return record
+}
+
+function contextFromGame(g: MatchLog): SeriesContext {
+  return {
+    sessionId: g.sessionId,
+    sessionDate: g.sessionDate,
+    sessionType: g.sessionType,
+    location: g.location,
+    myDeck: g.myDeck,
+    myDeckVersion: g.myDeckVersion,
+    bestOf: g.bestOf,
+    opponentDeck: g.opponentDeck,
+    opponentArchetypeId: g.opponentArchetypeId,
+    opponentDeckConfidence: g.opponentDeckConfidence,
+    roundNumber: g.roundNumber,
+    primaryCause: g.primaryCause,
+    avoidableLoss: g.avoidableLoss,
+  }
+}
+
+function seriesStatus(row?: SeriesRow): SeriesStatus {
+  if (row?.verification !== 'verified') return 'legacy_assumed_finalized'
+  return row.end === 'abandoned' ? 'not_finalized' : 'verified'
+}
+
+function legacySuspicions(games: MatchLog[], isBO3: boolean, record: SeriesRecord): Suspicion[] {
+  const found: Suspicion[] = []
+  if (isBO3 && record.wins < 2 && record.losses < 2) found.push('bo3_undecided')
+
+  const numbers = games.map(g => g.gameNumber).filter((n): n is number => n != null)
+  const unique = new Set(numbers)
+  if (unique.size < numbers.length) found.push('game_number_duplicate')
+  if (unique.size > 0 && Math.max(...unique) > unique.size) found.push('game_number_gap')
+
+  const contexts = new Set(games.map(g => `${g.sessionId}|${g.opponentDeck.trim().toLowerCase()}|${g.myDeckVersion}`))
+  if (contexts.size > 1) found.push('mixed_context')
+  return found
+}
+
+function rowMismatch(row: SeriesRow, games: MatchLog[]): boolean {
+  if (row.bestOf === 1 && games.length > 1) return true
+  if (row.bestOf === 3 && games.length > 3) return true
+  const needsGames = row.end === 'decided' || row.end === 'time'
+  return row.verification === 'verified' && needsGames && games.length === 0
+}
+
 /**
  * Collapses game rows into the series they belong to, newest series first.
  * Rows logged before seriesId existed and never backfilled stand alone,
  * which keeps them visible rather than silently merged into a wrong series.
+ * Series rows add the explicit end, result overrides and zero-game series.
  */
-export function groupIntoSeries(matches: MatchLog[]): MatchSeries[] {
+export function groupIntoSeries(matches: MatchLog[], rows: SeriesRow[] = []): MatchSeries[] {
+  const rowsById = new Map(rows.map(r => [r.id, r]))
   const groups = new Map<string, MatchLog[]>()
   for (const m of matches) {
     const key = m.seriesId ?? m.id
@@ -45,18 +117,38 @@ export function groupIntoSeries(matches: MatchLog[]): MatchSeries[] {
     arr.push(m)
     groups.set(key, arr)
   }
+  for (const id of rowsById.keys()) {
+    if (!groups.has(id)) groups.set(id, [])
+  }
 
   return Array.from(groups.entries())
-    .map(([seriesId, rows]) => {
-      const games = [...rows].sort(inPlayOrder)
+    .map(([seriesId, members]): MatchSeries => {
+      const row = rowsById.get(seriesId)
+      const games = [...members].sort(inPlayOrder)
       const lead = games[0]
+      const context = row?.context ?? contextFromGame(lead)
+      const isBO3 = (row?.bestOf ?? lead?.bestOf) === 3
+      const record = resolveSeriesResult(games, row)
+      const status = seriesStatus(row)
+      const suspicious: Suspicion[] = []
+      if (!row || row.verification === 'legacy_assumed') {
+        suspicious.push(...legacySuspicions(games, isBO3, seriesRecord(games)))
+      }
+      if (row && rowMismatch(row, games)) suspicious.push('row_games_mismatch')
+
       return {
         seriesId,
         games,
         lead,
-        isBO3: lead.bestOf === 3,
-        createdAt: games.reduce((min, g) => (g.createdAt < min ? g.createdAt : min), games[0].createdAt),
-        ...seriesRecord(games),
+        context,
+        isBO3,
+        createdAt: row?.createdAt ?? games.reduce((min, g) => (g.createdAt < min ? g.createdAt : min), games[0].createdAt),
+        ...record,
+        row,
+        end: row?.end,
+        status,
+        finalized: status !== 'not_finalized',
+        suspicious,
       }
     })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { groupIntoSeries, backfillSeriesIds, seriesRecord } from './series'
-import type { MatchLog } from '../types'
+import type { MatchLog, SeriesContext, SeriesRow } from '../types'
 
 let counter = 0
 function game(overrides: Partial<MatchLog> = {}): MatchLog {
@@ -158,5 +158,179 @@ describe('backfillSeriesIds', () => {
       game({ id: 'd2', roundNumber: 1, gameNumber: 2 }),
     ]
     expect(backfillSeriesIds(input)).toEqual(backfillSeriesIds(input))
+  })
+})
+
+function contextOf(overrides: Partial<SeriesContext> = {}): SeriesContext {
+  return {
+    sessionId: 's1',
+    sessionDate: '2026-08-18',
+    sessionType: 'league',
+    location: 'store',
+    myDeck: 'Dragapult Dusknoir',
+    myDeckVersion: 'v1.0.0',
+    bestOf: 3,
+    opponentDeck: 'Gardevoir ex',
+    opponentDeckConfidence: 'certain',
+    primaryCause: '',
+    ...overrides,
+  }
+}
+
+function row(overrides: Partial<SeriesRow> = {}): SeriesRow {
+  return {
+    id: 'r1',
+    sessionId: 's1',
+    bestOf: 3,
+    verification: 'verified',
+    end: 'decided',
+    context: contextOf(),
+    createdAt: '2026-08-18T10:00:00.000Z',
+    updatedAt: '2026-08-18T10:00:00.000Z',
+    ...overrides,
+  }
+}
+
+describe('groupIntoSeries with series rows and legacy status', () => {
+  it('legacy series without a row is assumed finalized', () => {
+    const [s] = groupIntoSeries([
+      game({ seriesId: 'l', gameNumber: 1, result: 'win' }),
+      game({ seriesId: 'l', gameNumber: 2, result: 'win' }),
+    ])
+    expect(s.status).toBe('legacy_assumed_finalized')
+    expect(s.finalized).toBe(true)
+    expect(s.result).toBe('win')
+    expect(s.row).toBeUndefined()
+  })
+
+  it('flags a legacy 1-0 BO3 as undecided', () => {
+    const [s] = groupIntoSeries([game({ seriesId: 'l', gameNumber: 1, result: 'win' })])
+    expect(s.suspicious).toContain('bo3_undecided')
+    expect(s.finalized).toBe(true)
+  })
+
+  it('does not flag a decided BO3 or a BO1', () => {
+    const [bo3] = groupIntoSeries([
+      game({ seriesId: 'a', gameNumber: 1, result: 'loss' }),
+      game({ seriesId: 'a', gameNumber: 2, result: 'loss' }),
+    ])
+    const [bo1] = groupIntoSeries([game({ seriesId: 'b', bestOf: 1, gameNumber: 1 })])
+    expect(bo3.suspicious).toEqual([])
+    expect(bo1.suspicious).toEqual([])
+  })
+
+  it('flags gaps, duplicates and mixed context', () => {
+    const [gap] = groupIntoSeries([
+      game({ seriesId: 'g', gameNumber: 1, result: 'win' }),
+      game({ seriesId: 'g', gameNumber: 3, result: 'win' }),
+    ])
+    const [dup] = groupIntoSeries([
+      game({ seriesId: 'd', gameNumber: 1, result: 'win' }),
+      game({ seriesId: 'd', gameNumber: 1, result: 'win' }),
+    ])
+    const [mixed] = groupIntoSeries([
+      game({ seriesId: 'm', gameNumber: 1, result: 'win', sessionId: 's1' }),
+      game({ seriesId: 'm', gameNumber: 2, result: 'win', sessionId: 's2' }),
+    ])
+    expect(gap.suspicious).toContain('game_number_gap')
+    expect(dup.suspicious).toContain('game_number_duplicate')
+    expect(mixed.suspicious).toContain('mixed_context')
+  })
+
+  it('time 1-1 is a tie', () => {
+    const [s] = groupIntoSeries(
+      [
+        game({ seriesId: 'r1', gameNumber: 1, result: 'win' }),
+        game({ seriesId: 'r1', gameNumber: 2, result: 'loss' }),
+      ],
+      [row({ end: 'time' })],
+    )
+    expect(s.result).toBe('tie')
+    expect(s.status).toBe('verified')
+    expect(s.end).toBe('time')
+  })
+
+  it('concession override wins over games', () => {
+    const [s] = groupIntoSeries(
+      [
+        game({ seriesId: 'r1', gameNumber: 1, result: 'win' }),
+        game({ seriesId: 'r1', gameNumber: 2, result: 'loss' }),
+      ],
+      [row({ end: 'concession', resultOverride: 'win' })],
+    )
+    expect(s.result).toBe('win')
+    expect(s.wins).toBe(1)
+    expect(s.losses).toBe(1)
+  })
+
+  it('zero-game intentional draw', () => {
+    const [s] = groupIntoSeries(
+      [],
+      [row({ id: 's9', end: 'intentional_draw', resultOverride: 'tie', context: contextOf({ opponentDeck: 'Charizard ex' }) })],
+    )
+    expect(s.seriesId).toBe('s9')
+    expect(s.games).toHaveLength(0)
+    expect(s.lead).toBeUndefined()
+    expect(s.result).toBe('tie')
+    expect(s.context.opponentDeck).toBe('Charizard ex')
+    expect(s.suspicious).toEqual([])
+  })
+
+  it('abandoned is not finalized', () => {
+    const [s] = groupIntoSeries(
+      [game({ seriesId: 'r1', gameNumber: 1, result: 'win' })],
+      [row({ end: 'abandoned' })],
+    )
+    expect(s.finalized).toBe(false)
+    expect(s.status).toBe('not_finalized')
+  })
+
+  it('legacy_assumed row keeps legacy status', () => {
+    const [s] = groupIntoSeries(
+      [
+        game({ seriesId: 'r1', gameNumber: 1, result: 'win' }),
+        game({ seriesId: 'r1', gameNumber: 1, result: 'win' }),
+      ],
+      [row({ verification: 'legacy_assumed', end: undefined })],
+    )
+    expect(s.status).toBe('legacy_assumed_finalized')
+    expect(s.finalized).toBe(true)
+    expect(s.suspicious).toContain('game_number_duplicate')
+  })
+
+  it('flags row/games mismatch as inconsistent', () => {
+    const [tooMany] = groupIntoSeries(
+      [
+        game({ seriesId: 'r1', gameNumber: 1, result: 'win' }),
+        game({ seriesId: 'r1', gameNumber: 2, result: 'win' }),
+      ],
+      [row({ bestOf: 1 })],
+    )
+    const [missing] = groupIntoSeries([], [row({ end: 'decided' })])
+    expect(tooMany.suspicious).toContain('row_games_mismatch')
+    expect(missing.suspicious).toContain('row_games_mismatch')
+  })
+
+  it('row present without override for decided behaves like seriesRecord', () => {
+    const games = [
+      game({ seriesId: 'r1', gameNumber: 1, result: 'loss' }),
+      game({ seriesId: 'r1', gameNumber: 2, result: 'win' }),
+      game({ seriesId: 'r1', gameNumber: 3, result: 'win' }),
+    ]
+    const [s] = groupIntoSeries(games, [row()])
+    expect(s).toMatchObject(seriesRecord(games))
+    expect(s.status).toBe('verified')
+    expect(s.suspicious).toEqual([])
+  })
+
+  it('takes context from the row when present and from the lead otherwise', () => {
+    const [withRow] = groupIntoSeries(
+      [game({ seriesId: 'r1', gameNumber: 1, opponentDeck: 'Other' })],
+      [row({ context: contextOf({ opponentDeck: 'Row Deck' }) })],
+    )
+    const [legacy] = groupIntoSeries([game({ seriesId: 'l', gameNumber: 1, opponentDeck: 'Lead Deck' })])
+    expect(withRow.context.opponentDeck).toBe('Row Deck')
+    expect(legacy.context.opponentDeck).toBe('Lead Deck')
+    expect(legacy.context.sessionId).toBe('s1')
   })
 })

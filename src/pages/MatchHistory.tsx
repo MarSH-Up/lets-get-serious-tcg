@@ -44,7 +44,7 @@ export default function MatchHistory() {
   // A BO3 counts once: the record is measured in matches, not games.
   const allSeries = groupIntoSeries(matches)
   const grouped = allSeries.reduce<Record<string, MatchSeries[]>>((acc, s) => {
-    const key = s.lead.sessionDate
+    const key = s.context.sessionDate
     if (!acc[key]) acc[key] = []
     acc[key].push(s)
     return acc
@@ -132,7 +132,7 @@ export default function MatchHistory() {
             {dates.map((date) => {
               const daySeries = grouped[date]
               const { w, l, t } = tally(daySeries)
-              const groupLabel = daySeries[0]?.lead.location ?? daySeries[0]?.lead.sessionType ?? ''
+              const groupLabel = daySeries[0]?.context.location ?? daySeries[0]?.context.sessionType ?? ''
 
               return (
                 <div key={date}>
@@ -236,7 +236,7 @@ export default function MatchHistory() {
                     {date.toUpperCase()}
                   </div>
                   <div className="text-xs text-muted-foreground mt-0.5">
-                    {daySeries[0]?.lead.location ?? daySeries[0]?.lead.sessionType}
+                    {daySeries[0]?.context.location ?? daySeries[0]?.context.sessionType}
                   </div>
                 </div>
                 <div className="flex gap-1" style={{ fontFamily: T.mono, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', fontVariantNumeric: 'tabular-nums' }}>
