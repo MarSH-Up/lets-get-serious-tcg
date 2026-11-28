@@ -25,7 +25,7 @@ dist-ssr
 .vercel
 
 # Local data / generated databases
-data
+/data/
 *.sqlite
 *.db
 
@@ -40,7 +40,7 @@ dexie-cloud.key
 
 # Explicit forms of local-only directories
 .vercel/
-data/
+/data/
 
 # Personal Claude Code settings
 .claude/settings.local.json
