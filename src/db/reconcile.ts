@@ -43,14 +43,23 @@ async function reconcileBatch(target: PokemonTrackerDB, ids: string[]): Promise<
 }
 
 async function fillSeriesIds(target: PokemonTrackerDB): Promise<number> {
-  return target.transaction('rw', target.matchLogs, async () => {
-    const all = await target.matchLogs.toArray()
-    const assignments = backfillSeriesIds(all)
-    for (const { id, seriesId } of assignments) {
-      await target.matchLogs.update(id, { seriesId })
-    }
-    return assignments.length
-  })
+  const assignments = backfillSeriesIds(await target.matchLogs.toArray())
+
+  let filled = 0
+  for (let i = 0; i < assignments.length; i += BATCH_SIZE) {
+    const chunk = assignments.slice(i, i + BATCH_SIZE)
+    filled += await target.transaction('rw', target.matchLogs, async () => {
+      const current = await target.matchLogs.bulkGet(chunk.map(a => a.id))
+      let written = 0
+      for (const [index, row] of current.entries()) {
+        if (!row || row.seriesId !== undefined) continue
+        await target.matchLogs.update(row.id, { seriesId: chunk[index].seriesId })
+        written += 1
+      }
+      return written
+    })
+  }
+  return filled
 }
 
 /**

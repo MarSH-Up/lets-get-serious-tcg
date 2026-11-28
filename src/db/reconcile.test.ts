@@ -159,4 +159,19 @@ describe('reconcileLegacyLinks', () => {
     expect(row?.myDeckId).toBeUndefined()
     expect(row?.myDeckVersionId).toBeUndefined()
   })
+
+  it('reconciles more than one batch of legacy rows and writes nothing on the second run', async () => {
+    const total = 450
+    await db.sessions.add(session())
+    await db.matchLogs.bulkAdd(Array.from({ length: total }, (_, i) => log({ id: `bulk${i}` })))
+
+    const first = await reconcileLegacyLinks()
+    const rows = await db.matchLogs.toArray()
+    const second = await reconcileLegacyLinks()
+
+    expect(first.seriesIdsFilled).toBe(total)
+    expect(first.linked).toBe(total)
+    expect(rows.every(r => r.seriesId?.startsWith('legacy-') && r.myDeckVersionId === 'v1')).toBe(true)
+    expect(second).toEqual({ linked: 0, stillUnknown: 0, seriesIdsFilled: 0 })
+  })
 })
