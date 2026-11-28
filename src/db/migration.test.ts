@@ -1,0 +1,142 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import 'fake-indexeddb/auto'
+import Dexie from 'dexie'
+import { backfillSeriesIds } from '../utils/series'
+import type { MatchLog } from '../types'
+
+const DB_NAME = 'migration-test'
+
+/** The v1/v2 schema, i.e. what an existing install looks like before the upgrade. */
+function openLegacyDb() {
+  const db = new Dexie(DB_NAME)
+  db.version(1).stores({
+    sessions: '&id, isActive, createdAt',
+    decks: '&id, name, createdAt',
+    deckVersions: '&id, deckId, createdAt',
+    matchLogs: '&id, sessionId, createdAt, result',
+  })
+  db.version(2).stores({ archetypes: '&id, name, source' })
+  return db
+}
+
+/** The current schema, including the series backfill upgrade. */
+function openCurrentDb() {
+  const db = new Dexie(DB_NAME)
+  db.version(1).stores({
+    sessions: '&id, isActive, createdAt',
+    decks: '&id, name, createdAt',
+    deckVersions: '&id, deckId, createdAt',
+    matchLogs: '&id, sessionId, createdAt, result',
+  })
+  db.version(2).stores({ archetypes: '&id, name, source' })
+  db.version(3)
+    .stores({ matchLogs: '&id, sessionId, createdAt, result, seriesId' })
+    .upgrade(async (tx) => {
+      const table = tx.table<MatchLog>('matchLogs')
+      const all = await table.toArray()
+      for (const { id, seriesId } of backfillSeriesIds(all)) {
+        await table.update(id, { seriesId })
+      }
+    })
+  return db
+}
+
+let n = 0
+function legacyGame(overrides: Partial<MatchLog> = {}): MatchLog {
+  n += 1
+  return {
+    id: `m${n}`,
+    sessionId: 's1',
+    sessionDate: '2026-08-18',
+    sessionType: 'league',
+    location: 'store',
+    myDeck: 'Dragapult Dusknoir',
+    myDeckVersion: 'v1.0.0',
+    bestOf: 3,
+    opponentDeck: 'Gardevoir ex',
+    opponentDeckConfidence: 'certain',
+    result: 'win',
+    firstOrSecond: 'first',
+    setupQuality: 3,
+    brickLevel: 'none',
+    primaryCause: '',
+    createdAt: `2026-08-18T10:${String(n).padStart(2, '0')}:00.000Z`,
+    ...overrides,
+  }
+}
+
+describe('v3 series migration', () => {
+  beforeEach(async () => {
+    await Dexie.delete(DB_NAME)
+  })
+
+  it('backfills seriesId on existing logs without losing any data', async () => {
+    n = 0
+    const legacy = openLegacyDb()
+    await legacy.open()
+    await legacy.table('matchLogs').bulkAdd([
+      legacyGame({ id: 'r1g1', roundNumber: 1, gameNumber: 1, result: 'win' }),
+      legacyGame({ id: 'r1g2', roundNumber: 1, gameNumber: 2, result: 'loss' }),
+      legacyGame({ id: 'r1g3', roundNumber: 1, gameNumber: 3, result: 'win' }),
+      legacyGame({ id: 'r2g1', roundNumber: 2, gameNumber: 1, result: 'loss', opponentDeck: 'Miraidon ex' }),
+      legacyGame({ id: 'bo1', bestOf: 1, roundNumber: undefined, gameNumber: undefined, result: 'win' }),
+    ])
+    legacy.close()
+
+    const db = openCurrentDb()
+    await db.open()
+    const rows = await db.table<MatchLog>('matchLogs').toArray()
+    db.close()
+
+    expect(rows).toHaveLength(5)
+    expect(rows.every(r => !!r.seriesId)).toBe(true)
+
+    const byId = Object.fromEntries(rows.map(r => [r.id, r.seriesId]))
+    // The three games of round 1 became one series
+    expect(byId.r1g1).toBe(byId.r1g2)
+    expect(byId.r1g2).toBe(byId.r1g3)
+    // Different round and the BO1 stayed separate
+    expect(byId.r2g1).not.toBe(byId.r1g1)
+    expect(byId.bo1).not.toBe(byId.r1g1)
+
+    // Original fields survived the upgrade untouched
+    const g2 = rows.find(r => r.id === 'r1g2')!
+    expect(g2.result).toBe('loss')
+    expect(g2.myDeck).toBe('Dragapult Dusknoir')
+    expect(g2.opponentDeck).toBe('Gardevoir ex')
+  })
+
+  it('upgrades an empty database without error', async () => {
+    const legacy = openLegacyDb()
+    await legacy.open()
+    legacy.close()
+
+    const db = openCurrentDb()
+    await db.open()
+    expect(await db.table('matchLogs').count()).toBe(0)
+    expect(db.verno).toBe(3)
+    db.close()
+  })
+
+  it('makes seriesId queryable so a whole match can be deleted at once', async () => {
+    n = 0
+    const legacy = openLegacyDb()
+    await legacy.open()
+    await legacy.table('matchLogs').bulkAdd([
+      legacyGame({ id: 'a1', roundNumber: 4, gameNumber: 1 }),
+      legacyGame({ id: 'a2', roundNumber: 4, gameNumber: 2 }),
+      legacyGame({ id: 'keep', roundNumber: 5, gameNumber: 1 }),
+    ])
+    legacy.close()
+
+    const db = openCurrentDb()
+    await db.open()
+    const first = await db.table<MatchLog>('matchLogs').get('a1')
+    const removed = await db.table<MatchLog>('matchLogs').where('seriesId').equals(first!.seriesId!).delete()
+    const left = await db.table<MatchLog>('matchLogs').toArray()
+    db.close()
+
+    expect(removed).toBe(2)
+    expect(left.map(r => r.id)).toEqual(['keep'])
+  })
+})

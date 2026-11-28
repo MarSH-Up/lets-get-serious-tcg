@@ -1,0 +1,8 @@
+node_modules
+.git
+dist
+.claude
+/data
+*.local
+*.sqlite
+*.db

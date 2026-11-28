@@ -1,0 +1,53 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.vercel
+
+# Local data / generated databases
+data
+*.sqlite
+*.db
+
+# Dexie Cloud credentials (never commit)
+dexie-cloud.json
+dexie-cloud.key
+
+# Environment files (only the template is versioned)
+.env
+.env.*
+!.env.example
+
+# Explicit forms of local-only directories
+.vercel/
+data/
+
+# Personal Claude Code settings
+.claude/settings.local.json
+
+# Personal data exports (fixtures under __fixtures__ are allowed)
+*.csv
+!src/**/__fixtures__/*.csv
+
+# Subagent-driven development scratch
+.superpowers/

@@ -1,0 +1,114 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import 'fake-indexeddb/auto'
+import { db } from '../db/database'
+import { loadSampleData, removeSampleData, isSampleId } from './sampleData'
+import { groupIntoSeries } from './series'
+import type { MatchLog } from '../types'
+
+const NOW = new Date('2026-08-24T12:00:00.000Z')
+
+async function clearAll() {
+  await Promise.all([db.matchLogs.clear(), db.sessions.clear(), db.decks.clear(), db.deckVersions.clear()])
+}
+
+describe('loadSampleData', () => {
+  beforeEach(clearAll)
+
+  it('creates a deck with two versions and two sessions', async () => {
+    const counts = await loadSampleData(NOW)
+    expect(counts.decks).toBe(1)
+    expect(counts.versions).toBe(2)
+    expect(counts.sessions).toBe(2)
+    expect(await db.decks.count()).toBe(1)
+    expect(await db.deckVersions.count()).toBe(2)
+  })
+
+  it('creates matches that group into series, with best-of-threes intact', async () => {
+    await loadSampleData(NOW)
+    const rows = await db.matchLogs.toArray()
+    const series = groupIntoSeries(rows)
+
+    expect(series).toHaveLength(12)
+    expect(rows.length).toBeGreaterThan(series.length) // some matches took several games
+    const bo3 = series.filter(s => s.isBO3)
+    expect(bo3.length).toBe(5)
+    expect(bo3.every(s => s.games.length >= 2 && s.games.length <= 3)).toBe(true)
+  })
+
+  it('gives every game a globally unique id, which cloud sync requires', async () => {
+    await loadSampleData(NOW)
+    const rows = await db.matchLogs.toArray()
+    const ids = rows.map(r => r.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(ids.every(isSampleId)).toBe(true)
+    // The uuid tail is what makes them unique, not the prefix.
+    expect(ids.every(id => id.length > 'sample-'.length + 30)).toBe(true)
+  })
+
+  it('leaves the loss diagnosis empty on matches that were won', async () => {
+    await loadSampleData(NOW)
+    const series = groupIntoSeries(await db.matchLogs.toArray())
+    for (const s of series) {
+      const causes = s.games.map(x => x.primaryCause)
+      if (s.result === 'win') expect(causes.every(c => c === '')).toBe(true)
+      else expect(causes.every(c => c !== '')).toBe(true)
+    }
+  })
+
+  it('records a hypothesis and its verdict so the export can show the loop closing', async () => {
+    await loadSampleData(NOW)
+    const versions = await db.deckVersions.orderBy('createdAt').toArray()
+    expect(versions[0].hypothesis).toContain('One Boss is enough')
+    expect(versions[0].hypothesisVerdict).toBe('rejected')
+    expect(versions[1].hypothesis).toContain('second Boss')
+  })
+
+  it('changes the decklist between versions so the diff has something to report', async () => {
+    await loadSampleData(NOW)
+    const versions = await db.deckVersions.orderBy('createdAt').toArray()
+    const bossIn = (cards: MatchLog[] | undefined) => cards
+    expect(bossIn).toBeDefined()
+    const boss = (label: string) =>
+      versions.find(v => v.versionLabel === label)!.deckCards!.find(c => c.name === "Boss's Orders")!.quantity
+    expect(boss('v1.0.0')).toBe(1)
+    expect(boss('v1.1.0')).toBe(2)
+  })
+
+  it('is idempotent enough to run twice without colliding ids', async () => {
+    await loadSampleData(NOW)
+    const first = await db.matchLogs.count()
+    await loadSampleData(NOW)
+    expect(await db.matchLogs.count()).toBe(first * 2)
+  })
+})
+
+describe('removeSampleData', () => {
+  beforeEach(clearAll)
+
+  it('removes everything it created', async () => {
+    await loadSampleData(NOW)
+    const removed = await removeSampleData()
+
+    expect(removed.games).toBeGreaterThan(0)
+    expect(await db.matchLogs.count()).toBe(0)
+    expect(await db.sessions.count()).toBe(0)
+    expect(await db.decks.count()).toBe(0)
+    expect(await db.deckVersions.count()).toBe(0)
+  })
+
+  it('leaves real data alone', async () => {
+    await db.decks.put({ id: 'my-real-deck', name: 'My deck', archetype: '', createdAt: NOW.toISOString() })
+    await db.matchLogs.put({
+      id: 'my-real-game', seriesId: 'real', sessionId: 's', sessionDate: '2026-08-24', sessionType: 'league',
+      location: '', myDeck: 'My deck', myDeckVersion: 'v1', opponentDeck: 'Charizard ex',
+      opponentDeckConfidence: 'certain', result: 'win', firstOrSecond: 'first', setupQuality: 4,
+      brickLevel: 'none', primaryCause: '', createdAt: NOW.toISOString(),
+    })
+
+    await loadSampleData(NOW)
+    await removeSampleData()
+
+    expect((await db.decks.toArray()).map(d => d.id)).toEqual(['my-real-deck'])
+    expect((await db.matchLogs.toArray()).map(m => m.id)).toEqual(['my-real-game'])
+  })
+})

@@ -1,0 +1,167 @@
+import { useState } from 'react'
+import type { MatchSeries } from '@/utils/series'
+import type { MatchLog, MatchResult } from '@/types'
+
+const T = {
+  bg2: '#EFEBE3',
+  hairline2: 'rgba(20,18,14,0.05)',
+  ink: '#1A1814',
+  ink2: '#5A554C',
+  ink3: '#8C857A',
+  ink4: '#B8B0A2',
+  win: '#2F7D5C',
+  loss: '#C2553B',
+  tie: '#C99A4A',
+  mono: "'JetBrains Mono', monospace",
+}
+
+function resultColor(r: MatchResult) {
+  if (r === 'win') return T.win
+  if (r === 'loss') return T.loss
+  return T.tie
+}
+
+function resultLetter(r: MatchResult) {
+  if (r === 'win') return 'W'
+  if (r === 'loss') return 'L'
+  return 'T'
+}
+
+function GameLine({ game, index, onEdit }: { game: MatchLog; index: number; onEdit: () => void }) {
+  const color = resultColor(game.result)
+  return (
+    <button
+      type="button"
+      onClick={onEdit}
+      style={{
+        width: '100%', textAlign: 'left', cursor: 'pointer',
+        display: 'flex', alignItems: 'center', gap: 12,
+        padding: '9px 20px 9px 68px',
+        background: 'transparent', border: 'none',
+        borderTop: `1px solid ${T.hairline2}`,
+        fontFamily: T.mono, fontSize: 11, color: T.ink3, letterSpacing: '0.04em',
+      }}
+    >
+      <span style={{ color: T.ink4 }}>G{game.gameNumber ?? index + 1}</span>
+      <span style={{ color, fontWeight: 700, width: 12 }}>{resultLetter(game.result)}</span>
+      <span>{game.firstOrSecond === 'first' ? '1ST' : '2ND'}</span>
+      <span>SETUP {game.setupQuality}</span>
+      <span>BRICK {game.brickLevel.toUpperCase()}</span>
+      {game.primaryCause && game.result !== 'win' && (
+        <span style={{ color: T.loss }}>{game.primaryCause.replace(/_/g, ' ').toUpperCase()}</span>
+      )}
+      <span style={{ marginLeft: 'auto', color: T.ink4 }}>EDIT →</span>
+    </button>
+  )
+}
+
+/**
+ * One logged match. A BO3 shows its series record with the individual games
+ * folded underneath, so a 2-1 reads as a single win rather than three rows.
+ */
+export function SeriesEntry({
+  series,
+  onEditGame,
+  onDeleteSeries,
+  compact = false,
+}: {
+  series: MatchSeries
+  onEditGame: (gameId: string) => void
+  onDeleteSeries: () => void
+  compact?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const color = resultColor(series.result)
+  const multiGame = series.games.length > 1
+  const lead = series.lead
+  const time = new Date(series.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+  function primaryAction() {
+    if (multiGame) setOpen(o => !o)
+    else onEditGame(lead.id)
+  }
+
+  return (
+    <div style={{ borderBottom: `1px solid ${T.hairline2}` }}>
+      <div
+        onClick={primaryAction}
+        onMouseEnter={e => (e.currentTarget.style.background = '#FAF8F3')}
+        onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+        title={multiGame ? 'Show the games of this match' : 'Open this log'}
+        style={{
+          display: 'flex', alignItems: 'center', gap: compact ? 12 : 16,
+          padding: compact ? '12px 16px' : '14px 20px',
+          cursor: 'pointer',
+          transition: 'background .12s',
+        }}
+      >
+        {!compact && (
+          <span style={{ width: 64, fontFamily: T.mono, fontSize: 13, color: T.ink3, flexShrink: 0 }}>{time}</span>
+        )}
+
+        <div style={{
+          width: 34, height: 34, borderRadius: compact ? 8 : 999,
+          background: compact ? color + '14' : color,
+          border: compact ? `1px solid ${color}55` : 'none',
+          color: compact ? color : '#fff',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          fontFamily: T.mono, fontSize: 15, fontWeight: 700, flexShrink: 0,
+        }}>
+          {resultLetter(series.result)}
+        </div>
+
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 14, fontWeight: 600, color: T.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {lead.opponentDeck}
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 2, fontFamily: T.mono, fontSize: 10, color: T.ink3, letterSpacing: '0.06em' }}>
+            {lead.roundNumber != null && <span>R{String(lead.roundNumber).padStart(2, '0')}</span>}
+            <span>{lead.myDeck}{lead.myDeckVersion ? ` ${lead.myDeckVersion}` : ''}</span>
+            {!multiGame && <span>{lead.firstOrSecond === 'first' ? '1ST' : '2ND'} · SETUP {lead.setupQuality}</span>}
+          </div>
+        </div>
+
+        {multiGame && (
+          <span style={{
+            fontFamily: T.mono, fontSize: 12, fontWeight: 700, color,
+            background: color + '14', borderRadius: 999, padding: '3px 9px', flexShrink: 0,
+          }}>
+            {series.wins}–{series.losses}{series.ties > 0 ? `–${series.ties}` : ''}
+          </span>
+        )}
+        {series.isBO3 && (
+          <span style={{ fontFamily: T.mono, fontSize: 10, color: T.ink4, flexShrink: 0 }}>BO3</span>
+        )}
+
+        <span style={{
+          color: T.ink3, flexShrink: 0, fontSize: 11, fontFamily: T.mono,
+          display: 'flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap',
+        }}>
+          {multiGame ? `${series.games.length} games ${open ? '▾' : '▸'}` : 'open →'}
+        </span>
+      </div>
+
+      {open && (
+        <div style={{ background: '#FAF8F3' }}>
+          {series.games.map((g, i) => (
+            <GameLine key={g.id} game={g} index={i} onEdit={() => onEditGame(g.id)} />
+          ))}
+          <div style={{ padding: '8px 20px 10px 68px', borderTop: `1px solid ${T.hairline2}` }}>
+            {confirming ? (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12, fontSize: 12, color: T.loss }}>
+                Delete {series.games.length === 1 ? 'this log' : `all ${series.games.length} games`}?
+                <button type="button" onClick={() => setConfirming(false)} style={{ fontSize: 12, color: T.ink3, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>Cancel</button>
+                <button type="button" onClick={onDeleteSeries} style={{ fontSize: 12, color: T.loss, background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600, padding: 0 }}>Delete</button>
+              </span>
+            ) : (
+              <button type="button" onClick={() => setConfirming(true)} style={{ fontSize: 12, color: T.loss, background: 'none', border: 'none', cursor: 'pointer', padding: 0, opacity: 0.75 }}>
+                Delete match
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

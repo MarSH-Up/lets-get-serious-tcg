@@ -1,0 +1,184 @@
+import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Label } from '@/components/ui/label'
+import { db } from '@/db/database'
+import { exportToCsv } from '@/utils/exportCsv'
+import { buildExportBundle, parseExportBundle } from '@/utils/exportBundle'
+import type { Session } from '@/types'
+
+function downloadJson(data: unknown, filename: string) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+export default function ExportCsv() {
+  const navigate = useNavigate()
+  const [sessions, setSessions] = useState<Session[]>([])
+  const [selectedSessionId, setSelectedSessionId] = useState('')
+  const [totalCount, setTotalCount] = useState(0)
+  const [includeLogs, setIncludeLogs] = useState(true)
+  const [restoring, setRestoring] = useState(false)
+
+  useEffect(() => {
+    db.sessions.orderBy('createdAt').reverse().toArray().then(setSessions)
+    db.matchLogs.count().then(setTotalCount)
+  }, [])
+
+  async function handleExportAll() {
+    const all = await db.matchLogs.orderBy('createdAt').reverse().toArray()
+    if (all.length === 0) { toast.error('No matches to export'); return }
+    exportToCsv(all, `pokemon-matches-all-${new Date().toISOString().split('T')[0]}.csv`)
+    toast.success(`Exported ${all.length} matches`)
+  }
+
+  async function handleExportBySession() {
+    if (!selectedSessionId) { toast.error('Select a session'); return }
+    const filtered = await db.matchLogs.where('sessionId').equals(selectedSessionId).reverse().sortBy('createdAt')
+    if (filtered.length === 0) { toast.error('No matches in this session'); return }
+    const session = sessions.find((s) => s.id === selectedSessionId)
+    const filename = `pokemon-matches-${session?.sessionDate ?? 'session'}.csv`
+    exportToCsv(filtered, filename)
+    toast.success(`Exported ${filtered.length} matches`)
+  }
+
+  async function handleExportBundle() {
+    const [matches, sessionRows, decks, versions, archetypes] = await Promise.all([
+      db.matchLogs.orderBy('createdAt').toArray(),
+      db.sessions.orderBy('createdAt').toArray(),
+      db.decks.orderBy('createdAt').toArray(),
+      db.deckVersions.orderBy('createdAt').toArray(),
+      db.archetypes.orderBy('name').toArray(),
+    ])
+    if (matches.length === 0 && decks.length === 0) { toast.error('Nothing to export yet'); return }
+
+    const bundle = buildExportBundle({
+      matches, sessions: sessionRows, decks, versions, archetypes,
+      exportedAt: new Date().toISOString(),
+      includeGameLogs: includeLogs,
+    })
+    downloadJson(bundle, `lets-get-serious-${new Date().toISOString().split('T')[0]}.json`)
+    toast.success(`Exported ${bundle.summary.matches} matches and ${decks.length} decks`)
+  }
+
+  async function handleRestore(file: File) {
+    setRestoring(true)
+    try {
+      const payload = parseExportBundle(await file.text())
+      const tables = [db.matchLogs, db.sessions, db.decks, db.deckVersions, db.archetypes]
+      await db.transaction('rw', tables, async () => {
+        // Merge by id: re-importing the same backup is a no-op rather than a duplicate.
+        await db.matchLogs.bulkPut(payload.matches)
+        await db.sessions.bulkPut(payload.sessions)
+        await db.decks.bulkPut(payload.decks)
+        await db.deckVersions.bulkPut(payload.versions)
+        await db.archetypes.bulkPut(payload.archetypes)
+      })
+      setTotalCount(await db.matchLogs.count())
+      toast.success(`Restored ${payload.matches.length} games and ${payload.decks.length} decks`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not read that file')
+    } finally {
+      setRestoring(false)
+    }
+  }
+
+  return (
+    <div className="min-h-svh flex flex-col bg-background">
+      <header className="sticky top-0 z-10 bg-background border-b px-4 py-3 flex items-center justify-between">
+        <h1 className="text-xl font-bold">Export &amp; backup</h1>
+        <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>← Back</Button>
+      </header>
+
+      <main className="flex-1 px-4 py-6 flex flex-col gap-6">
+        {/* Full bundle — the one to hand to an analysis tool, and the real backup */}
+        <div className="rounded-lg border p-4 flex flex-col gap-2" style={{ borderColor: 'rgba(20,18,14,0.16)' }}>
+          <p className="font-semibold">Full export (JSON)</p>
+          <p className="text-sm text-muted-foreground">
+            Matches grouped by series, decklists with roles and version diffs, sessions and archetypes — plus a codebook
+            defining every field and its caveats. This is the file to hand to an analysis agent, and your only complete backup.
+          </p>
+          <label className="flex items-center gap-2 text-sm text-muted-foreground mt-1">
+            <input type="checkbox" checked={includeLogs} onChange={(e) => setIncludeLogs(e.target.checked)} />
+            Include raw PTCG Live logs (bigger file, lets the analysis re-read games)
+          </label>
+          <Button className="w-full mt-2" size="lg" onClick={handleExportBundle}>
+            Download full export
+          </Button>
+        </div>
+
+        {/* Restore */}
+        <div className="rounded-lg border p-4 flex flex-col gap-2">
+          <p className="font-semibold">Restore from a full export</p>
+          <p className="text-sm text-muted-foreground">
+            Merges the file into what you already have, matching on id: re-importing the same backup changes nothing,
+            and nothing is deleted.
+          </p>
+          <input
+            type="file"
+            accept="application/json,.json"
+            disabled={restoring}
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) handleRestore(f); e.target.value = '' }}
+            className="text-sm mt-1"
+          />
+        </div>
+
+        <div className="rounded-lg border p-4 flex flex-col gap-2">
+          <p className="font-semibold">Export all matches</p>
+          <p className="text-sm text-muted-foreground">{totalCount} {totalCount === 1 ? 'match' : 'matches'} total</p>
+          <Button className="w-full mt-2" size="lg" onClick={handleExportAll}>
+            Download all ({totalCount})
+          </Button>
+        </div>
+
+        <div className="rounded-lg border p-4 flex flex-col gap-3">
+          <p className="font-semibold">Export by session</p>
+          <div className="flex flex-col gap-1.5">
+            <Label>Session</Label>
+            <Select value={selectedSessionId} onValueChange={setSelectedSessionId}>
+              <SelectTrigger className="py-3">
+                <SelectValue placeholder="Select a session…" />
+              </SelectTrigger>
+              <SelectContent>
+                {sessions.map((s) => (
+                  <SelectItem key={s.id} value={s.id}>
+                    {s.sessionDate} · {s.type} · {s.location}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <Button
+            variant="outline"
+            className="w-full"
+            size="lg"
+            disabled={!selectedSessionId}
+            onClick={handleExportBySession}
+          >
+            Download session
+          </Button>
+        </div>
+
+        <div className="rounded-lg bg-muted/40 p-4 text-xs text-muted-foreground">
+          <p className="font-medium mb-1">CSV columns (one row per game, flat)</p>
+          <p className="font-mono leading-relaxed">
+            id · session_id · session_date · session_type · location · my_deck · my_deck_version · opponent_deck · result · first_or_second · setup_quality · brick_level · primary_cause · avoidable_loss · … and all optional fields
+          </p>
+        </div>
+      </main>
+    </div>
+  )
+}

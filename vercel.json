@@ -1,0 +1,9 @@
+{
+  "buildCommand": "yarn build",
+  "outputDirectory": "dist",
+  "installCommand": "yarn install",
+  "rewrites": [
+    { "source": "/api/limitless/:path*", "destination": "https://play.limitlesstcg.com/api/:path*" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

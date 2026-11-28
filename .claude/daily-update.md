@@ -1,0 +1,59 @@
+Date: 2026-08-17
+Developer: Mario
+
+- Discussed next-round improvements; chose data quality (opponent archetype normalization + confidence intervals) as focus
+- Implemented opponent archetype normalization: new archetypes table (DB v2) with bundled seed of 25 meta archetypes and Pokemon sprites
+- Opponent deck input in Quick Log and Full Log is now a visual picker (sprites + search + create custom), linked matches store opponentArchetypeId
+- Added Limitless API sync in Settings (paste key, sync meta archetypes) with dev/prod proxy for CORS
+- Added merge tool (Settings > Merge logged opponents) to link old free-text opponents to archetypes
+- Dashboard and Stats matchups now group by archetype with sprites, falling back to raw text for unmigrated logs
+- CSV export includes opponent_archetype_id; DATA_MODEL.md updated
+- Added vitest (~3.2.4) with 15 unit tests (seed integrity, Limitless mapping, merge grouping); removed stale package-lock.json
+- Custom archetypes now open a dialog with name + up to 2 Pokemon, with live sprite preview from the CDN
+- Decks now have optional Pokemon (up to 2) with the same live preview; sprites show in Decks list, active session panel and Deck performance
+- Version label defaults to v1.0.0 everywhere it was empty or required; creating a session preselects the version when the deck has only one; inline "+ Add deck" also creates v1.0.0 automatically
+- Verified live in Chrome: deck creation with sprites, session with preselected version, custom archetype "Klawf Stall" with Klawf sprite; 15/15 tests, build green, no new lint errors
+- Bundled a full Pokemon index (1351 species and forms, from PokeAPI, static 24KB file) so search never depends on a curated list
+- Pokemon fields are now autocomplete: typing "zoro" suggests zoroark / zoroark-hisui with sprites; verified live creating "Zoroark Box" archetype
+- Made "Delete deck" visible (red tint, both layouts); confirm copy now says logged matches are kept (they always were: logs store name snapshots, not references)
+- Deleting the active session's deck is now blocked with a toast until the session ends; verified both paths live in Chrome
+- Fixed BO3 counting: the games of a match now share a seriesId, so History shows one entry per match (expandable to G1/G2/G3) and a 2-1 counts as one win instead of 2W-1L in every win rate
+- Existing logs were auto-grouped into matches on first load (grouped by session + round + opponent, split when the game number restarts); nothing is deleted
+- Fixed a data-corruption bug: editing an old log used to overwrite its deck, date and location with whatever session was active (or blank them out). Editing now only changes the fields on the form
+- Added delete: per match from History (removes all its games) and per game from the edit screen, both with confirmation
+- Edit screen now shows which date and deck the log belongs to; CSV gained a series_id column
+- Added PTCG Live log import: paste one game or a whole BO3 ("Log 1/2/3") and it reads result, coin flip, turns, prize trade, opening hand, the prize cards you picked up, and the opponent Pokemon (which suggests the archetype). You confirm setup quality and brick level, then it saves as one match
+- Your PTCG Live username goes in Settings; it is how the parser knows which side of the log is you
+- The raw log is stored on each game so it can be re-analysed when the parser improves
+- Honest limitation documented: unseen cards are "prized OR still in deck", the log cannot separate them; only the prizes actually picked up are exact
+- Verified the BO3 fix live in Chrome: a 2-1 best-of-three now shows as ONE entry in History (1 match / 3 games, win rate 100%, day header 1W-0L), expanding it lists G1/G2/G3 each with its own edit link
+- Found and fixed a new bug while verifying: a game LOST inside a series you WON could not be edited, because the form demanded a loss cause that the app itself never stored for won series. The diagnosis describes the match, not the game
+- Added render tests for History and the edit screen (jsdom + Testing Library): 80 tests total, including a regression test proven to fail without the edit fix
+- Added the full JSON export: every match grouped by series, decklists with version diffs, sessions, archetypes, and a codebook that tells an analysis tool what each field means and which ones are self-reported. This is also the first real backup of the app, with restore that merges by id
+- Added Wilson confidence intervals to the stats, so a 2-0 now reads "100% (34-100%, small)" instead of pretending to be a 100% win rate
+- Added a verdict on each deck version hypothesis (held up / rejected / not enough data) so the export can show whether a list change did what it was supposed to
+- Added undo to match deletion after I destroyed a test match with a stray click; deleting now returns the rows and the toast offers to put them back
+- Bumped the app version to v1.4.0 (shown in the sidebar footer and in Settings)
+- UX pass: removed the fake search box and the dead "Import from Limitless" button that sat on every screen, and replaced the top bar with something real — which session and deck you are logging into, plus a working "Import game log" button
+- Sidebar: "Sessions" was really "new session" so it now says so, and Export is reachable from the nav since it is the backup
+- History rows now say "3 games ▸" instead of a bare arrow, and highlight on hover, so it is obvious a best-of-three opens up
+- Renamed the export entry points from "Export CSV" to "Export data / Export & backup", since that screen is no longer only CSV
+- Fixed a label that said "Last 3 matches" while showing one result token
+- Spike on multi-device sync: MongoDB is out (Atlas Device Sync reached end of life on 2025-09-30, so it would need the backend Mario does not want). Went with Dexie Cloud because the app is already 100% Dexie
+- Confirmed the existing uuid ids satisfy Dexie Cloud's only hard rule (globally unique strings), the addon installs under yarn 1, and with the sync flag off the app behaves exactly as before
+- Measured the cost: the addon adds 73 KB gzipped to the bundle because it pulls in rxjs and yjs
+- Added dexie-cloud.json and dexie-cloud.key to .gitignore so the credentials can never be committed
+- Next step needs Mario: run `npx dexie-cloud create` (asks for email plus a one-time code), then whitelist the app origins
+- Wired multi-device sync: the Dexie Cloud database is created and the app now has a "Sync across devices" section in Settings (sign in, sync now, sign out) plus a status dot in the top bar that says whether this device is caught up or is local only
+- Confirmed the addon coexists with the three existing schema versions: the app opens with no console errors and the local data is untouched
+- Sync only activates when VITE_DEXIE_CLOUD_URL is set, so any build without it is the same fully local app as before
+- Added sample data: a "Load sample data" button in Settings creates a believable fortnight of testing (12 matches, 19 games, two sessions, one deck with two versions and a hypothesis that got rejected). Everything it creates is tagged and there is a Remove button that takes it back out without touching real data
+- Verified sync end to end: the sample matches uploaded to the account and the server acknowledged them, with every pending change queue empty
+- IMPORTANT discovery for the production rollout: switching sync on makes the app open a DIFFERENT local database, so data that was already on a device looks like it disappeared. The fix is to export the backup bundle BEFORE signing in, then restore it after
+- Added a Sessions list (nav: Sessions) which did not exist before: every session with its date, type, location, goal, record counted in matches, and a strip of how the day went
+- Deleting a whole session is now possible from there. The confirmation states exactly what goes ("this session and the 5 matches logged in it (12 games)"), deleting the live session also stops logging into it, and the toast offers Undo which puts the session and every game back
+- Decks are never touched by a session delete
+- Prettier would not have fixed the lint warnings: none of them are formatting, and eslint --fix resolves zero of them
+- Found and fixed a real bug those warnings were pointing at: matches arriving from another device landed in the database but the screen kept showing stale data until you navigated or reloaded, which defeats half the point of syncing
+- Moved the four data hooks to live queries so every screen now updates by itself when data changes, wherever the change came from, and rewrote the viewport hook to read the window directly
+- Added regression tests that render the real History against a real database and prove it reacts to matches appearing, disappearing and a best-of-three filling in; verified they fail with the old hook and pass with the new one

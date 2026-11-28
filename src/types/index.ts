@@ -1,0 +1,146 @@
+export type SessionType =
+  | 'testing'
+  | 'league'
+  | 'league_challenge'
+  | 'league_cup'
+  | 'regional'
+  | 'international'
+  | 'worlds'
+  | 'special'
+  | 'prerelease'
+  | 'online'
+export type MatchResult = 'win' | 'loss' | 'tie'
+export type OpponentConfidence = 'certain' | 'likely' | 'unsure'
+export type SetupQuality = 1 | 2 | 3 | 4 | 5
+export type BrickLevel = 'none' | 'mild' | 'moderate' | 'heavy'
+export type GameFormat = 'standard' | 'expanded' | 'unlimited'
+export type Familiarity = 'new' | 'some' | 'comfortable' | 'expert'
+export type PrizeImpact = 'none' | 'minor' | 'major' | 'decisive'
+export type PlayaroundQuality = 'ignored' | 'attempted' | 'well_played'
+/** Outcome of what a deck version set out to test. */
+export type HypothesisVerdict = 'confirmed' | 'rejected' | 'inconclusive'
+
+export type CardRole =
+  | 'starter'
+  | 'engine'
+  | 'attacker'
+  | 'recovery'
+  | 'gust'
+  | 'stadium'
+  | 'draw_search'
+  | 'pivot'
+  | 'tech'
+  | 'finisher'
+  | 'energy'
+  | 'other'
+
+export interface Session {
+  id: string
+  type: SessionType
+  location: string
+  sessionDate: string
+  myDeckId: string
+  myDeckVersionId: string
+  bestOf?: 1 | 3
+  goal?: string
+  notes?: string
+  isActive: boolean
+  createdAt: string
+}
+
+export interface Deck {
+  id: string
+  name: string
+  archetype: string
+  pokemon?: string[]
+  createdAt: string
+}
+
+export interface DeckCard {
+  pokewalletId: string
+  name: string
+  setCode: string
+  setName: string
+  setId?: string
+  cardNumber: string
+  quantity: number
+  cardType?: string
+  role?: CardRole
+  isCritical?: boolean
+}
+
+export interface DeckVersion {
+  id: string
+  deckId: string
+  versionLabel: string
+  deckCards?: DeckCard[]
+  cardList?: string
+  hypothesis?: string
+  /** Whether the hypothesis held up, recorded once the version is superseded. */
+  hypothesisVerdict?: HypothesisVerdict
+  hypothesisNotes?: string
+  intendedMeta?: string
+  notes?: string
+  createdAt: string
+}
+
+export type ArchetypeSource = 'seed' | 'limitless' | 'custom'
+
+export interface Archetype {
+  id: string
+  name: string
+  icons: string[]
+  source: ArchetypeSource
+  updatedAt: string
+}
+
+export interface MatchLog {
+  id: string
+  /** Groups the games of one match. BO1 logs are a series of one. */
+  seriesId?: string
+  sessionId: string
+  sessionDate: string
+  sessionType: SessionType
+  location: string
+  myDeck: string
+  myDeckVersion: string
+  bestOf?: 1 | 3
+  opponentDeck: string
+  opponentArchetypeId?: string
+  opponentDeckConfidence: OpponentConfidence
+  result: MatchResult
+  firstOrSecond: 'first' | 'second'
+  setupQuality: SetupQuality
+  brickLevel: BrickLevel
+  primaryCause: string
+  avoidableLoss?: boolean
+  format?: GameFormat
+  roundNumber?: number
+  gameNumber?: number
+  secondaryCause?: string
+  pilotScore?: number
+  matchupFamiliarity?: Familiarity
+  prizeImpactLevel?: PrizeImpact
+  prizeIssueType?: string
+  prizePlayaroundQuality?: PlayaroundQuality
+  keyPrizedCards?: string
+  turningPoint?: string
+  keyDecision?: string
+  deadCard?: string
+  standoutCard?: string
+  notes?: string
+
+  // Imported from a PTCG Live game log
+  /** Raw log text, kept so the game can be re-analysed when the parser improves. */
+  gameLog?: string
+  turnCount?: number
+  prizesTaken?: number
+  opponentPrizesTaken?: number
+  openingHand?: string
+  /** Prize cards the log revealed as you picked them up. */
+  prizedCardsRevealed?: string
+  /** Deck cards never named in the log: prized or still in the deck, not distinguishable. */
+  unseenCards?: string
+
+  createdAt: string
+}

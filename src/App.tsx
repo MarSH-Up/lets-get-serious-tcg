@@ -1,0 +1,60 @@
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { Toaster } from '@/components/ui/sonner'
+import Home from '@/pages/Home'
+import CreateSession from '@/pages/CreateSession'
+import QuickLogMatch from '@/pages/QuickLogMatch'
+import FullLogMatch from '@/pages/FullLogMatch'
+import MatchHistory from '@/pages/MatchHistory'
+import DeckVersions from '@/pages/DeckVersions'
+import DeckImageView from '@/pages/DeckImageView'
+import ExportCsv from '@/pages/ExportCsv'
+import Settings from '@/pages/Settings'
+import MergeOpponents from '@/pages/MergeOpponents'
+import ImportLog from '@/pages/ImportLog'
+import SessionList from '@/pages/SessionList'
+import Stats from '@/pages/Stats'
+import { useIsDesktop } from '@/hooks/useIsDesktop'
+import { DesktopLayout } from '@/components/DesktopLayout'
+
+function AppContent() {
+  const isDesktop = useIsDesktop()
+
+  const routes = (
+    <Routes>
+      <Route path="/" element={<Home />} />
+      <Route path="/create-session" element={<CreateSession />} />
+      <Route path="/quick-log" element={<QuickLogMatch />} />
+      <Route path="/full-log" element={<FullLogMatch />} />
+      <Route path="/history" element={<MatchHistory />} />
+      <Route path="/history/:id/edit" element={<FullLogMatch />} />
+      <Route path="/decks" element={<DeckVersions />} />
+      <Route path="/deck-view/:versionId" element={<DeckImageView />} />
+      <Route path="/export" element={<ExportCsv />} />
+      <Route path="/settings" element={<Settings />} />
+      <Route path="/merge-opponents" element={<MergeOpponents />} />
+      <Route path="/import-log" element={<ImportLog />} />
+      <Route path="/sessions" element={<SessionList />} />
+      <Route path="/stats" element={<Stats />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  )
+
+  if (isDesktop) {
+    return <DesktopLayout>{routes}</DesktopLayout>
+  }
+
+  return (
+    <div className="max-w-[430px] mx-auto min-h-svh bg-background shadow-xl relative">
+      {routes}
+    </div>
+  )
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AppContent />
+      <Toaster position="bottom-center" />
+    </BrowserRouter>
+  )
+}
