@@ -1,0 +1,37 @@
+import type Dexie from 'dexie'
+import type { MatchLog } from '../types'
+import { backfillSeriesIds } from '../utils/series'
+
+/**
+ * Every schema version, in one place so the app database and the migration
+ * tests declare exactly the same thing. v4 carries no upgrade function: with
+ * Dexie Cloud, rows are never rewritten during a schema upgrade. Missing links
+ * are filled afterwards by the idempotent reconciliation instead.
+ */
+export function applySchema(db: Dexie): void {
+  db.version(1).stores({
+    sessions: '&id, isActive, createdAt',
+    decks: '&id, name, createdAt',
+    deckVersions: '&id, deckId, createdAt',
+    matchLogs: '&id, sessionId, createdAt, result',
+  })
+  db.version(2).stores({
+    archetypes: '&id, name, source',
+  })
+  // Series grouping: infer seriesId for logs written before the field existed.
+  db.version(3)
+    .stores({
+      matchLogs: '&id, sessionId, createdAt, result, seriesId',
+    })
+    .upgrade(async (tx) => {
+      const table = tx.table<MatchLog>('matchLogs')
+      const all = await table.toArray()
+      for (const { id, seriesId } of backfillSeriesIds(all)) {
+        await table.update(id, { seriesId })
+      }
+    })
+  db.version(4).stores({
+    matchLogs: '&id, sessionId, createdAt, result, seriesId, myDeckVersionId',
+    series: '&id, sessionId, myDeckVersionId, createdAt',
+  })
+}

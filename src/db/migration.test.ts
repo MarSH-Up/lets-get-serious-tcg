@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
-import { backfillSeriesIds } from '../utils/series'
+import { applySchema } from './schema'
 import type { MatchLog } from '../types'
 
 const DB_NAME = 'migration-test'
@@ -19,25 +19,17 @@ function openLegacyDb() {
   return db
 }
 
-/** The current schema, including the series backfill upgrade. */
+/** The v3 schema, i.e. an install that already ran the series backfill. */
+function openV3Db() {
+  const db = openLegacyDb()
+  db.version(3).stores({ matchLogs: '&id, sessionId, createdAt, result, seriesId' })
+  return db
+}
+
+/** The current schema, as the app declares it. */
 function openCurrentDb() {
   const db = new Dexie(DB_NAME)
-  db.version(1).stores({
-    sessions: '&id, isActive, createdAt',
-    decks: '&id, name, createdAt',
-    deckVersions: '&id, deckId, createdAt',
-    matchLogs: '&id, sessionId, createdAt, result',
-  })
-  db.version(2).stores({ archetypes: '&id, name, source' })
-  db.version(3)
-    .stores({ matchLogs: '&id, sessionId, createdAt, result, seriesId' })
-    .upgrade(async (tx) => {
-      const table = tx.table<MatchLog>('matchLogs')
-      const all = await table.toArray()
-      for (const { id, seriesId } of backfillSeriesIds(all)) {
-        await table.update(id, { seriesId })
-      }
-    })
+  applySchema(db)
   return db
 }
 
@@ -114,7 +106,7 @@ describe('v3 series migration', () => {
     const db = openCurrentDb()
     await db.open()
     expect(await db.table('matchLogs').count()).toBe(0)
-    expect(db.verno).toBe(3)
+    expect(db.verno).toBe(4)
     db.close()
   })
 
@@ -138,5 +130,27 @@ describe('v3 series migration', () => {
 
     expect(removed).toBe(2)
     expect(left.map(r => r.id)).toEqual(['keep'])
+  })
+
+  it('opening v3 data with v4 changes no row', async () => {
+    n = 0
+    const v3 = openV3Db()
+    await v3.open()
+    await v3.table('matchLogs').bulkAdd([
+      legacyGame({ id: 'a1', seriesId: 'series-a', roundNumber: 1, gameNumber: 1 }),
+      legacyGame({ id: 'a2', seriesId: 'series-a', roundNumber: 1, gameNumber: 2 }),
+      legacyGame({ id: 'b1', seriesId: 'legacy-solo|b1-0', bestOf: 1 }),
+    ])
+    const before = await v3.table<MatchLog>('matchLogs').orderBy('id').toArray()
+    v3.close()
+
+    const db = openCurrentDb()
+    await db.open()
+    const after = await db.table<MatchLog>('matchLogs').orderBy('id').toArray()
+    const seriesCount = await db.table('series').count()
+    db.close()
+
+    expect(after).toEqual(before)
+    expect(seriesCount).toBe(0)
   })
 })
