@@ -15,6 +15,19 @@ export function matchesTarget(s: MatchSeries, t: PlanTarget): boolean {
   return s.context.opponentArchetypeId === t.archetypeId
 }
 
+/**
+ * Spec 6.8, one rule everywhere: a series explicitly added to the plan
+ * (`addedToPlanAt` set) whose match was created before the plan.
+ */
+export function isRetroactive(s: MatchSeries, plan: Pick<TestingPlan, 'createdAt'>): boolean {
+  return s.row?.addedToPlanAt !== undefined && predatesPlan(s, plan)
+}
+
+/** The match was created before the plan, so adding it now would make it retroactive. */
+export function predatesPlan(s: MatchSeries, plan: Pick<TestingPlan, 'createdAt'>): boolean {
+  return s.createdAt < plan.createdAt
+}
+
 export interface TargetProgress {
   target: PlanTarget
   /** Finalized matches against this target, including extras. */
@@ -54,7 +67,7 @@ export interface AdjustedComparison {
   baseline: number | null
 }
 
-interface RateSummary {
+export interface RateSummary {
   record: MatchRecord
   winRate: WinRateEstimate | null
 }
@@ -69,6 +82,8 @@ export interface BaselineComparison {
 
 export interface PlanAnalysis {
   overall: { record: MatchRecord; winRate: WinRateEstimate | null; tieRate: number | null }
+  /** This plan's matches against any target: the like-for-like partner of the baseline on targets (spec 6.8). */
+  onTargets: RateSummary
   matchups: TargetProgress[]
   /** Per game, not per match. */
   firstSecond: { first: { wins: number; games: number }; second: { wins: number; games: number } }
@@ -81,6 +96,10 @@ export interface PlanAnalysis {
 function summarize(series: MatchSeries[]): RateSummary {
   const record = matchRecord(series)
   return { record, winRate: matchWinRate(record) }
+}
+
+function onAnyTarget(plan: TestingPlan, series: MatchSeries[]): MatchSeries[] {
+  return series.filter(s => plan.targets.some(t => matchesTarget(s, t)))
 }
 
 /** Defensive: the series row names this plan and its deck version is the plan's. Unknown versions are excluded (spec 6.1). */
@@ -108,8 +127,7 @@ export function planProgress(plan: TestingPlan, series: MatchSeries[]): PlanProg
   const countedTotal = targets.reduce((sum, t) => sum + t.counted, 0)
   const targetTotal = plan.targets.reduce((sum, t) => sum + t.targetMatches, 0)
   const overall = matchRecord(own)
-  const retroactive = own.filter(s =>
-    s.finalized && s.row?.addedToPlanAt !== undefined && s.createdAt < plan.createdAt).length
+  const retroactive = own.filter(s => s.finalized && isRetroactive(s, plan)).length
 
   return {
     ratio: targetTotal === 0 ? 0 : countedTotal / targetTotal,
@@ -224,7 +242,7 @@ function baselineComparison(
   const filtered = applyBaselineFilter(baselineSeries, filter)
   return {
     filter,
-    overallOnTargets: summarize(filtered.filter(s => plan.targets.some(t => matchesTarget(s, t)))),
+    overallOnTargets: summarize(onAnyTarget(plan, filtered)),
     overallAll: summarize(filtered),
     perTarget: plan.targets.map(t => ({
       archetypeId: t.archetypeId,
@@ -250,6 +268,7 @@ export function planAnalysis(
 
   return {
     overall: { record: overall, winRate: matchWinRate(overall), tieRate: tieRate(overall) },
+    onTargets: summarize(onAnyTarget(plan, own)),
     matchups: plan.targets.map(t => targetProgress(t, own)),
     firstSecond: firstSecond(own),
     assessments: assessmentSummary(own),

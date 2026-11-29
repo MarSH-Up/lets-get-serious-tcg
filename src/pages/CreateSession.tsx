@@ -14,6 +14,8 @@ import {
 import { useDecks } from '@/hooks/useDecks'
 import { useActiveSession } from '@/store/useActiveSession'
 import { db } from '@/db/database'
+import { PlanPicker } from '@/components/testing/PlanPicker'
+import { acceptsSession, type PlanChoice } from '@/components/testing/planChoice'
 import { SESSION_TYPES } from '@/constants/enums'
 import type { Session } from '@/types'
 
@@ -29,6 +31,8 @@ export default function CreateSession() {
   const [location, setLocation] = useState('')
   const [sessionDate, setSessionDate] = useState(new Date().toISOString().split('T')[0])
   const [goal, setGoal] = useState('')
+  // Optional default plan for the series logged in this session; each series may override it.
+  const [planChoice, setPlanChoice] = useState<PlanChoice>(undefined)
 
   const [newDeckName, setNewDeckName] = useState('')
   const [newDeckArchetype, setNewDeckArchetype] = useState('')
@@ -68,7 +72,12 @@ export default function CreateSession() {
     const version = deckVersions.find((v) => v.id === versionId)
     if (!deck || !version) return
 
-    await db.sessions.where('isActive').equals(1).modify({ isActive: false })
+    // The forms log BO1 unless the session says BO3, so the plan must take that format.
+    const plan = planChoice ? await db.testingPlans.get(planChoice) : undefined
+    if (planChoice && (!plan || !acceptsSession(plan, { myDeckVersionId: versionId }, bestOf ?? 1))) {
+      toast.error('The testing plan does not take this deck version or format')
+      return
+    }
 
     const session: Session = {
       id: uuidv4(),
@@ -79,11 +88,16 @@ export default function CreateSession() {
       myDeckVersionId: versionId,
       bestOf: bestOf ?? undefined,
       goal: goal.trim() || undefined,
+      ...(plan ? { testingPlanId: plan.id } : {}),
       isActive: true,
       createdAt: new Date().toISOString(),
     }
 
-    await db.sessions.add(session)
+    // IndexedDB cannot index booleans, so active sessions are found by scanning.
+    await db.transaction('rw', db.sessions, async () => {
+      await db.sessions.filter(s => s.isActive).modify({ isActive: false })
+      await db.sessions.add(session)
+    })
     setActiveSession(session, deck, version)
     toast.success('Session started!')
     navigate('/')
@@ -263,6 +277,15 @@ export default function CreateSession() {
                 </Select>
               )}
             </div>
+          )}
+
+          {versionId && (
+            <PlanPicker
+              session={{ myDeckVersionId: versionId }}
+              bestOf={bestOf ?? 1}
+              value={planChoice}
+              onChange={setPlanChoice}
+            />
           )}
         </div>
 

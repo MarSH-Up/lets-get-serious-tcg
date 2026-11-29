@@ -13,6 +13,8 @@ import { endTakesOverride, gamesDecideMatch } from '@/utils/series'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { OpponentDeckField } from '@/components/OpponentDeckField'
 import { SeriesEndField, type ChosenEnd } from '@/components/SeriesEndField'
+import { PlanPicker } from '@/components/testing/PlanPicker'
+import { resolvePlanChoice, type PlanChoice } from '@/components/testing/planChoice'
 import { getPtcgLiveUsername } from '@/services/ptcgLive'
 import {
   parseGameLog, splitGameLogs, unseenFromDeck, suggestArchetype, type ParsedGameLog,
@@ -114,6 +116,7 @@ export default function ImportLog() {
   const [endChoice, setEndChoice] = useState<ChosenEnd | null>(null)
   const [override, setOverride] = useState<MatchResult | null>(null)
   const [saving, setSaving] = useState(false)
+  const [planChoice, setPlanChoice] = useState<PlanChoice>(undefined)
 
   const games: ParsedGameLog[] = useMemo(() => {
     if (!text.trim() || !username) return []
@@ -207,6 +210,7 @@ export default function ImportLog() {
         resultOverride: endTakesOverride(end) ? override ?? undefined : undefined,
         assessmentScope: 'game',
         games: newGames,
+        testingPlanId: await resolvePlanChoice(planChoice, activeSession, bestOf),
       })
       toast.success(games.length > 1 ? `Match imported (${games.length} games)` : 'Match imported')
       navigate('/history')
@@ -297,6 +301,9 @@ export default function ImportLog() {
                 Their Pokémon: {games.flatMap(g => g.opponentPokemon).filter((v, i, a) => a.indexOf(v) === i).join(', ') || '—'}
               </p>
             </div>
+
+            {/* The pasted games decide BO1 or BO3, so the plans offered follow them. */}
+            <PlanPicker session={activeSession} bestOf={bestOf} value={planChoice} onChange={setPlanChoice} />
 
             <div style={{ height: 1, background: T.hairline }} />
           </>

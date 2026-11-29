@@ -97,7 +97,8 @@ export function checkPlanCompatibility(
   return null
 }
 
-function validateTargets(input: Pick<PlanInput, 'targets' | 'format' | 'status'>): string[] {
+/** The target, format and status rules alone, without the deck identity. */
+export function validateTargets(input: Pick<PlanInput, 'targets' | 'format' | 'status'>): string[] {
   const errors: string[] = []
   if (!FORMATS.includes(input.format)) errors.push(`Unknown format: ${String(input.format)}`)
   if (!STATUSES.includes(input.status)) errors.push(`Unknown status: ${String(input.status)}`)
@@ -275,16 +276,31 @@ export async function deletePlan(id: string): Promise<DeletedPlan> {
   })
 }
 
-/** Undoes `deletePlan`. A series or session that joined another plan meanwhile keeps it. */
-export async function restorePlan(d: DeletedPlan): Promise<void> {
-  await db.transaction('rw', [db.testingPlans, db.series, db.sessions], async () => {
+export interface RestoredPlan {
+  /** Series that joined another plan after the delete and kept it. */
+  seriesKeptElsewhere: number
+  /** Sessions that took another default plan after the delete and kept it. */
+  sessionsKeptElsewhere: number
+}
+
+/** Undoes `deletePlan`. A series or session that joined another plan meanwhile keeps it, and is counted. */
+export async function restorePlan(d: DeletedPlan): Promise<RestoredPlan> {
+  return db.transaction('rw', [db.testingPlans, db.series, db.sessions], async () => {
     await db.testingPlans.put(d.plan)
-    await db.series.where('id').anyOf(d.seriesIds).modify(r => {
-      if (r.testingPlanId === undefined) r.testingPlanId = d.plan.id
-    })
-    await db.sessions.where('id').anyOf(d.sessionIds).modify(s => {
-      if (s.testingPlanId === undefined) s.testingPlanId = d.plan.id
-    })
+    const restoredSeries = await db.series.where('id').anyOf(d.seriesIds)
+      .filter(r => r.testingPlanId === undefined)
+      .modify(r => { r.testingPlanId = d.plan.id })
+    const restoredSessions = await db.sessions.where('id').anyOf(d.sessionIds)
+      .filter(s => s.testingPlanId === undefined)
+      .modify(s => { s.testingPlanId = d.plan.id })
+    const [seriesLeft, sessionsLeft] = await Promise.all([
+      db.series.where('id').anyOf(d.seriesIds).count(),
+      db.sessions.where('id').anyOf(d.sessionIds).count(),
+    ])
+    return {
+      seriesKeptElsewhere: seriesLeft - restoredSeries,
+      sessionsKeptElsewhere: sessionsLeft - restoredSessions,
+    }
   })
 }
 

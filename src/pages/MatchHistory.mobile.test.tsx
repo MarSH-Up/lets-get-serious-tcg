@@ -6,7 +6,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { toast } from 'sonner'
 import MatchHistory from './MatchHistory'
 import { db } from '../db/database'
-import type { MatchLog, SeriesRow } from '../types'
+import type { MatchLog, SeriesRow, TestingPlan } from '../types'
 
 /**
  * History on a phone (useIsDesktop false): expanded game lines and the inline
@@ -55,7 +55,7 @@ async function renderHistory() {
 beforeEach(async () => {
   vi.mocked(toast.success).mockClear()
   vi.mocked(toast.error).mockClear()
-  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear()])
+  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear(), db.testingPlans.clear()])
 })
 afterEach(cleanup)
 
@@ -134,5 +134,89 @@ describe('Delete on a match that needs attention (phone)', () => {
     expect(options.action.label).toBe('Undo')
     options.action.onClick()
     await waitFor(async () => expect(await db.series.get('orphan')).toBeDefined())
+  })
+})
+
+describe('Plan membership on a phone', () => {
+  const PLAN: TestingPlan = {
+    id: 'p1', name: 'Gardevoir campaign', deckId: 'd1', deckVersionId: 'v1', deckName: 'Dragapult Dusknoir',
+    versionLabel: 'v1.0.0', hypothesis: 'Beats Gardevoir', format: 'mixed',
+    targets: [{ archetypeId: 'gardevoir', archetypeName: 'Gardevoir ex', targetMatches: 5 }],
+    skillObjectives: [], origin: { kind: 'manual' }, revisions: [], status: 'active',
+    createdAt: '2026-08-20T00:00:00.000Z', updatedAt: '2026-08-20T00:00:00.000Z',
+  }
+
+  beforeEach(async () => {
+    await db.testingPlans.add(PLAN)
+    await db.matchLogs.add(game({ id: 'solo', seriesId: 'solo', bestOf: 1, myDeckId: 'd1', myDeckVersionId: 'v1' }))
+  })
+
+  it('adds and removes with touch-sized buttons, each with an undo', async () => {
+    await renderHistory()
+
+    const add = await screen.findByRole('button', { name: 'Add to plan…' })
+    expect(add.style.minHeight).toBe('40px')
+    fireEvent.click(add)
+    const dialog = await screen.findByRole('dialog')
+    const option = within(dialog).getByRole('radio', { name: 'Gardevoir campaign' })
+    expect(option.style.minHeight).toBe('40px')
+    expect(within(dialog).getByText(/tagged as added retroactively/)).toBeTruthy()
+    const confirm = within(dialog).getByRole('button', { name: 'Add to plan' })
+    expect(confirm.style.minHeight).toBe('40px')
+    expect(within(dialog).getByRole('button', { name: 'Cancel' }).style.minHeight).toBe('40px')
+    fireEvent.click(confirm)
+
+    const remove = await screen.findByRole('button', { name: 'Remove from plan' })
+    expect(remove.style.minHeight).toBe('40px')
+    expect((await db.series.get('solo'))?.testingPlanId).toBe('p1')
+    expect(screen.getByText('Added retroactively')).toBeTruthy()
+
+    fireEvent.click(remove)
+    await screen.findByRole('button', { name: 'Add to plan…' })
+    expect((await db.series.get('solo'))?.testingPlanId).toBeUndefined()
+
+    // Undo the removal: back in the plan.
+    const calls = vi.mocked(toast.success).mock.calls
+    const options = calls[calls.length - 1][1] as { action: { label: string; onClick: () => void } }
+    expect(options.action.label).toBe('Undo')
+    options.action.onClick()
+    await screen.findByRole('button', { name: 'Remove from plan' })
+  })
+
+  function soloRow(overrides: Partial<SeriesRow> = {}): SeriesRow {
+    return { ...orphanRow(), id: 'solo', bestOf: 1, context: { ...orphanRow().context, bestOf: 1 }, ...overrides }
+  }
+
+  it('shows a plan that is not on this device as missing, with a touch-sized clear action and undo', async () => {
+    await db.series.add(soloRow({ testingPlanId: 'gone', addedToPlanAt: '2026-08-21T00:00:00.000Z' }))
+    await renderHistory()
+
+    expect(await screen.findByText('Plan missing')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Add to plan…' })).toBeNull()
+    const clear = screen.getByRole('button', { name: 'Clear plan link' })
+    expect(clear.style.minHeight).toBe('40px')
+    fireEvent.click(clear)
+
+    await waitFor(async () => expect((await db.series.get('solo'))?.testingPlanId).toBeUndefined())
+    expect((await db.series.get('solo'))?.addedToPlanAt).toBeUndefined()
+    await screen.findByRole('button', { name: 'Add to plan…' })
+    expect(screen.queryByText('Plan missing')).toBeNull()
+
+    const calls = vi.mocked(toast.success).mock.calls
+    const options = calls[calls.length - 1][1] as { duration: number; action: { label: string; onClick: () => void } }
+    expect(options.duration).toBe(10000)
+    expect(options.action.label).toBe('Undo')
+    options.action.onClick()
+    await screen.findByText('Plan missing')
+    expect((await db.series.get('solo'))?.testingPlanId).toBe('gone')
+  })
+
+  it('tags retroactive only a match explicitly added to the plan, like the plan figures', async () => {
+    // Logged into the plan (no addedToPlanAt), with a creation time before the plan's.
+    await db.series.add(soloRow({ testingPlanId: 'p1' }))
+    await renderHistory()
+
+    expect(await screen.findByText('Plan · Gardevoir campaign')).toBeTruthy()
+    expect(screen.queryByText('Added retroactively')).toBeNull()
   })
 })

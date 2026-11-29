@@ -13,6 +13,9 @@ import MergeOpponents from '@/pages/MergeOpponents'
 import ImportLog from '@/pages/ImportLog'
 import SessionList from '@/pages/SessionList'
 import Stats from '@/pages/Stats'
+import TestingPlans from '@/pages/testing/TestingPlans'
+import TestingPlanForm from '@/pages/testing/TestingPlanForm'
+import TestingPlanDetail from '@/pages/testing/TestingPlanDetail'
 import { MetaOverview } from '@/pages/meta/MetaOverview'
 import { TournamentExplorer } from '@/pages/meta/TournamentExplorer'
 import { TournamentDetail } from '@/pages/meta/TournamentDetail'
@@ -40,6 +43,10 @@ function AppContent() {
       <Route path="/import-log" element={<ImportLog />} />
       <Route path="/sessions" element={<SessionList />} />
       <Route path="/stats" element={<Stats />} />
+      <Route path="/testing" element={<TestingPlans />} />
+      <Route path="/testing/new" element={<TestingPlanForm />} />
+      <Route path="/testing/:planId/edit" element={<TestingPlanForm />} />
+      <Route path="/testing/:planId" element={<TestingPlanDetail />} />
       <Route path="/meta" element={<MetaOverview />} />
       <Route path="/meta/tournaments" element={<TournamentExplorer />} />
       <Route path="/meta/tournaments/:id" element={<TournamentDetail />} />

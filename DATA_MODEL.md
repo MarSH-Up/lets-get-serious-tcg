@@ -1,13 +1,13 @@
 # Let's Get Serious — Data Model & Stats Reference
 
 > Working document for probability analysis and future stats features.
-> Generated from codebase audit, May 2026. Updated for M1 (Data Integrity), v1.5.0.
+> Generated from codebase audit, May 2026. Updated for M1 (Data Integrity) and M2 (Testing Lab), v1.6.0.
 
 ---
 
 ## Storage
 
-Local-first: all data lives in **IndexedDB** via Dexie (`pokemon-tracker` database) and works fully offline. Optional Dexie Cloud sync (see `ENVIRONMENT.md`). The current schema is **v4** (`src/db/schema.ts`).
+Local-first: all data lives in **IndexedDB** via Dexie (`pokemon-tracker` database) and works fully offline. Optional Dexie Cloud sync (see `ENVIRONMENT.md`). The current schema is **v5** (`src/db/schema.ts`).
 
 | Table | Key | Indexes |
 |---|---|---|
@@ -16,9 +16,10 @@ Local-first: all data lives in **IndexedDB** via Dexie (`pokemon-tracker` databa
 | `deckVersions` | `id` | `deckId`, `createdAt` |
 | `matchLogs` | `id` | `sessionId`, `createdAt`, `result`, `seriesId` (v3), `myDeckVersionId` (v4) |
 | `archetypes` | `id` | `name`, `source` (v2) |
-| `series` | `id` | `sessionId`, `myDeckVersionId`, `createdAt` (v4) |
+| `series` | `id` | `sessionId`, `myDeckVersionId`, `createdAt` (v4), `testingPlanId` (v5) |
+| `testingPlans` | `id` | `status`, `deckVersionId`, `createdAt` (v5) |
 
-Schema versions: v3 backfills `seriesId` in an `upgrade()`. **v4 only declares the new index and table; it has no `upgrade()` transform.** With Dexie Cloud, rows must not be rewritten during a schema upgrade, so missing links are filled afterwards by the idempotent reconciliation (see MatchLog, below).
+Schema versions: v3 backfills `seriesId` in an `upgrade()`. **v4 and v5 only declare new indexes and tables; they have no `upgrade()` transform.** With Dexie Cloud, rows must not be rewritten during a schema upgrade, so missing links are filled afterwards by the idempotent reconciliation (see MatchLog, below).
 
 ### Archetype (v2)
 
@@ -49,7 +50,8 @@ One session = one event day (league, regional, testing, etc.).
 | `bestOf` | 1 \| 3 \| undefined | Determines BO1 vs BO3 logging mode |
 | `goal` | string? | Free text |
 | `notes` | string? | Free text |
-| `isActive` | boolean | Only one session can be active |
+| `testingPlanId` | string? | Default testing plan for series logged in this session; a series may override it. Added in v5 (see Testing Lab) |
+| `isActive` | boolean | Only one session can be active. Creating a session ends every other active session (see M2 fixes) |
 | `createdAt` | ISO string | |
 
 **SessionType values:** `testing` · `league` · `league_challenge` · `league_cup` · `regional` · `international` · `worlds` · `special` · `prerelease` · `online`
@@ -201,7 +203,7 @@ One row per match in `series` (`src/db/seriesRepo.ts`, types in `src/types/index
 | `end` | SeriesEnd? | How the match ended, see below |
 | `resultOverride` | MatchResult? | Explicit result for ends that carry one |
 | `assessmentScope` | `game` \| `series`? | `series` = setup/brick asked once for the whole match (QuickLog and FullLog BO3) |
-| `testingPlanId`, `addedToPlanAt` | string? | Reserved for the testing plans milestone |
+| `testingPlanId`, `addedToPlanAt` | string? | Plan membership and when it was set (see Testing Lab). Absent = in no plan |
 | `context` | SeriesContext | Series-level facts (session, deck labels, opponent, round, causes, familiarity), so a series with no games still has context |
 | `note` | string? | |
 | `createdAt`, `updatedAt` | ISO string | |
@@ -249,6 +251,134 @@ A series with no row, or a row with `verification: 'legacy_assumed'`, is counted
 ### Exact undo
 
 Every repository mutation returns `{ before, after }` snapshots (`row` or `null`, plus the games). `undo` restores exactly the `before` state, including deleting a row that did not exist before and re-adding deleted games. Undo is **refused** (`UndoConflictError`) if the series no longer equals the `after` snapshot, for example because another edit or a sync changed it in between.
+
+---
+
+## Testing Lab (M2)
+
+A **testing plan** is a hypothesis about one deck version, plus per-matchup match targets. Plans live in the `testingPlans` table (`src/db/testingPlanRepo.ts` is the only write path). **A plan stores no counters, rates or progress**: everything is derived on read from the series that carry its id (`src/stats/planStats.ts`).
+
+### TestingPlan
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | UUID |
+| `name` | string | |
+| `deckId`, `deckVersionId` | string | Deck and version under test, by id. Locked once the plan has series |
+| `deckName`, `versionLabel` | string | Display snapshots, refreshed only when the identity they describe changes |
+| `baselineVersionId`, `baselineVersionLabel` | string? | Optional version to compare against: same deck, different from the version under test |
+| `hypothesis` | string | What the version is expected to do |
+| `format` | `bo1` \| `bo3` \| `mixed` | BO3 means a series with `bestOf === 3`; anything else is BO1 |
+| `targets` | PlanTarget[] | `{ archetypeId, archetypeName, targetMatches, targetWinRate? }`. Embedded, one per archetype |
+| `skillObjectives` | `never[]` | Reserved for M8; always empty |
+| `origin` | `{ kind: 'manual' }` | Meta-derived origins arrive in M4 |
+| `revisions` | PlanRevision[] | `{ at, field: hypothesis \| targets \| format, previous }`: a simple change log shown in the plan, not event sourcing |
+| `status` | `active` \| `completed` \| `archived` | `completedAt` is stamped on completing and cleared on returning to active |
+| `verdict` | `confirmed` \| `rejected` \| `inconclusive`? | Always set by the player (see Plan verdict) |
+| `verdictNotes`, `notes`, `conclusions` | string? | Free text |
+| `createdAt`, `updatedAt`, `completedAt` | ISO string | |
+
+### Validation rules
+
+| Rule | Where it applies |
+|---|---|
+| At least one target; each archetype only once | Create and edit |
+| `targetMatches` is a whole number of at least 1; `targetWinRate` a whole number from 0 to 100 | Create and edit |
+| Version under test belongs to the deck; baseline belongs to the same deck and differs from the version under test | Create and edit |
+| Unknown keys are refused at runtime (allowlist), unknown `format` or `status` is refused | Create and edit |
+| **Identity lock:** `deckId` and `deckVersionId` cannot change once the plan has any series (`PlanLockedError`) | Edit |
+| A `format` change must keep every existing series compatible | Edit |
+| Hypothesis, targets and format changes are appended to `revisions` | Edit |
+
+**Duplicate for another version.** To test another version, `duplicatePlan` creates a new *active* plan for a different version of the same deck (never the source's own version): same hypothesis, format and targets, no series, name `<name> (copy)`.
+
+**Delete and archive never delete logs.** Archiving only sets the status. Deleting removes the plan and clears `testingPlanId` on its series and sessions in one transaction; `restorePlan` undoes it (a series or session that joined another plan meanwhile keeps it).
+
+### Membership
+
+Membership is explicit and lives on the series: `SeriesRow.testingPlanId` plus `addedToPlanAt`. A match is **never assigned to a plan automatically**, and no historical log is ever tagged without the player asking.
+
+- **Session default.** `Session.testingPlanId` is the default plan for series logged in that session. Each series may override it or choose none. Starting a session from a plan's sheet creates a testing session with the plan's deck, version, today's date and the plan as default; its `bestOf` follows the plan's format (a mixed plan takes the player's choice, default BO1).
+- **Compatibility** (checked when a series is created or added, `checkPlanCompatibility`): the plan must be `active`; the series version must be known and equal `plan.deckVersionId`; the format must be accepted (`bo1` takes BO1, `bo3` takes BO3, `mixed` both). A series with an unknown version cannot join a plan.
+- **Retroactive tagging.** A compatible, already-logged series can be added to a plan explicitly (whole series, `assignSeriesToPlan`), or removed again. Undo goes through the series repository's `undo`. A series is **added retroactively** when it was explicitly added (`addedToPlanAt` set) and its match was created before the plan; a series logged straight into a plan has no `addedToPlanAt` and is never retroactive. `addedToPlanAt` is meaningful only together with `testingPlanId`. The plan discloses the count (`PlanProgress.retroactive`: finalized members that meet the rule) and History tags the same series, through one shared rule (`isRetroactive` in `planStats`). A legacy series gets a `legacy_assumed` row when added, so it stays `legacy_assumed_finalized`.
+- **Dangling references.** A series may name a plan this device does not have (deleted on another device, or missing from a restored backup). It is kept as it is and reported (`findDanglingPlanRefs`); it is not counted in any plan. History shows it with a visible **Plan missing** chip and a **Clear plan link** action (with undo) that removes the reference.
+
+### Progress
+
+```
+progress = Σ min(completed_t, target_t) / Σ target_t
+```
+
+| Rule | Detail |
+|---|---|
+| `completed_t` | Finalized series of this plan whose opponent matches target `t` (`matchesTarget`: exact archetype id) |
+| No compensation | A surplus against one matchup never fills the gap in another: each target is capped at its own `targetMatches` |
+| Ties count | A tie is a finished match |
+| Excluded | `abandoned` series, disclosed as not finalized, and inconsistent series (`row_games_mismatch`), disclosed as needing attention |
+| Unknown version | A series whose version is unknown, or is not the plan's version, never counts |
+| Extras and off-plan | Matches above a target, and matches against archetypes that are not targets, appear in the stats only (off-plan has its own record) |
+| Derived | Computed on every read; nothing is stored |
+
+### Completion versus evidence
+
+Reaching 100% means the planned matches were played. It is **not** evidence that the hypothesis held. Evidence is read from the results themselves: match win rate with its Wilson 95% interval and the `small` flag (n < 10) per matchup and overall, as everywhere else (see Statistics definitions). Marking a plan `completed` and recording its verdict are separate, player-made decisions; neither is derived from progress.
+
+### Baseline comparison
+
+Compares the plan with finalized matches of `baselineVersionId`, taken from **any plan or none**.
+
+| Part | Definition |
+|---|---|
+| Filters | Format (BO1 / BO3) and session date range (inclusive), applied to the baseline side |
+| Per matchup | Same archetype on both sides: record and win rate |
+| Overall, **on targets** | Baseline matches against the plan's target archetypes only (the descriptive headline), shown beside **this version on targets**: the plan's own matches against any target, so off-plan matches never enter the comparison |
+| Overall, **all** | Every baseline match, as a secondary line |
+| **Matchup-adjusted comparison** | Common weights for both versions: `weight_t = targetMatches_t / Σ targetMatches`. Uses only matchups where **both** sides have at least 3 matches; the result is the weighted mean of the win rates over those, renormalized to the covered weight |
+| When it is shown | Only when the covered matchups carry at least **50%** of the plan's weight. Otherwise it is hidden, with the matchups lacking data listed |
+| Intervals | **None** on the adjusted figure |
+| Reading | **Descriptive, historical, not causal.** The baseline was played in another period, against another field, possibly by different pilots; no A/B machinery or significance is claimed |
+
+Legacy-assumed matches in the baseline are flagged. A plan with no baseline shows no comparison.
+
+### Plan verdict
+
+`verdict` (`confirmed` | `rejected` | `inconclusive`) with `verdictNotes` is the outcome of the **plan**: always set by the player, never computed. It is **independent of the version verdict** (`DeckVersion.hypothesisVerdict`, recorded once a version is superseded): the two can differ, and neither writes the other.
+
+### Plan templates (JSON)
+
+A template shares a plan's shape without any row ids (`src/utils/planJson.ts`, validated with Zod, `kind: "lgs-testing-plan"`, `version: 1`). The deck and version are exported as **name + label**; targets carry an archetype id and/or name.
+
+```json
+{
+  "kind": "lgs-testing-plan",
+  "version": 1,
+  "name": "Second Boss test",
+  "deck": { "name": "Charizard ex", "versionLabel": "v1.1.0" },
+  "hypothesis": "A second Boss fixes the prize trade",
+  "format": "bo1",
+  "targets": [
+    { "archetypeId": "gholdengo-ex", "archetypeName": "Gholdengo ex", "targetMatches": 4, "targetWinRate": 50 }
+  ]
+}
+```
+
+Optional: `baselineVersionLabel`, `notes`, `targetWinRate`, `archetypeId`. Import is a **draft for review**, never an automatic save: the version is preselected only on a unique exact deck-name and label match, targets resolve by id, then exact name, then a list of similar names. **Importing never creates decks, versions or archetypes**; an unresolved piece must be picked from what already exists. Invalid files produce a plain message, never a schema dump.
+
+### Sample plan
+
+"Load sample data" (Settings) also creates one sample plan, *Second Boss test (sample)*: a BO1 plan for the sample deck's second version against its first, with Charizard and Gholdengo targets and one off-plan Miraidon match. Removing the sample data deletes it through `deletePlan`, so a real match that joined it is released, not deleted.
+
+### Mobile bento components
+
+Mobile pages use a bento layout (`src/components/bento/`): `BentoGrid` (two columns, 12 px gap, optional group label), `BentoTile` (sizes `1x1`, `2x1`, `2x2`; tones; a link, a button or static), and `StatTile` (label, value, sub-line with the denominator). The mobile navigation (`MobileNav`) shows Home, Log, History and Stats in the bar and a *More* sheet of bento tiles that reaches every other screen, including **Testing Lab** (`/testing`). Routes: `/testing`, `/testing/new`, `/testing/:planId`, `/testing/:planId/edit`. Desktop keeps full functionality.
+
+### M2 fixes worth knowing
+
+| Fix | Effect |
+|---|---|
+| Creating a session ends **every** other active session | The old query looked for `isActive` equal to the number 1, which never matches a boolean (IndexedDB cannot index booleans), so earlier active sessions stayed active. It now scans for `isActive` and ends them in the same transaction that adds the new session. Plan logging relies on exactly one active session |
+
+The archetype seeding fix (the hook no longer writes the bundled seed inside its live query; `ensureArchetypeSeed()` seeds once at startup, idempotently) shipped at the M1 tip, before M2.
 
 ---
 
@@ -446,24 +576,25 @@ Useful for prep: which decks show up at a given store or event?
 
 ### Full export (JSON bundle) — `/export`
 
-`buildExportBundle` (`src/utils/exportBundle.ts`) writes a single self-describing file, **bundle version 2**: matches grouped by series with their games inside, `seriesRows` (the raw `series` table, so zero-game series survive), decks with every version's decklist, roles, card count and a **diff against the previous version**, sessions, archetypes, and a `summary`.
+`buildExportBundle` (`src/utils/exportBundle.ts`) writes a single self-describing file, **bundle version 3**: matches grouped by series with their games inside, `seriesRows` (the raw `series` table, so zero-game series survive), `testingPlans`, decks with every version's decklist, roles, card count and a **diff against the previous version**, sessions, archetypes, and a `summary`.
 
 | Part | Content |
 |---|---|
-| Each `matches[]` entry | `seriesId`, `result`, `gamesWon`, `gamesLost`, `date`, opponent, my deck labels, plus `end`, `status` (`verified` \| `legacy_assumed_finalized` \| `not_finalized`), `resultOverride` and `inconsistent: true` when the series is flagged `row_games_mismatch`; `games` is empty for a series recorded with no games |
-| `summary` | Counts of matches, games, sessions, decks, `notFinalizedMatches`, `inconsistentMatches`, `legacyAssumedMatches`; `overallWinRate` = match win rate with a Wilson 95% interval, **`null` when there are no matches** |
-| `codebook` | Defines every field and states the caveats an analysis would otherwise get wrong: which numbers are self-reported, that `primaryCause` describes the match and is empty on wins, that `unseenCards` means prized *or* still in the deck. Entries added in v2: `myDeckVersionId`, `end`, `status`, `legacy_assumed_finalized`, `resultOverride` |
+| Each `matches[]` entry | `seriesId`, `result`, `gamesWon`, `gamesLost`, `date`, opponent, my deck labels, plus `end`, `status` (`verified` \| `legacy_assumed_finalized` \| `not_finalized`), `resultOverride` `testingPlanId` when the match is in a plan, and `inconsistent: true` when the series is flagged `row_games_mismatch`; `games` is empty for a series recorded with no games |
+| `summary` | Counts of matches, games, sessions, decks, `testingPlans`, `notFinalizedMatches`, `inconsistentMatches`, `legacyAssumedMatches`; `overallWinRate` = match win rate with a Wilson 95% interval, **`null` when there are no matches** |
+| `codebook` | Defines every field and states the caveats an analysis would otherwise get wrong: which numbers are self-reported, that `primaryCause` describes the match and is empty on wins, that `unseenCards` means prized *or* still in the deck. Entries added in v2: `myDeckVersionId`, `end`, `status`, `legacy_assumed_finalized`, `resultOverride`. Added in v3: `testingPlans`, `testingPlanId`, `addedToPlanAt` |
 
 Raw game logs are optional to keep the file small.
 
-`parseExportBundle` reads it back and refuses anything that is not one of our exports (wrong format, a newer bundle version, missing matches or decks). **`seriesRows` are validated on restore**: each must have string `id`, `sessionId`, `createdAt`, `updatedAt`, an object `context` and a valid `verification`; otherwise the whole restore is refused as malformed. A v1 bundle without `seriesRows` restores as before.
+`parseExportBundle` reads it back and refuses anything that is not one of our exports (wrong format, a newer bundle version, missing matches or decks). **`seriesRows` are validated on restore**: each must have string `id`, `sessionId`, `createdAt`, `updatedAt`, an object `context` and a valid `verification`; otherwise the whole restore is refused as malformed. **`testingPlans` are validated too** (string ids and labels, a targets array); malformed plans refuse the whole restore. A v1 or v2 bundle without `testingPlans` restores as before.
 
 ### Restore merge rule
 
-`restoreBundle` (`src/db/restore.ts`) runs in one transaction and merges **per row** as `{ ...local, ...backup }`: backup fields win, fields the backup does not carry stay as they are locally, missing rows are added, **nothing is deleted**. Re-importing the same backup is a no-op only when nothing was edited locally in between; otherwise the backup's values win again for every field it carries.
+`restoreBundle` (`src/db/restore.ts`) runs in one transaction and merges **per row** as `{ ...local, ...backup }`: backup fields win, fields the backup does not carry stay as they are locally, missing rows are added, **nothing is deleted**. This covers `testingPlans` (a plan's `status` and `completedAt` travel as a unit, like a series' verification and end). Re-importing the same backup is a no-op only when nothing was edited locally in between; otherwise the backup's values win again for every field it carries.
 
 - For `series` rows, `verification`, `end` and `resultOverride` travel **as a unit**: when the backup states a verification, its `end` and `resultOverride` replace the local ones (a `legacy_assumed` backup row drops a local `end`), so a row never ends up verified without an `end` or the reverse.
 - After the merge, `reconcileLegacyLinks()` runs to link deck versions and series ids.
+- **Dangling plan references** (series whose plan is not in the backup nor on this device) are kept as they are and reported in the restore result (`danglingPlanRefs`).
 
 This is the only complete backup of the app.
 

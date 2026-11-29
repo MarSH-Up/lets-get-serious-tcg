@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { CalendarDays, ClipboardPen, Download, FileInput, Globe, Layers, Settings, type LucideIcon } from 'lucide-react'
+import { CalendarDays, ClipboardPen, Download, FileInput, FlaskConical, Globe, Layers, Settings, type LucideIcon } from 'lucide-react'
 import { BentoGrid, BentoTile } from './bento'
 import { useCloudSync, type CloudSyncState } from '../hooks/useCloudSync'
 
@@ -20,6 +20,7 @@ const BAR: Destination[] = [
 const MORE: Array<Destination & { icon: LucideIcon }> = [
   { label: 'Decks', to: '/decks', activeFor: ['/decks', '/deck-view'], icon: Layers },
   { label: 'Sessions', to: '/sessions', activeFor: ['/sessions', '/create-session'], icon: CalendarDays },
+  { label: 'Testing Lab', to: '/testing', activeFor: ['/testing'], icon: FlaskConical },
   { label: 'Meta', to: '/meta', activeFor: ['/meta'], icon: Globe },
   { label: 'Full log', to: '/full-log', activeFor: [], icon: ClipboardPen },
   { label: 'Export & backup', to: '/export', activeFor: ['/export'], icon: Download },

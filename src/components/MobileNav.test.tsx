@@ -30,6 +30,7 @@ function renderNav(path = '/') {
 const MORE_DESTINATIONS: Array<[string, string]> = [
   ['Decks', '/decks'],
   ['Sessions', '/sessions'],
+  ['Testing Lab', '/testing'],
   ['Meta', '/meta'],
   ['Export & backup', '/export'],
   ['Import game log', '/import-log'],
@@ -131,16 +132,16 @@ describe('More sheet as a bento grid', () => {
       expect(tile.getAttribute('data-size')).toBe('1x1')
       expect(tile.querySelector('[aria-hidden] svg')).toBeTruthy()
     }
-    expect(within(sheet).getAllByRole('link')).toHaveLength(7)
+    expect(within(sheet).getAllByRole('link')).toHaveLength(8)
   })
 
-  it('More sheet lists Meta right after Sessions', () => {
+  it('More sheet lists Meta right after the Testing Lab', () => {
     renderNav('/meta/tournaments')
     expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-current')).toBe('page')
     fireEvent.click(screen.getByRole('button', { name: 'More' }))
     const sheet = screen.getByRole('dialog', { name: 'More' })
     const names = within(sheet).getAllByRole('link').map(link => link.textContent)
-    expect(names.indexOf('Meta')).toBe(names.indexOf('Sessions') + 1)
+    expect(names.indexOf('Meta')).toBe(names.indexOf('Testing Lab') + 1)
     const meta = within(sheet).getByRole('link', { name: 'Meta' })
     expect(meta.getAttribute('href')).toBe('/meta')
     expect(meta.getAttribute('aria-current')).toBe('page')
@@ -253,7 +254,7 @@ describe('Desktop sidebar', () => {
       </MemoryRouter>,
     )
     const links = screen.getAllByRole('link').map(link => link.textContent)
-    expect(links.indexOf('Meta')).toBe(links.indexOf('Stats') + 1)
+    expect(links.indexOf('Meta')).toBe(links.indexOf('Testing Lab') + 1)
     expect(screen.getByRole('link', { name: 'Meta' }).getAttribute('href')).toBe('/meta')
     expect(screen.getByRole('link', { name: 'Meta' }).getAttribute('aria-current')).toBe('page')
     expect(screen.getByRole('link', { name: 'Stats' }).getAttribute('aria-current')).toBeNull()

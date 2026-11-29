@@ -1,13 +1,18 @@
 import type { Table } from 'dexie'
 import { db } from './database'
 import { reconcileLegacyLinks } from './reconcile'
+import { findDanglingPlanRefs } from './testingPlanRepo'
 import type { RestorePayload } from '../utils/exportBundle'
-import type { SeriesRow } from '../types'
+import type { SeriesRow, TestingPlan } from '../types'
 
 export interface RestoreResult {
   added: number
   merged: number
+  /** Series that point at a testing plan this device does not have. They are kept as they are. */
+  danglingPlanRefs: string[]
 }
+
+type RowCounts = Pick<RestoreResult, 'added' | 'merged'>
 
 /** Fields the backup does not carry stay as they are locally. */
 function withoutUndefined<T extends object>(row: T): T {
@@ -27,11 +32,18 @@ function mergeSeries(local: SeriesRow, backup: SeriesRow): SeriesRow {
   return merged
 }
 
+/** A plan's status and its completion date describe one fact, so the backup's status brings its own date. */
+function mergePlan(local: TestingPlan, backup: TestingPlan): TestingPlan {
+  const merged: TestingPlan = { ...local, ...withoutUndefined(backup) }
+  if (backup.status !== undefined && backup.completedAt === undefined) delete merged.completedAt
+  return merged
+}
+
 async function mergeRows<T extends { id: string }>(
   table: Table<T, string>,
   backup: T[],
   combine: (local: T, backup: T) => T = (local, row) => ({ ...local, ...withoutUndefined(row) }),
-): Promise<RestoreResult> {
+): Promise<RowCounts> {
   const local = await table.bulkGet(backup.map(row => row.id))
   let merged = 0
   const rows = backup.map((row, index) => {
@@ -47,16 +59,18 @@ async function mergeRows<T extends { id: string }>(
 /**
  * Merges a backup into the database per row: `{ ...local, ...backup }`, so
  * backup fields win and fields it lacks (a newer version id, say) are kept.
- * Missing rows are added and nothing is deleted. Links are reconciled after.
+ * Missing rows are added and nothing is deleted. Links are reconciled after,
+ * and series whose plan is missing are kept and reported.
  */
 export async function restoreBundle(payload: RestorePayload): Promise<RestoreResult> {
   const result = await db.transaction(
     'rw',
-    [db.matchLogs, db.series, db.sessions, db.decks, db.deckVersions, db.archetypes],
+    [db.matchLogs, db.series, db.testingPlans, db.sessions, db.decks, db.deckVersions, db.archetypes],
     async () => {
       const parts = [
         await mergeRows(db.matchLogs, payload.matches),
         await mergeRows(db.series, payload.series, mergeSeries),
+        await mergeRows(db.testingPlans, payload.testingPlans, mergePlan),
         await mergeRows(db.sessions, payload.sessions),
         await mergeRows(db.decks, payload.decks),
         await mergeRows(db.deckVersions, payload.versions),
@@ -69,5 +83,5 @@ export async function restoreBundle(payload: RestorePayload): Promise<RestoreRes
     },
   )
   await reconcileLegacyLinks()
-  return result
+  return { ...result, danglingPlanRefs: await findDanglingPlanRefs() }
 }

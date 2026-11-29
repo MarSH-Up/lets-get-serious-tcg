@@ -259,6 +259,30 @@ describe('testing plan repository', () => {
     expect(await snapshot()).toEqual(before)
   })
 
+  it('restorePlan reports the matches and sessions that stayed in another plan', async () => {
+    const p = await createPlan(planInput())
+    const other = await createPlan(planInput({ name: 'Other plan' }))
+    await db.sessions.put(session({ testingPlanId: p.id }))
+    const { row: moved } = await createSeries(bo1Input({ testingPlanId: p.id }))
+    const { row: stays } = await createSeries(bo1Input({ testingPlanId: p.id }))
+
+    const deleted = await deletePlan(p.id)
+    await assignSeriesToPlan(moved.id, other.id)
+    await db.sessions.update('s1', { testingPlanId: other.id })
+
+    const result = await restorePlan(deleted)
+    expect(result).toEqual({ seriesKeptElsewhere: 1, sessionsKeptElsewhere: 1 })
+    expect((await db.series.get(moved.id))?.testingPlanId).toBe(other.id)
+    expect((await db.series.get(stays.id))?.testingPlanId).toBe(p.id)
+  })
+
+  it('restorePlan reports nothing kept elsewhere on a clean undo', async () => {
+    const p = await createPlan(planInput())
+    await createSeries(bo1Input({ testingPlanId: p.id }))
+    const result = await restorePlan(await deletePlan(p.id))
+    expect(result).toEqual({ seriesKeptElsewhere: 0, sessionsKeptElsewhere: 0 })
+  })
+
   it('archive keeps all series', async () => {
     const p = await createPlan(planInput())
     await createSeries(seriesInput({ testingPlanId: p.id }))

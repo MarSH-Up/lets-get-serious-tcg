@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { buildExportBundle, parseExportBundle, diffDeckCards, BUNDLE_FORMAT, BUNDLE_VERSION } from './exportBundle'
+import { buildExportBundle, parseExportBundle, diffDeckCards, BUNDLE_FORMAT, BUNDLE_VERSION, CODEBOOK } from './exportBundle'
 import { buildCsv } from './exportCsv'
-import type { Deck, DeckCard, DeckVersion, MatchLog, SeriesRow, Session } from '../types'
+import type { Deck, DeckCard, DeckVersion, MatchLog, SeriesRow, Session, TestingPlan } from '../types'
 
 function card(name: string, quantity: number): DeckCard {
   return { pokewalletId: name, name, setCode: 'SV', setName: 'Set', cardNumber: '1', quantity }
@@ -67,7 +67,7 @@ function seriesRowOf(overrides: Partial<SeriesRow> = {}): SeriesRow {
   }
 }
 
-function bundleOf(matches: MatchLog[], options: { includeGameLogs?: boolean; seriesRows?: SeriesRow[] } = {}) {
+function bundleOf(matches: MatchLog[], options: { includeGameLogs?: boolean; seriesRows?: SeriesRow[]; testingPlans?: TestingPlan[] } = {}) {
   return buildExportBundle({
     matches,
     sessions: [SESSION],
@@ -217,11 +217,9 @@ describe('parseExportBundle', () => {
 describe('bundle v2', () => {
   beforeEach(() => { n = 0 })
 
-  it('writes version 2 with the series rows at the top level', () => {
+  it('writes the series rows at the top level', () => {
     const row = seriesRowOf()
     const bundle = bundleOf([game()], { seriesRows: [row] })
-    expect(BUNDLE_VERSION).toBe(2)
-    expect(bundle.version).toBe(2)
     expect(bundle.seriesRows).toEqual([row])
   })
 
@@ -323,8 +321,8 @@ describe('bundle v2', () => {
     expect(row.split(',')[header.split(',').indexOf('series_end')]).toBe('')
   })
 
-  it('refuses a version 3 bundle', () => {
-    const future = JSON.stringify({ format: BUNDLE_FORMAT, version: 3, matches: [], decks: [] })
+  it('refuses a version 4 bundle', () => {
+    const future = JSON.stringify({ format: BUNDLE_FORMAT, version: 4, matches: [], decks: [] })
     expect(() => parseExportBundle(future)).toThrow(/newer version/)
   })
 
@@ -367,6 +365,105 @@ describe('bundle v2', () => {
 
     it('refuses an unknown verification', () => {
       expect(() => parseWith([{ ...seriesRowOf(), verification: 'maybe' }])).toThrow(/malformed match data/)
+    })
+  })
+})
+
+const PLAN: TestingPlan = {
+  id: 'plan1',
+  name: 'Gardevoir test',
+  deckId: 'd1',
+  deckVersionId: 'v1',
+  deckName: 'Dragapult Dusknoir',
+  versionLabel: 'v1.0.0',
+  hypothesis: 'The new tech beats Gardevoir ex',
+  format: 'mixed',
+  targets: [{ archetypeId: 'gardevoir-ex', archetypeName: 'Gardevoir ex', targetMatches: 5, targetWinRate: 60 }],
+  skillObjectives: [],
+  origin: { kind: 'manual' },
+  revisions: [],
+  status: 'active',
+  createdAt: '2026-08-18T09:00:00.000Z',
+  updatedAt: '2026-08-18T09:00:00.000Z',
+}
+
+describe('bundle v3', () => {
+  beforeEach(() => { n = 0 })
+
+  it('bundle v3 round trip includes plans', () => {
+    const row = seriesRowOf({ id: 'in-plan', testingPlanId: 'plan1', addedToPlanAt: '2026-08-19T10:00:00.000Z' })
+    const bundle = bundleOf([game({ seriesId: 'in-plan' })], { seriesRows: [row], testingPlans: [PLAN] })
+
+    expect(BUNDLE_VERSION).toBe(3)
+    expect(bundle.version).toBe(3)
+    expect(bundle.testingPlans).toEqual([PLAN])
+    expect(bundle.summary.testingPlans).toBe(1)
+    expect(bundle.matches[0].testingPlanId).toBe('plan1')
+
+    const restored = parseExportBundle(JSON.stringify(bundle))
+    expect(restored.testingPlans).toEqual([PLAN])
+    expect(restored.series).toEqual([row])
+  })
+
+  it('leaves testingPlanId off matches that are not in a plan and defaults plans to none', () => {
+    const bundle = bundleOf([game()])
+    expect(bundle.testingPlans).toEqual([])
+    expect(bundle.matches[0].testingPlanId).toBeUndefined()
+  })
+
+  it('documents plans and testingPlanId in the codebook', () => {
+    expect(CODEBOOK.fields).toHaveProperty('testingPlanId')
+    expect(CODEBOOK.fields).toHaveProperty('testingPlans')
+  })
+
+  it('treats a v2 bundle as having no plans', () => {
+    const v2 = JSON.stringify({ format: BUNDLE_FORMAT, version: 2, matches: [], decks: [] })
+    expect(parseExportBundle(v2).testingPlans).toEqual([])
+  })
+
+  describe('testing plan validation', () => {
+    const parseWith = (testingPlans: unknown) =>
+      parseExportBundle(JSON.stringify({ ...bundleOf([game()]), testingPlans }))
+
+    it('accepts well-formed plans', () => {
+      expect(parseWith([PLAN]).testingPlans).toHaveLength(1)
+    })
+
+    it('keeps fields the reader does not know about', () => {
+      expect(parseWith([{ ...PLAN, futureField: 1 }]).testingPlans[0]).toHaveProperty('futureField', 1)
+    })
+
+    it('defaults revisions, skill objectives and origin on a plan that lacks them', () => {
+      const bare: Partial<TestingPlan> = { ...PLAN }
+      delete bare.revisions
+      delete bare.skillObjectives
+      delete bare.origin
+      const [plan] = parseWith([bare]).testingPlans
+      expect(plan.revisions).toEqual([])
+      expect(plan.skillObjectives).toEqual([])
+      expect(plan.origin).toEqual({ kind: 'manual' })
+      expect(plan).toMatchObject({ id: 'plan1', name: 'Gardevoir test' })
+    })
+
+    it('keeps the revisions a plan carries', () => {
+      const revisions = [{ at: '2026-08-20T10:00:00.000Z', field: 'hypothesis', previous: 'Old idea' }]
+      expect(parseWith([{ ...PLAN, revisions }]).testingPlans[0].revisions).toEqual(revisions)
+    })
+
+    it.each([
+      ['not an array', { id: 'x' }],
+      ['null', null],
+      ['a null element', [PLAN, null]],
+      ['a plan without an id', [{ ...PLAN, id: undefined }]],
+      ['an unknown format', [{ ...PLAN, format: 'bo5' }]],
+      ['an unknown status', [{ ...PLAN, status: 'paused' }]],
+      ['targets that are not an array', [{ ...PLAN, targets: 'x' }]],
+      ['skill objectives that are not an array', [{ ...PLAN, skillObjectives: 'x' }]],
+      ['an origin that is not an object', [{ ...PLAN, origin: 'manual' }]],
+      ['a fractional target', [{ ...PLAN, targets: [{ ...PLAN.targets[0], targetMatches: 2.5 }] }]],
+      ['a target without an archetype id', [{ ...PLAN, targets: [{ archetypeName: 'x', targetMatches: 1 }] }]],
+    ])('refuses %s with a friendly error', (_label, value) => {
+      expect(() => parseWith(value)).toThrow('This backup has malformed testing plans and was not restored')
     })
   })
 })

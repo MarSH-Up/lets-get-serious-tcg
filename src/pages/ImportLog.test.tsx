@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest'
 import 'fake-indexeddb/auto'
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import ImportLog from './ImportLog'
 import { db } from '../db/database'
 import { SAMPLE_GAME_LOG } from '../utils/__fixtures__/sampleGameLog'
-import type { Deck, DeckVersion, Session } from '../types'
+import type { Deck, DeckVersion, PlanFormat, Session, TestingPlan } from '../types'
 
 const { navigate, toast, active } = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -49,6 +49,16 @@ beforeAll(() => {
 
 const DECK: Deck = { id: 'd1', name: 'Dragapult Dusknoir', archetype: 'Dragapult', createdAt: '2026-08-01T00:00:00.000Z' }
 const VERSION: DeckVersion = { id: 'v1', deckId: 'd1', versionLabel: 'v1.0.0', createdAt: '2026-08-01T00:00:00.000Z' }
+function plan(id: string, format: PlanFormat): TestingPlan {
+  return {
+    id, name: `Plan ${id}`, deckId: 'd1', deckVersionId: 'v1', deckName: 'Dragapult Dusknoir', versionLabel: 'v1.0.0',
+    hypothesis: 'Beats Scrafty', format,
+    targets: [{ archetypeId: 'scrafty', archetypeName: 'Mega Scrafty ex', targetMatches: 5 }],
+    skillObjectives: [], origin: { kind: 'manual' }, revisions: [], status: 'active',
+    createdAt: '2026-08-01T00:00:00.000Z', updatedAt: '2026-08-01T00:00:00.000Z',
+  }
+}
+
 function session(bestOf: 1 | 3): Session {
   return {
     id: 's1',
@@ -81,7 +91,7 @@ beforeEach(async () => {
   toast.error.mockClear()
   localStorage.setItem('ptcg_live_username', 'PlayerOne')
   await db.open()
-  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear()])
+  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear(), db.testingPlans.clear()])
 })
 
 afterEach(cleanup)
@@ -192,5 +202,55 @@ describe('Importing a PTCG Live log on desktop', () => {
     expect(screen.getByTestId('game-fields-0').style.gridTemplateColumns).toBe('1fr 1fr')
     expect(screen.getByTestId('brick-options-0').style.gridTemplateColumns).toBe('repeat(4, 1fr)')
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+  })
+})
+
+describe('Importing a PTCG Live log into a testing plan', () => {
+  it('saves the import into the chosen plan', async () => {
+    await db.testingPlans.add(plan('p1', 'bo1'))
+    await pasteLog(1)
+    fireEvent.click(await screen.findByRole('radio', { name: 'Plan p1' }))
+
+    fireEvent.click(screen.getByText('Review and save'))
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/history'))
+    const [row] = await db.series.toArray()
+    expect(row.testingPlanId).toBe('p1')
+  })
+
+  it('decides compatibility from the pasted games: several logs are one best of three', async () => {
+    await db.testingPlans.bulkAdd([plan('one', 'bo1'), plan('three', 'bo3')])
+    const s = session(1)
+    await db.sessions.add(s)
+    active.current = { activeSession: s, activeDeck: DECK, activeVersion: VERSION }
+    render(<MemoryRouter><ImportLog /></MemoryRouter>)
+    fireEvent.change(screen.getByPlaceholderText(/Paste one game log/), {
+      target: { value: `${SAMPLE_GAME_LOG}\n${SAMPLE_GAME_LOG}` },
+    })
+
+    await screen.findByRole('radio', { name: 'Plan three' })
+    expect(screen.queryByRole('radio', { name: 'Plan one' })).toBeNull()
+  })
+
+  it('on a phone, preselects the session plan with 40 px targets and saves into it', async () => {
+    viewport.desktop = false
+    await db.testingPlans.add(plan('p1', 'mixed'))
+    const s = { ...session(1), testingPlanId: 'p1' }
+    await db.sessions.add(s)
+    active.current = { activeSession: s, activeDeck: DECK, activeVersion: VERSION }
+    render(<MemoryRouter><ImportLog /></MemoryRouter>)
+    fireEvent.change(screen.getByPlaceholderText(/Paste one game log/), { target: { value: SAMPLE_GAME_LOG } })
+    fireEvent.change(screen.getByPlaceholderText('Opponent deck name'), { target: { value: 'Mega Scrafty ex' } })
+    fireEvent.click(screen.getByRole('button', { name: '3' }))
+    fireEvent.click(screen.getByRole('button', { name: 'none' }))
+
+    const group = await screen.findByRole('radiogroup', { name: 'Testing plan' })
+    for (const radio of within(group).getAllByRole('radio')) expect(minHeight(radio)).toBeGreaterThanOrEqual(40)
+    expect(within(group).getByRole('radio', { name: 'Plan p1' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByText('Review and save'))
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/history'))
+    const [row] = await db.series.toArray()
+    expect(row.testingPlanId).toBe('p1')
   })
 })

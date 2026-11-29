@@ -420,7 +420,6 @@ export default function Stats() {
       <BentoGrid>
         <StatTile
           size="2x2"
-          tone="win"
           label="Win rate"
           value={overall ? `${Math.round(overall.rate * 100)}%` : '—'}
           sub={(
@@ -429,7 +428,8 @@ export default function Stats() {
               {overall && <Interval ci={overall} />}
             </span>
           )}
-          valueClassName="text-lgs-win"
+          // Coloured by value like the other rates; "—" falls to the muted colour.
+          valueClassName={wrTextClass(record.wins, record.n)}
         />
         {[{ label: 'Going first', ms: firstMs }, { label: 'Going second', ms: secondMs }].map(({ label, ms }) => {
           const s = wrStats(ms)
