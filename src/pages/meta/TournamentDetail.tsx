@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type JSX, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { ExternalLinkIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -115,8 +115,33 @@ function Gate(props: { state: Availability; onDownload: () => void; children: Re
 
 /* ---------- standings ---------- */
 
-function StandingsView(props: { standings: MetaStanding[]; view: ArchetypeView; desktop: boolean }) {
-  const { standings, view, desktop } = props
+/** A player's name; a link-like button to their decklist when the tournament has one stored. */
+function PlayerName(props: { standing: MetaStanding; hasDecklist: boolean; onOpen: (player: string) => void; className?: string }) {
+  const { standing, hasDecklist, onOpen, className } = props
+  if (!hasDecklist) return <span className={className}>{standing.displayName}</span>
+  return (
+    <button
+      type="button"
+      aria-label={`View decklist of ${standing.displayName}`}
+      onClick={() => onOpen(standing.player)}
+      className={cn(
+        'min-h-10 min-w-0 rounded-sm text-left underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+        className,
+      )}
+    >
+      {standing.displayName}
+    </button>
+  )
+}
+
+function StandingsView(props: {
+  standings: MetaStanding[]
+  view: ArchetypeView
+  desktop: boolean
+  decklistPlayers: ReadonlySet<string>
+  onOpenDecklist: (player: string) => void
+}) {
+  const { standings, view, desktop, decklistPlayers, onOpenDecklist } = props
   if (standings.length === 0) return <p className="text-sm text-muted-foreground">No data</p>
   const note = (
     <p className="text-xs text-muted-foreground">
@@ -142,7 +167,9 @@ function StandingsView(props: { standings: MetaStanding[]; view: ArchetypeView; 
               return (
                 <tr key={s.id} className="border-t border-border">
                   <td className="py-2 pr-3 tabular-nums">{s.placing ?? '—'}</td>
-                  <td className="py-2 pr-3">{s.displayName}</td>
+                  <td className="py-2 pr-3">
+                    <PlayerName standing={s} hasDecklist={decklistPlayers.has(s.player)} onOpen={onOpenDecklist} />
+                  </td>
                   <td className="py-2 pr-3">
                     <span className="flex items-center gap-2">
                       <ArchetypeSprite icons={a.icons} name={a.name} size={24} />
@@ -171,7 +198,12 @@ function StandingsView(props: { standings: MetaStanding[]; view: ArchetypeView; 
               </span>
               <ArchetypeSprite icons={a.icons} name={a.name} size={28} />
               <span className="grid min-w-0 flex-1">
-                <span className="truncate text-sm font-medium">{s.displayName}</span>
+                <PlayerName
+                  standing={s}
+                  hasDecklist={decklistPlayers.has(s.player)}
+                  onOpen={onOpenDecklist}
+                  className="truncate text-sm font-medium"
+                />
                 <span className="truncate text-xs text-muted-foreground">{a.name}</span>
                 <span className="text-xs tabular-nums">{`Official record ${record(s.record)}`}</span>
               </span>
@@ -501,11 +533,20 @@ function DecklistCards({ d }: { d: MetaDecklist }) {
   )
 }
 
-function DecklistsView(props: { data: TournamentDetailData; view: ArchetypeView }) {
-  const { data, view } = props
-  const [open, setOpen] = useState<string | null>(null)
+/** `focusPlayer` is consumed once on mount: that list opens (under the "All" filter), scrolls into view and takes focus. */
+function DecklistsView(props: { data: TournamentDetailData; view: ArchetypeView; focusPlayer: string | null; onFocused: () => void }) {
+  const { data, view, focusPlayer, onFocused } = props
+  const [open, setOpen] = useState<string | null>(() => data.decklists.find(d => d.player === focusPlayer)?.id ?? null)
   const [archetype, setArchetype] = useState(ALL_ARCHETYPES)
   const filterId = useId()
+  const focusRow = useRef<HTMLButtonElement | null>(null)
+  useEffect(() => {
+    if (focusPlayer === null) return
+    const row = focusRow.current
+    if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'start' })
+    row?.focus()
+    onFocused()
+  }, [focusPlayer, onFocused])
   if (data.decklists.length === 0) return <p className="text-sm text-muted-foreground">No data</p>
   const standingOf = new Map(data.standings.map(s => [s.player, s]))
   const keyOf = (d: MetaDecklist) => {
@@ -549,6 +590,7 @@ function DecklistsView(props: { data: TournamentDetailData; view: ArchetypeView 
           return (
             <li key={d.id} className="grid rounded-xl border border-border bg-card">
               <button
+                ref={d.player === focusPlayer ? focusRow : undefined}
                 type="button"
                 aria-expanded={expanded}
                 onClick={() => setOpen(expanded ? null : d.id)}
@@ -682,6 +724,7 @@ function DetailView({ data }: { data: TournamentDetailData }) {
   const view = useArchetypeView()
   const { search } = useLocation()
   const [tab, setTab] = useState<TabKey>('standings')
+  const [focusPlayer, setFocusPlayer] = useState<string | null>(null)
   const [refreshed, setRefreshed] = useState(false)
   const baseId = useId()
   const t = data.tournament
@@ -702,11 +745,20 @@ function DetailView({ data }: { data: TournamentDetailData }) {
     requestDownload(specs, { force }).catch(() => toast.error('Could not queue the download'))
   }
 
+  const decklistPlayers = useMemo(() => new Set(data.decklists.map(d => d.player)), [data.decklists])
+  const clearFocus = useCallback(() => setFocusPlayer(null), [])
+  function openDecklist(player: string) {
+    setFocusPlayer(player)
+    setTab('decklists')
+  }
+
   const panels: Record<TabKey, () => ReactNode> = {
-    standings: () => <StandingsView standings={data.standings} view={view} desktop={desktop} />,
+    standings: () => (
+      <StandingsView standings={data.standings} view={view} desktop={desktop} decklistPlayers={decklistPlayers} onOpenDecklist={openDecklist} />
+    ),
     metagame: () => <MetagameView data={data} view={view} desktop={desktop} now={now} />,
     pairings: () => <PairingsView data={data} resolve={view.resolve} />,
-    decklists: () => <DecklistsView data={data} view={view} />,
+    decklists: () => <DecklistsView data={data} view={view} focusPlayer={focusPlayer} onFocused={clearFocus} />,
     topcut: () => (
       <div className="grid gap-2">
         <h3 className="text-sm font-semibold">{`Top ${cut}`}</h3>
@@ -714,6 +766,8 @@ function DetailView({ data }: { data: TournamentDetailData }) {
           standings={data.standings.filter(s => cut !== null && s.placing !== null && s.placing <= cut)}
           view={view}
           desktop={desktop}
+          decklistPlayers={decklistPlayers}
+          onOpenDecklist={openDecklist}
         />
       </div>
     ),

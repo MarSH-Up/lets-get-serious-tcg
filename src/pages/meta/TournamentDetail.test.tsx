@@ -311,6 +311,63 @@ describe('Tournament detail', () => {
     await decklistsCase()
   })
 
+  async function standingsLinkCase() {
+    const T = await seedDecklists()
+    renderDetail(T.id)
+    const panel = await openTab('Standings')
+    const link = await within(panel).findByRole('button', { name: 'View decklist of player-06' })
+    expect(link.className).toMatch(/min-h-1[01]/)
+    expect(within(panel).queryByRole('button', { name: 'View decklist of player-03' })).toBeNull()
+    expect(within(panel).getByText('player-03')).toBeTruthy()
+    fireEvent.click(link)
+    expect(screen.getByRole('tab', { name: 'Decklists' }).getAttribute('aria-selected')).toBe('true')
+    const lists = screen.getByRole('tabpanel')
+    const row = within(lists).getByRole('button', { name: /player-06/ })
+    expect(row.getAttribute('aria-expanded')).toBe('true')
+    expect(within(lists).getAllByText('4 Fictional Mon')).toHaveLength(1)
+    expect(document.activeElement).toBe(row)
+  }
+
+  it('standings: a player name with a decklist opens it on the Decklists tab (phone)', async () => {
+    await standingsLinkCase()
+  })
+
+  it('standings: a player name with a decklist opens it on the Decklists tab (desktop)', async () => {
+    desktop = true
+    await standingsLinkCase()
+  })
+
+  it('standings: a player without a decklist stays plain text', async () => {
+    const T = await seedDecklists()
+    renderDetail(T.id)
+    const panel = await openTab('Standings')
+    await within(panel).findByRole('button', { name: 'View decklist of player-01' })
+    expect(within(panel).getAllByRole('button', { name: /View decklist of/ })).toHaveLength(4)
+    expect(within(panel).queryByRole('button', { name: 'View decklist of player-10' })).toBeNull()
+  })
+
+  it('standings: a tournament without decklists has no such buttons', async () => {
+    await seedHeld()
+    renderDetail(A.id)
+    const panel = await openTab('Standings')
+    await within(panel).findByText('player-01')
+    expect(within(panel).queryAllByRole('button', { name: /View decklist of/ })).toHaveLength(0)
+  })
+
+  it('standings: the archetype filter does not hide the target decklist', async () => {
+    const T = await seedDecklists()
+    renderDetail(T.id)
+    let panel = await openTab('Decklists')
+    const filter = await within(panel).findByLabelText('Archetype') as HTMLSelectElement
+    fireEvent.change(filter, { target: { value: [...filter.options][1].value } })
+    expect(within(panel).queryByRole('button', { name: /player-06/ })).toBeNull()
+    panel = await openTab('Standings')
+    fireEvent.click(await within(panel).findByRole('button', { name: 'View decklist of player-06' }))
+    panel = screen.getByRole('tabpanel')
+    expect((within(panel).getByLabelText('Archetype') as HTMLSelectElement).value).toBe('all')
+    expect(within(panel).getByRole('button', { name: /player-06/ }).getAttribute('aria-expanded')).toBe('true')
+  })
+
   it('a decklist that cannot be copied says so', async () => {
     const T = await seedDecklists()
     clipboard(() => Promise.reject(new Error('denied')))
