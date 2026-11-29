@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils'
 import { BentoGrid, BentoTile, type BentoSize } from '@/components/bento'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { HypothesisVerdict } from '@/components/HypothesisVerdict'
+import { Textarea } from '@/components/ui/textarea'
 import type { HypothesisVerdict as Verdict, TestingPlan } from '@/types'
 
 export interface PlanAnalysisProps {
@@ -335,6 +336,49 @@ function AdjustedTile({ adjusted, nameOf }: { adjusted: NonNullable<Analysis['ba
   )
 }
 
+/** Free-text verdict notes and conclusions, saved together on the plan. */
+function VerdictNotes({ plan }: { plan: TestingPlan }) {
+  const [notes, setNotes] = useState(plan.verdictNotes ?? '')
+  const [conclusions, setConclusions] = useState(plan.conclusions ?? '')
+  const [saving, setSaving] = useState(false)
+  const dirty = notes.trim() !== (plan.verdictNotes ?? '') || conclusions.trim() !== (plan.conclusions ?? '')
+
+  async function save() {
+    setSaving(true)
+    try {
+      await updatePlan(plan.id, { verdictNotes: notes.trim() || undefined, conclusions: conclusions.trim() || undefined })
+      toast.success('Plan notes saved')
+    } catch {
+      toast.error('Could not save the plan notes')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const field = 'flex min-w-0 flex-col gap-1 text-xs font-medium text-muted-foreground'
+  return (
+    <div className="mt-3 flex min-w-0 flex-col gap-2">
+      <label className={field}>
+        Verdict notes
+        <Textarea rows={2} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Why this verdict" className="bg-card text-foreground" />
+      </label>
+      <label className={field}>
+        Conclusions
+        <Textarea rows={2} value={conclusions} onChange={e => setConclusions(e.target.value)} placeholder="What to keep or change next" className="bg-card text-foreground" />
+      </label>
+      <button
+        type="button"
+        onClick={() => { void save() }}
+        disabled={!dirty || saving}
+        className="rounded-xl border border-border text-sm font-semibold disabled:opacity-50"
+        style={TOUCH}
+      >
+        Save notes
+      </button>
+    </div>
+  )
+}
+
 /**
  * The plan's Analysis tab: every figure with its n and denominator, completion
  * beside evidence, the baseline comparison and the plan's own verdict. Nothing
@@ -407,6 +451,7 @@ export function PlanAnalysis({ plan }: PlanAnalysisProps) {
         {analysis.baseline && <AdjustedTile adjusted={analysis.baseline.adjusted} nameOf={nameOf} />}
         <BentoTile size="2x1" className="min-h-0">
           <HypothesisVerdict label="Plan verdict" size="touch" hypothesis={plan.hypothesis} verdict={plan.verdict} onChange={setVerdict} />
+          <VerdictNotes key={plan.id} plan={plan} />
         </BentoTile>
       </BentoGrid>
 

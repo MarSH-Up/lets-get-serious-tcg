@@ -207,6 +207,34 @@ describe('Plan analysis on a phone', () => {
     expect((await db.deckVersions.get('v1'))?.hypothesisVerdict).toBe('rejected')
   })
 
+  it('saves verdict notes and conclusions from the verdict tile with touch-sized controls', async () => {
+    const plan = await createPlan(planInput())
+    renderAnalysis(plan)
+
+    const verdict = await figure('Plan verdict')
+    const tile = verdict.closest('[data-size]') as HTMLElement
+    const notes = within(tile).getByLabelText('Verdict notes') as HTMLTextAreaElement
+    const conclusions = within(tile).getByLabelText('Conclusions') as HTMLTextAreaElement
+    const save = within(tile).getByRole('button', { name: 'Save notes' }) as HTMLButtonElement
+    expect(save.style.minHeight).toBe('40px')
+    expect(save.disabled).toBe(true)
+
+    fireEvent.change(notes, { target: { value: 'Gardevoir went 4-1, the tech did its job' } })
+    fireEvent.change(conclusions, { target: { value: 'Keep two Counter Catcher' } })
+    expect(save.disabled).toBe(false)
+    fireEvent.click(save)
+
+    await waitFor(async () => expect(await freshPlan(plan.id)).toMatchObject({
+      verdictNotes: 'Gardevoir went 4-1, the tech did its job', conclusions: 'Keep two Counter Catcher',
+    }))
+    await waitFor(() => expect(save.disabled).toBe(true))
+
+    fireEvent.change(notes, { target: { value: '  ' } })
+    fireEvent.click(save)
+    await waitFor(async () => expect((await freshPlan(plan.id)).verdictNotes).toBeUndefined())
+    expect((await freshPlan(plan.id)).conclusions).toBe('Keep two Counter Catcher')
+  })
+
   it('shows every figure with its n and denominator', async () => {
     const plan = await createPlan(planInput({ targets: [
       { archetypeId: 'a1', archetypeName: 'Gardevoir ex', targetMatches: 4 },
