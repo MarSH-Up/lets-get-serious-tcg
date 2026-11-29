@@ -344,6 +344,48 @@ describe('Plan analysis on a phone', () => {
     ]
     for (const control of controls) expect(parseInt(control.style.minHeight, 10)).toBeGreaterThanOrEqual(40)
   })
+
+  it('wraps long matchup names instead of cutting them off', async () => {
+    const plan = await createPlan(planInput())
+    renderAnalysis(plan)
+
+    const name = within(await figure('Gardevoir ex matchup')).getByText('Gardevoir ex')
+    expect(name.className).not.toContain('truncate')
+    expect(name.className).toContain('break-words')
+  })
+
+  it('flags legacy-assumed, not finalized and needs-attention matches in the baseline', async () => {
+    const legacy: MatchLog = {
+      id: 'old', seriesId: 'old', sessionId: 'b0', sessionDate: '2026-07-05', sessionType: 'testing', location: 'store',
+      myDeck: 'Dragapult', myDeckVersion: 'v0.9.0', myDeckId: 'd1', myDeckVersionId: 'v0', bestOf: 1,
+      opponentDeck: 'Gardevoir ex', opponentArchetypeId: 'a1', opponentDeckConfidence: 'certain', result: 'win',
+      firstOrSecond: 'first', setupQuality: 3, brickLevel: 'none', primaryCause: '', createdAt: '2026-07-05T10:00:00.000Z',
+    }
+    await db.matchLogs.add(legacy)
+    const old = await addSession('b1', V0, '2026-07-10')
+    await logMatch({ session: old, version: V0, archetypeId: 'a1', results: ['loss'], end: 'abandoned' })
+    const { row } = await logMatch({ session: old, version: V0, archetypeId: 'a2', results: ['win'] })
+    // A second game on a best of one: the row and games disagree.
+    await db.matchLogs.add({ ...legacy, id: 'extra', seriesId: row.id, createdAt: '2026-07-10T11:00:00.000Z' })
+    const plan = await createPlan(planInput())
+    renderAnalysis(plan)
+
+    const baseline = await figure('Baseline')
+    expect(within(baseline).getByText('Baseline: 1 match counted on a legacy assumption, never verified')).toBeTruthy()
+    expect(within(baseline).getByText('Baseline: 1 match not finalized, excluded')).toBeTruthy()
+    expect(within(baseline).getByText('Baseline: 1 match needs attention, excluded (see History)')).toBeTruthy()
+    expect((await figure('Baseline all matchups')).textContent).toContain('1-0-0 · 1 match')
+  })
+
+  it('shows no baseline flags when every baseline match is verified', async () => {
+    const old = await addSession('b1', V0, '2026-07-10')
+    await logMatch({ session: old, version: V0, archetypeId: 'a1', results: ['win'] })
+    const plan = await createPlan(planInput())
+    renderAnalysis(plan)
+
+    const baseline = await figure('Baseline')
+    expect(within(baseline).queryByText(/^Baseline: /)).toBeNull()
+  })
 })
 
 describe('Plan analysis on desktop', () => {
@@ -399,5 +441,18 @@ describe('Plan verdicts under DeckVersions', () => {
     await openDeck()
     const link = await screen.findByRole('link', { name: 'Gardevoir test' })
     expect(parseInt(link.style.minHeight, 10)).toBeGreaterThanOrEqual(40)
+  })
+
+  it('keeps 40 px verdict buttons on a phone and the compact pills on desktop', async () => {
+    for (const desktop of [false, true]) {
+      setViewport(desktop)
+      await openDeck()
+      const verdict = await screen.findByRole('group', { name: 'Verdict' })
+      for (const button of within(verdict).getAllByRole('button')) {
+        if (desktop) expect(button.style.minHeight).toBe('')
+        else expect(parseInt(button.style.minHeight, 10)).toBeGreaterThanOrEqual(40)
+      }
+      cleanup()
+    }
   })
 })

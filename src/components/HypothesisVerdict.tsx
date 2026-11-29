@@ -16,13 +16,17 @@ export function HypothesisVerdict({
   verdict,
   onChange,
   label = 'Verdict',
+  size = 'compact',
 }: {
   hypothesis: string
   verdict?: Verdict
   onChange: (v: Verdict | undefined) => void
   /** Names the control, e.g. "Plan verdict" where it sits next to a version's own verdict. */
   label?: string
+  /** 'touch' gives each button a 40 px target for phone layouts; 'compact' keeps the desktop pill. */
+  size?: 'compact' | 'touch'
 }) {
+  const sizing = size === 'touch' ? { minHeight: 40, padding: '3px 12px' } : { padding: '3px 9px' }
   return (
     <div role="group" aria-label={label} style={{ marginTop: 7 }}>
       <div style={{ fontSize: 13, color: '#5A554C', fontStyle: 'italic' }}>{hypothesis}</div>
@@ -37,7 +41,7 @@ export function HypothesisVerdict({
               aria-pressed={active}
               onClick={() => onChange(active ? undefined : o.value)}
               style={{
-                minHeight: 40, padding: '3px 12px', borderRadius: 999, cursor: 'pointer', fontSize: 11, fontWeight: 600,
+                ...sizing, borderRadius: 999, cursor: 'pointer', fontSize: 11, fontWeight: 600,
                 background: active ? o.soft : 'transparent',
                 color: active ? o.color : '#8C857A',
                 border: `1px solid ${active ? o.color + '55' : 'rgba(20,18,14,0.08)'}`,

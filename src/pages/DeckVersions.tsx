@@ -345,6 +345,7 @@ function DeckRow({
                     hypothesis={v.hypothesis}
                     verdict={v.hypothesisVerdict}
                     onChange={(verdict) => onSetVerdict(v.id, verdict)}
+                    size="touch"
                   />
                 )}
                 <VersionPlans version={v} plans={versionPlans[v.id] ?? []} />

@@ -43,6 +43,15 @@ function recordLine(r: MatchRecord): string {
   return `${r.wins}-${r.losses}-${r.ties} · ${matches(r.n)}`
 }
 
+/** Matches left out of a record's figures, or counted on an assumption; only the non-zero ones. */
+function exclusionNotes(r: MatchRecord): string[] {
+  return [
+    r.notFinalized > 0 && `${matches(r.notFinalized)} not finalized, excluded`,
+    r.legacyAssumed > 0 && `${matches(r.legacyAssumed)} counted on a legacy assumption, never verified`,
+    needsAttentionText(r),
+  ].filter((f): f is string => typeof f === 'string' && f !== '')
+}
+
 function versionOf(s: MatchSeries): string | undefined {
   return s.row?.myDeckVersionId ?? s.lead?.myDeckVersionId
 }
@@ -135,7 +144,7 @@ function MatchupTile({ name, icons, record, estimate, target }: {
     <Figure size="2x1" label={`${name} matchup`}>
       <div className="flex min-w-0 items-center gap-2.5">
         <ArchetypeSprite icons={icons} name={name} size={28} />
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight">{name}</span>
+        <span className="min-w-0 flex-1 break-words text-sm font-semibold tracking-tight">{name}</span>
         <span className="shrink-0 font-mono text-sm font-semibold tabular-nums">
           {target !== undefined ? `${record.n}/${target}` : matches(record.n)}
         </span>
@@ -271,6 +280,9 @@ function BaselineTile({ plan, analysis, filter, onFilter, nameOf }: {
     <Figure size="2x1" label="Baseline" title={`Baseline · ${plan.baselineVersionLabel ?? 'previous version'}`}>
       <BaselineFilters filter={filter} onChange={onFilter} />
       {baseline.overallAll.record.n === 0 && <span className="text-sm">No baseline data</span>}
+      {exclusionNotes(baseline.overallAll.record).map(note => (
+        <span key={note} className="text-xs text-muted-foreground">{`Baseline: ${note}`}</span>
+      ))}
       <BaselineRow label="Baseline on targets" title="On the plan's targets"
         record={baseline.overallOnTargets.record} estimate={baseline.overallOnTargets.winRate} />
       <BaselineRow label="Baseline all matchups" title="All matchups"
@@ -345,11 +357,9 @@ export function PlanAnalysis({ plan }: PlanAnalysisProps) {
   const underSample = analysis.matchups.filter(m => m.record.n < SMALL_SAMPLE).length
   const completion = formatPct(progress.ratio)
   const footnotes = [
-    progress.retroactive > 0 && `${matches(progress.retroactive)} added retroactively, counted`,
-    record.notFinalized > 0 && `${matches(record.notFinalized)} not finalized, excluded`,
-    record.legacyAssumed > 0 && `${matches(record.legacyAssumed)} counted on a legacy assumption, never verified`,
-    needsAttentionText(record),
-  ].filter((f): f is string => typeof f === 'string' && f !== '')
+    ...(progress.retroactive > 0 ? [`${matches(progress.retroactive)} added retroactively, counted`] : []),
+    ...exclusionNotes(record),
+  ]
 
   async function setVerdict(verdict: Verdict | undefined) {
     try {
@@ -394,7 +404,7 @@ export function PlanAnalysis({ plan }: PlanAnalysisProps) {
         <BaselineTile plan={plan} analysis={analysis} filter={filter} onFilter={setFilter} nameOf={nameOf} />
         {analysis.baseline && <AdjustedTile adjusted={analysis.baseline.adjusted} nameOf={nameOf} />}
         <BentoTile size="2x1" className="min-h-0">
-          <HypothesisVerdict label="Plan verdict" hypothesis={plan.hypothesis} verdict={plan.verdict} onChange={setVerdict} />
+          <HypothesisVerdict label="Plan verdict" size="touch" hypothesis={plan.hypothesis} verdict={plan.verdict} onChange={setVerdict} />
         </BentoTile>
       </BentoGrid>
 
