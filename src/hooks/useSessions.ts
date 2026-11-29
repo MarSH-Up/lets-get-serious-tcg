@@ -1,11 +1,13 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/database'
+import type { AiReview } from '../ai/types'
 import type { MatchLog, SeriesRow, Session } from '../types'
 
 export interface DeletedSession {
   session: Session
   games: MatchLog[]
   series: SeriesRow[]
+  reviews: AiReview[]
 }
 
 /**
@@ -14,26 +16,36 @@ export interface DeletedSession {
  * keeping its games or series would leave rows nothing points at, so all go.
  */
 export async function removeSession(sessionId: string): Promise<DeletedSession | null> {
-  return db.transaction('rw', db.sessions, db.matchLogs, db.series, async () => {
+  return db.transaction('rw', db.sessions, db.matchLogs, db.series, db.aiReviews, async () => {
     const session = await db.sessions.get(sessionId)
     if (!session) return null
     const [games, series] = await Promise.all([
       db.matchLogs.where('sessionId').equals(sessionId).toArray(),
       db.series.where('sessionId').equals(sessionId).toArray(),
     ])
-    await db.matchLogs.bulkDelete(games.map(g => g.id))
+    // A legacy game without a seriesId is a series keyed by its own id.
+    const gameIds = games.map(g => g.id)
+    const seriesIds = [...new Set([...series.map(r => r.id), ...games.map(g => g.seriesId ?? g.id)])]
+    const [ofGames, ofSeries] = await Promise.all([
+      db.aiReviews.where('gameId').anyOf(gameIds).toArray(),
+      db.aiReviews.where('seriesId').anyOf(seriesIds).toArray(),
+    ])
+    const reviews = [...new Map([...ofGames, ...ofSeries].map(r => [r.id, r])).values()]
+    await db.aiReviews.bulkDelete(reviews.map(r => r.id))
+    await db.matchLogs.bulkDelete(gameIds)
     await db.series.bulkDelete(series.map(r => r.id))
     await db.sessions.delete(sessionId)
-    return { session, games, series }
+    return { session, games, series, reviews }
   })
 }
 
-/** Puts a deleted session, its games and its series rows back exactly as they were. */
+/** Puts a deleted session, its games, its series rows and their AI reviews back exactly as they were. */
 export async function restoreRemovedSession(removed: DeletedSession): Promise<void> {
-  await db.transaction('rw', db.sessions, db.matchLogs, db.series, async () => {
+  await db.transaction('rw', db.sessions, db.matchLogs, db.series, db.aiReviews, async () => {
     await db.sessions.put(removed.session)
     if (removed.games.length) await db.matchLogs.bulkPut(removed.games)
     if (removed.series.length) await db.series.bulkPut(removed.series)
+    if (removed.reviews.length) await db.aiReviews.bulkPut(removed.reviews)
   })
 }
 
