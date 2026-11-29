@@ -49,16 +49,15 @@ export function SnapshotList(): JSX.Element {
     <div className={isDesktop ? 'mx-auto grid max-w-3xl gap-6 p-8' : 'grid min-w-0 gap-4 px-4 pt-5 pb-6'}>
       {heading}
       <BentoGrid>
-        <BentoTile
-          size="2x1"
-          icon={<Camera />}
-          title="Save current meta"
-          onClick={() => setSaving(true)}
-        >
-          <span className="text-xs text-muted-foreground">
-            {dataset ? filterSummary(dataset.meta.filters, dataset.meta.window) : 'Loading…'}
-          </span>
-        </BentoTile>
+        {dataset ? (
+          <BentoTile size="2x1" icon={<Camera />} title="Save current meta" onClick={() => setSaving(true)}>
+            <span className="text-xs text-muted-foreground">{filterSummary(dataset.meta.filters, dataset.meta.window)}</span>
+          </BentoTile>
+        ) : (
+          <BentoTile size="2x1" icon={<Camera />} title="Save current meta" className="opacity-60">
+            <span className="text-xs text-muted-foreground">Loading meta…</span>
+          </BentoTile>
+        )}
         {snapshots === undefined ? (
           <BentoTile size="2x1">
             <span className="text-sm text-muted-foreground">Loading…</span>

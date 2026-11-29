@@ -1,16 +1,31 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { db } from '@/db/database'
 import { metaDb } from '@/meta/db'
 import { ensurePeriodSeed } from '@/meta/periods'
 import { NOW, held, pairing, playTournament, seedArchetypeMappings, tenStandings } from '@/meta/__fixtures__/metaRows'
+import { toast } from 'sonner'
 import { sampleSnapshot } from '@/meta/__fixtures__/snapshot'
 import { SnapshotList } from './SnapshotList'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
+
+/** When set, the built snapshot gets this many extra sources, to reach a size the real data seldom does. */
+const bloat = vi.hoisted(() => ({ sources: 0 }))
+vi.mock('@/meta/snapshotBuild', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/meta/snapshotBuild')>()
+  return {
+    ...actual,
+    buildSnapshot: (...args: Parameters<typeof actual.buildSnapshot>) => {
+      const snapshot = actual.buildSnapshot(...args)
+      const extra = Array.from({ length: bloat.sources }, (_, i) => ({ ...snapshot.sources[0], externalId: `padding-${i}`, name: `Padding event number ${i}` }))
+      return { ...snapshot, sources: [...snapshot.sources, ...extra] }
+    },
+  }
+})
 
 let desktop = false
 beforeAll(() => {
@@ -34,6 +49,8 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  vi.unstubAllGlobals()
+  bloat.sources = 0
 })
 
 function Where() {
@@ -74,7 +91,7 @@ describe('Snapshot list on a phone', () => {
   it('empty state', async () => {
     renderList()
     expect(await screen.findByText('No snapshots yet')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Save current meta' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Save current meta' })).toBeTruthy()
   })
 
   it('save from current meta creates one snapshot and opens it', async () => {
@@ -83,7 +100,10 @@ describe('Snapshot list on a phone', () => {
     const dialog = await openSheet()
     const name = within(dialog).getByLabelText('Name') as HTMLInputElement
     expect(name.value).toBe('Meta 2026-11-29 · Play · Last 30 days · ≥64 players')
-    expect(within(dialog).getByText('1 tournament · 10 entries (10 classified) · 1 valid pairing')).toBeTruthy()
+    expect(within(dialog).getByText('Based on 1 of 1 matching tournament')).toBeTruthy()
+    expect(within(dialog).getByText('10 entries (10 classified) · 1 valid pairing')).toBeTruthy()
+    expect(await within(dialog).findByText(/^About \d+ KB when saved$/)).toBeTruthy()
+    expect(within(dialog).queryByText(/Large snapshot/)).toBeNull()
     expect(within(dialog).queryByText(/marked provisional/)).toBeNull()
     fireEvent.change(name, { target: { value: 'Weekly meta' } })
     const save = within(dialog).getByRole('button', { name: 'Save snapshot' }) as HTMLButtonElement
@@ -120,7 +140,9 @@ describe('Snapshot list on a phone', () => {
     expect(badge).toBeTruthy()
     const dialog = await openSheet()
     expect(
-      within(dialog).getByText('Some tournaments are live or not fully downloaded; this snapshot will be marked provisional'),
+      within(dialog).getByText(
+        'Some tournaments are live or not fully downloaded; this snapshot will be marked provisional. 1 tournament still has no data.',
+      ),
     ).toBeTruthy()
   })
 
@@ -139,7 +161,8 @@ describe('Snapshot list on a phone', () => {
     await metaDb.tournaments.put(held(playTournament(0, 3)))
     renderList()
     const dialog = await openSheet()
-    expect(within(dialog).getByText('Nothing to save: no classified entries')).toBeTruthy()
+    expect(within(dialog).getByText(/Nothing to save: no classified entries/)).toBeTruthy()
+    expect(within(dialog).getByRole('link', { name: 'Change the filters on the Meta page' }).getAttribute('href')).toBe('/meta')
     const save = within(dialog).getByRole('button', { name: 'Save snapshot' }) as HTMLButtonElement
     expect(save.disabled).toBe(true)
     fireEvent.click(save)
@@ -163,12 +186,93 @@ describe('Snapshot list on a phone', () => {
   })
 })
 
+describe('Saving', () => {
+  async function saveButton() {
+    const dialog = await openSheet()
+    return within(dialog).getByRole('button', { name: /^Save (snapshot|anyway)$/ }) as HTMLButtonElement
+  }
+
+  it('the tile is a disabled loading state until the meta has loaded', async () => {
+    await seedHeld()
+    renderList()
+    expect(screen.getByText('Loading meta…')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Save current meta' })).toBeNull()
+    expect(await screen.findByRole('button', { name: 'Save current meta' })).toBeTruthy()
+    expect(screen.queryByText('Loading meta…')).toBeNull()
+  })
+
+  it('a snapshot over 1 MB warns first and the button reads Save anyway', async () => {
+    await seedHeld()
+    bloat.sources = 9000
+    renderList()
+    const save = await saveButton()
+    const dialog = screen.getByRole('dialog')
+    await waitFor(() => expect(save.textContent).toBe('Save anyway'))
+    const alert = within(dialog).getByRole('alert')
+    expect(alert.textContent).toMatch(/^Large snapshot: \d+\.\d MB\. It syncs as one record; narrow the filters to make it smaller\.$/)
+    expect(within(dialog).getByText(/^About \d+\.\d MB when saved$/)).toBeTruthy()
+    expect(save.disabled).toBe(false)
+    expect(await db.metaSnapshots.count()).toBe(0)
+    fireEvent.click(save)
+    await waitFor(async () => expect(await db.metaSnapshots.count()).toBe(1))
+  })
+
+  it('a snapshot under 1 MB shows its size in KB and no warning', async () => {
+    await seedHeld()
+    renderList()
+    const save = await saveButton()
+    await waitFor(() => expect(screen.getByText(/^About \d+ KB when saved$/)).toBeTruthy())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(save.textContent).toBe('Save snapshot')
+  })
+
+  it('two rapid taps on Save store exactly one snapshot', async () => {
+    await seedHeld()
+    renderList()
+    const save = await saveButton()
+    await waitFor(() => expect(save.disabled).toBe(false))
+    act(() => {
+      save.click()
+      save.click()
+    })
+    await waitFor(() => expect(screen.getByTestId('path').textContent).toMatch(/^\/meta\/snapshots\/./))
+    expect(await db.metaSnapshots.count()).toBe(1)
+  })
+
+  it('a failed save re-enables Save so it can be retried', async () => {
+    await seedHeld()
+    renderList()
+    const save = await saveButton()
+    await waitFor(() => expect(save.disabled).toBe(false))
+    const add = vi.spyOn(db.metaSnapshots, 'add').mockRejectedValueOnce(new Error('QuotaExceededError'))
+    fireEvent.click(save)
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not save the snapshot'))
+    await waitFor(() => expect(save.disabled).toBe(false))
+    add.mockRestore()
+    fireEvent.click(save)
+    await waitFor(async () => expect(await db.metaSnapshots.count()).toBe(1))
+  })
+
+  it('without crypto.randomUUID the id is a random v4 UUID from getRandomValues', async () => {
+    await seedHeld()
+    vi.stubGlobal('crypto', { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) })
+    expect(typeof crypto.randomUUID).toBe('undefined')
+    renderList()
+    const save = await saveButton()
+    await waitFor(() => expect(save.disabled).toBe(false))
+    fireEvent.click(save)
+    await waitFor(async () => expect(await db.metaSnapshots.count()).toBe(1))
+    const { id } = (await db.metaSnapshots.toArray())[0]
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  })
+})
+
 describe('Snapshot list on desktop', () => {
   it('shows the same tiles', async () => {
     desktop = true
     await db.metaSnapshots.put(sampleSnapshot())
     renderList()
     expect(await screen.findByRole('link', { name: 'Sample snapshot' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Save current meta' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Save current meta' })).toBeTruthy()
   })
 })

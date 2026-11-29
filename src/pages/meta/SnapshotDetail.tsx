@@ -10,47 +10,15 @@ import { Button } from '@/components/ui/button'
 import { deleteSnapshot, plansUsingSnapshot, SnapshotInUseError } from '@/db/snapshotRepo'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { snapshotCellContext } from '@/meta/matrix'
+import { exclusionLabel } from '@/meta/snapshotExclusions'
 import { benchmarkHref, matchupsHref, META_PATHS, metaPlanHref } from '@/meta/paths'
 import { useMetaSnapshot } from '@/meta/snapshotQueries'
-import type { MetaSnapshot, SnapshotArchetype } from '@/types'
+import type { MetaSnapshot, SnapshotArchetype, TestingPlan } from '@/types'
 
 /**
  * A saved snapshot, rendered only from the stored object: this page never reads lgs-meta, mappings or the
  * live archetype catalog, so later downloads, remaps and renames cannot change what it shows (spec 5, 6.9).
  */
-
-/**
- * Coverage exclusion labels. Real snapshots carry prefixed keys (`pairing.bye`, `aggregate.mirror`,
- * `share.unclassified`); the older unprefixed spellings read the same. An unknown key shows as its raw text.
- */
-const EXCLUSION_LABELS: Record<string, string> = {
-  multideck: 'Pairings in multi-deck tournaments',
-  'pairing.multideck': 'Pairings in multi-deck tournaments',
-  phaseFiltered: 'Pairings outside the phase filter',
-  'pairing.phaseFiltered': 'Pairings outside the phase filter',
-  bye: 'Byes',
-  'pairing.bye': 'Byes',
-  doubleLoss: 'Double losses',
-  'pairing.doubleLoss': 'Double losses',
-  unknownOutcome: 'Pairings with an unknown outcome',
-  'pairing.unknownOutcome': 'Pairings with an unknown outcome',
-  unclassified: 'Pairings with an unclassified player',
-  'pairing.unclassified': 'Pairings with an unclassified player',
-  aggregateMirror: 'Mirror rows in aggregate matchups',
-  'aggregate.mirror': 'Mirror rows in aggregate matchups',
-  aggregateUnmapped: 'Aggregate matchup rows with an unmapped archetype',
-  'aggregate.unmapped': 'Aggregate matchup rows with an unmapped archetype',
-  aggregateDuplicate: 'Duplicate aggregate matchup rows',
-  'aggregate.duplicate': 'Duplicate aggregate matchup rows',
-  aggregatePhaseUnknown: 'Aggregate matches with no phase (phase filter on)',
-  'aggregate.phaseUnknown': 'Aggregate matches with no phase (phase filter on)',
-  'share.unclassified': 'Entries with no archetype',
-  'share.multideck': 'Entries in multi-deck tournaments',
-}
-
-function exclusionLabel(key: string): string {
-  return EXCLUSION_LABELS[key] ?? key
-}
 
 /** A day (YYYY-MM-DD) or a full timestamp, shown as its calendar day; anything else shows as stored. */
 function dayText(value: string): string {
@@ -159,8 +127,13 @@ function CoverageBody({ snapshot }: { snapshot: MetaSnapshot }): JSX.Element {
       <span className="tabular-nums">{`${plural(coverage.totalEntries, 'entry', 'entries')} (${coverage.classifiedEntries} classified)`}</span>
       <span className="tabular-nums">{`${plural(coverage.validPairings, 'valid pairing')} of ${coverage.totalPairings}`}</span>
       <span className="text-xs text-muted-foreground tabular-nums">
-        {`Matchup data for ${coverage.pairingTournamentsWithData} of ${plural(coverage.tournaments, 'tournament')}`}
+        {`Matchup data · ${basedOn(coverage.pairingTournamentsWithData, coverage.tournaments)}`}
       </span>
+      {coverage.aggregateMatches !== undefined && (
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {`${plural(coverage.aggregateMatches, 'match', 'matches')} from aggregate matchup counts`}
+        </span>
+      )}
       {provisional && <span className="text-xs font-medium text-muted-foreground">Provisional</span>}
       <Disclosure label="Excluded from the counts">
         {excluded.length === 0 ? (
@@ -220,10 +193,7 @@ function MethodologyBody({ snapshot }: { snapshot: MetaSnapshot }): JSX.Element 
   )
 }
 
-function UsedByBody({ snapshotId }: { snapshotId: string }): JSX.Element {
-  const plans = useLiveQuery(() => plansUsingSnapshot(snapshotId), [snapshotId])
-  if (plans === undefined) return <span className="text-sm text-muted-foreground">Loading…</span>
-  if (plans.length === 0) return <span className="text-sm text-muted-foreground">No plan uses this snapshot yet</span>
+function PlanLinks({ plans }: { plans: TestingPlan[] }): JSX.Element {
   return (
     <ul className="grid min-w-0 gap-1">
       {plans.map(plan => (
@@ -240,10 +210,17 @@ function UsedByBody({ snapshotId }: { snapshotId: string }): JSX.Element {
   )
 }
 
-function DeleteSection({ snapshot }: { snapshot: MetaSnapshot }): JSX.Element {
+function UsedByBody({ plans }: { plans: TestingPlan[] | undefined }): JSX.Element {
+  if (plans === undefined) return <span className="text-sm text-muted-foreground">Loading…</span>
+  if (plans.length === 0) return <span className="text-sm text-muted-foreground">No plan uses this snapshot yet</span>
+  return <PlanLinks plans={plans} />
+}
+
+function DeleteSection({ snapshot, plans }: { snapshot: MetaSnapshot; plans: TestingPlan[] | undefined }): JSX.Element {
   const navigate = useNavigate()
-  const [confirming, setConfirming] = useState(false)
+  const [asked, setAsked] = useState(false)
   const [busy, setBusy] = useState(false)
+  const blockedBy = plans ?? []
 
   async function remove() {
     setBusy(true)
@@ -251,25 +228,37 @@ function DeleteSection({ snapshot }: { snapshot: MetaSnapshot }): JSX.Element {
       await deleteSnapshot(snapshot.id)
     } catch (error) {
       setBusy(false)
-      setConfirming(false)
+      setAsked(false)
       toast.error(error instanceof SnapshotInUseError ? error.message : 'Could not delete the snapshot')
       return
     }
     navigate(META_PATHS.snapshots)
   }
 
-  if (!confirming) {
+  if (!asked) {
     return (
-      <Button variant="destructive" className="min-h-10 self-start" onClick={() => setConfirming(true)}>
+      <Button variant="destructive" className="min-h-10 self-start" onClick={() => setAsked(true)}>
         Delete snapshot
       </Button>
+    )
+  }
+  // Plans made from this snapshot refuse the delete: say so with their links instead of asking to confirm.
+  if (blockedBy.length > 0) {
+    return (
+      <div role="group" aria-label="Delete refused" className="grid gap-2 rounded-2xl border border-border bg-card p-4">
+        <p className="text-sm font-medium">Cannot delete this snapshot: plans were made from it. Delete or change them first.</p>
+        <PlanLinks plans={blockedBy} />
+        <Button variant="outline" className="min-h-10 self-start" onClick={() => setAsked(false)}>
+          Close
+        </Button>
+      </div>
     )
   }
   return (
     <div role="group" aria-label="Confirm delete" className="grid gap-3 rounded-2xl border border-destructive/25 bg-destructive/5 p-4">
       <p className="text-sm break-words">{`Delete "${snapshot.name}"? This cannot be undone.`}</p>
       <div className="flex gap-3">
-        <Button variant="outline" className="min-h-10 flex-1" disabled={busy} onClick={() => setConfirming(false)}>
+        <Button variant="outline" className="min-h-10 flex-1" disabled={busy} onClick={() => setAsked(false)}>
           Cancel
         </Button>
         <Button variant="destructive" className="min-h-10 flex-1" disabled={busy} onClick={remove}>
@@ -282,6 +271,7 @@ function DeleteSection({ snapshot }: { snapshot: MetaSnapshot }): JSX.Element {
 
 function SnapshotView({ snapshot }: { snapshot: MetaSnapshot }): JSX.Element {
   const isDesktop = useIsDesktop()
+  const plans = useLiveQuery(() => plansUsingSnapshot(snapshot.id), [snapshot.id])
   const header = (
     <header className="grid min-w-0 gap-0.5">
       <Link to={META_PATHS.snapshots} className="flex min-h-10 items-center text-sm text-muted-foreground underline-offset-4 hover:underline">
@@ -327,7 +317,7 @@ function SnapshotView({ snapshot }: { snapshot: MetaSnapshot }): JSX.Element {
   )
   const usedBy = (
     <BentoTile size="2x1" title="Used by plans">
-      <UsedByBody snapshotId={snapshot.id} />
+      <UsedByBody plans={plans} />
     </BentoTile>
   )
 
@@ -344,7 +334,7 @@ function SnapshotView({ snapshot }: { snapshot: MetaSnapshot }): JSX.Element {
             <div className="grid grid-cols-3 gap-3">{links}</div>
             {methodology}
             {usedBy}
-            <DeleteSection snapshot={snapshot} />
+            <DeleteSection snapshot={snapshot} plans={plans} />
           </div>
         </div>
       </div>
@@ -361,7 +351,7 @@ function SnapshotView({ snapshot }: { snapshot: MetaSnapshot }): JSX.Element {
         {methodology}
         {usedBy}
       </BentoGrid>
-      <DeleteSection snapshot={snapshot} />
+      <DeleteSection snapshot={snapshot} plans={plans} />
     </div>
   )
 }

@@ -49,6 +49,11 @@ function rowOf(name: string): HTMLElement {
   return screen.getByText(name).closest('li, tr') as HTMLElement
 }
 
+/** The markup without React's generated ids, which differ between mounts. */
+function stableHtml(container: HTMLElement): string {
+  return container.innerHTML.replace(/\s(id|aria-labelledby|aria-describedby)="[^"]*"/g, '')
+}
+
 function renderDetail(id = 'snap-1') {
   return render(
     <MemoryRouter initialEntries={[`/meta/snapshots/${id}`]}>
@@ -120,14 +125,22 @@ describe('Snapshot detail on a phone', () => {
     expect(coverage.textContent).toContain('Based on 4 of 4 matching tournaments')
     expect(coverage.textContent).toContain('110 entries (100 classified)')
     expect(coverage.textContent).toContain('32 valid pairings of 38')
+    expect(coverage.textContent).toContain('Matchup data · Based on 3 of 4 matching tournaments')
     expect(coverage.textContent).toContain('Provisional')
+    expect(coverage.textContent).not.toContain('aggregate matchup counts')
   })
 
-  it('exclusions read with unprefixed and prefixed keys, unknown keys as raw text', async () => {
+  it('shows the aggregate match count only when the snapshot has it', async () => {
+    await seedSample({ coverage: { ...sampleSnapshot().coverage, aggregateMatches: 12 } })
+    renderDetail()
+    expect(await screen.findByText('12 matches from aggregate matchup counts')).toBeTruthy()
+  })
+
+  it('exclusions read through the shared labels, unknown keys as raw text, zero counts hidden', async () => {
     await seedSample({
       coverage: {
         ...sampleSnapshot().coverage,
-        exclusions: { bye: 2, 'pairing.doubleLoss': 1, 'aggregate.mirror': 4, 'share.unclassified': 10, 'future.thing': 7, 'pairing.unknownOutcome': 0 },
+        exclusions: { 'pairing.bye': 2, 'pairing.doubleLoss': 1, 'aggregate.mirror': 4, 'share.unclassified': 10, 'future.thing': 7, 'pairing.unknownOutcome': 0 },
       },
     })
     renderDetail()
@@ -135,10 +148,10 @@ describe('Snapshot detail on a phone', () => {
     const list = screen.getByRole('list', { name: 'Exclusions' })
     expect(within(list).getByText('Byes').parentElement?.textContent).toContain('2')
     expect(within(list).getByText('Double losses').parentElement?.textContent).toContain('1')
-    expect(within(list).getByText('Mirror rows in aggregate matchups').parentElement?.textContent).toContain('4')
-    expect(within(list).getByText('Entries with no archetype').parentElement?.textContent).toContain('10')
+    expect(within(list).getByText('Aggregate mirror rows').parentElement?.textContent).toContain('4')
+    expect(within(list).getByText('Unclassified entries').parentElement?.textContent).toContain('10')
     expect(within(list).getByText('future.thing').parentElement?.textContent).toContain('7')
-    expect(within(list).queryByText('Pairings with an unknown outcome')).toBeNull()
+    expect(within(list).queryByText('Unknown outcomes')).toBeNull()
   })
 
   it('methodology lists versions, period, mapping set, data range and sources', async () => {
@@ -193,11 +206,25 @@ describe('Snapshot detail on a phone', () => {
     await seedSample()
     await db.testingPlans.put(metaPlan('plan-1', 'Anti-Dragapult plan', 'snap-1'))
     renderDetail()
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete snapshot' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Used by: Anti-Dragapult plan. Delete or change those plans first.'))
+    await screen.findByRole('link', { name: 'Anti-Dragapult plan' })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete snapshot' }))
+    const refusal = screen.getByRole('group', { name: 'Delete refused' })
+    expect(refusal.textContent).toContain('Cannot delete this snapshot')
+    expect(within(refusal).getByRole('link', { name: 'Anti-Dragapult plan' }).getAttribute('href')).toBe('/testing/plan-1')
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
     expect(await db.metaSnapshots.count()).toBe(1)
     expect(screen.queryByText('Snapshot list page')).toBeNull()
+  })
+
+  it('a plan made while the confirmation is open turns it into the refusal', async () => {
+    await seedSample()
+    renderDetail()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete snapshot' }))
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy()
+    await db.testingPlans.put(metaPlan('plan-9', 'Late plan', 'snap-1'))
+    expect(await screen.findByRole('group', { name: 'Delete refused' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+    expect(await db.metaSnapshots.count()).toBe(1)
   })
 
   it('delete needs a confirmation and Cancel keeps the snapshot', async () => {
@@ -226,25 +253,12 @@ describe('Snapshot detail on a phone', () => {
   })
 
   it('snapshot detail ignores later remaps, renames and a cleared cache', async () => {
-    await seedSample()
-    await db.archetypes.put({ id: 'dragapult-ex', name: 'Dragapult ex', icons: ['dragapult'], source: 'custom', updatedAt: NOW.toISOString() })
-    const first = renderDetail()
-    await screen.findByText('Dragapult ex')
-    const before = first.container.textContent
-    cleanup()
-
-    await db.archetypes.put({ id: 'dragapult-ex', name: 'Renamed Dragapult', icons: [], source: 'custom', updatedAt: NOW.toISOString() })
-    await Promise.all(metaDb.tables.map(t => t.clear()))
-    const second = renderDetail()
-    await screen.findByText('Dragapult ex')
-    expect(second.container.textContent).toBe(before)
-    expect(screen.queryByText('Renamed Dragapult')).toBeNull()
-  })
-
-  it('a snapshot built by the real builder reads the same after remaps, renames and a cleared cache', async () => {
+    // The archetype has an icon when the snapshot is saved, so a changed catalog entry would show in the markup.
+    await db.archetypes.put({ id: 'ext-zeta', name: 'Zeta Box', icons: ['zeta'], source: 'custom', updatedAt: NOW.toISOString() })
     const real = await saveRealSnapshot()
     expect(real.coverage.exclusions['pairing.bye']).toBe(1)
     expect(real.dataRange.firstEvent).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(real.archetypes.find(a => a.archetypeId === 'ext-zeta')?.iconsAtTime).toEqual(['zeta'])
 
     const first = renderDetail('real-1')
     await screen.findByText('Zeta Box')
@@ -254,17 +268,25 @@ describe('Snapshot detail on a phone', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Excluded from the counts' }))
     expect(screen.getByText('Byes').parentElement?.textContent).toContain('1')
     expect(screen.getByText(/First event \d{4}-\d{2}-\d{2} · last event \d{4}-\d{2}-\d{2}/)).toBeTruthy()
-    const before = first.container.textContent
+    const before = stableHtml(first.container)
+    expect(before).toContain('zeta')
     cleanup()
 
     await db.archetypes.put({ id: 'ext-zeta', name: 'Zeta Renamed', icons: [], source: 'custom', updatedAt: NOW.toISOString() })
     await setUserMapping('limitless-play', 'ext-zeta', 'ext-gamma', NOW.toISOString())
     await clearProviderCache('limitless-play')
     await Promise.all(metaDb.tables.map(t => t.clear()))
+    // The live state really changed.
+    expect((await db.archetypes.get('ext-zeta'))?.name).toBe('Zeta Renamed')
+    expect((await db.archetypeMappings.get('limitless-play:ext-zeta'))?.archetypeId).toBe('ext-gamma')
+    expect(await metaDb.tournaments.count()).toBe(0)
+    expect(await metaDb.standings.count()).toBe(0)
+    expect(await metaDb.pairings.count()).toBe(0)
+
     const second = renderDetail('real-1')
     await screen.findByText('Zeta Box')
     fireEvent.click(screen.getByRole('button', { name: 'Excluded from the counts' }))
-    expect(second.container.textContent).toBe(before)
+    expect(stableHtml(second.container)).toBe(before)
     expect(screen.queryByText('Zeta Renamed')).toBeNull()
   })
 
