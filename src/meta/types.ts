@@ -30,6 +30,8 @@ export interface MetaTournament {
   /** null = details not downloaded yet. */
   phases: TournamentPhase[] | null
   hasDecklists: boolean | null
+  /** Players may register several decks: excluded from matchup stats. null = details not downloaded yet. */
+  multideck: boolean | null
   /** Levels this record holds now. */
   granularity: DatasetGranularity[]
   importId: string | null

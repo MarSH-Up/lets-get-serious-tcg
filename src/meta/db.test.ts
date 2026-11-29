@@ -24,6 +24,7 @@ function tournament(provider: ProviderId, externalId: string, overrides: Partial
     classification: { setting: 'online', official: 'no', status: 'completed' },
     phases: null,
     hasDecklists: null,
+    multideck: null,
     granularity: ['tournamentMetadata', 'standings'],
     importId: null,
     pinned: false,

@@ -106,9 +106,15 @@ function addStandings(counts: ShareCounts, t: MetaTournament, rows: MetaStanding
   }
 }
 
-function addAggregates(counts: ShareCounts, rows: MetaAggregateMeta[], resolve: ArchetypeResolver): void {
+/**
+ * Aggregate rows may leave players out: the tournament total is the larger of the row sum
+ * and the declared player count, and the gap counts as unclassified. No rows → no data.
+ */
+function addAggregates(counts: ShareCounts, t: MetaTournament, rows: MetaAggregateMeta[], resolve: ArchetypeResolver): void {
+  if (rows.length === 0) return
+  const rowSum = rows.reduce((sum, a) => sum + a.entries, 0)
+  counts.total += Math.max(rowSum, t.players ?? 0)
   for (const a of rows) {
-    counts.total += a.entries
     const archetypeId = resolve(a.archetype.provider, a.archetype.externalId)
     if (archetypeId === null) continue
     counts.classified += a.entries
@@ -135,7 +141,7 @@ export function metaShare(input: {
   for (const t of tournaments) {
     const before = counts.total
     if (t.granularity.includes('standings')) addStandings(counts, t, standingsOf.get(t.id) ?? [], resolve)
-    else if (t.granularity.includes('aggregateMetagameCounts')) addAggregates(counts, aggregatesOf.get(t.id) ?? [], resolve)
+    else if (t.granularity.includes('aggregateMetagameCounts')) addAggregates(counts, t, aggregatesOf.get(t.id) ?? [], resolve)
     if (counts.total > before) counts.tournamentsWithData += 1
   }
 
@@ -197,8 +203,15 @@ export interface PairingObservation {
 
 export interface PairingRecordResult {
   observations: PairingObservation[]
-  exclusions: { bye: number; doubleLoss: number; unknownOutcome: number; unclassified: number }
-  /** Pairings inside the phase filter: observations + every exclusion. */
+  exclusions: {
+    multideck: number
+    phaseFiltered: number
+    bye: number
+    doubleLoss: number
+    unknownOutcome: number
+    unclassified: number
+  }
+  /** Pairings of the selected tournaments: observations + every exclusion. */
   total: number
 }
 
@@ -233,22 +246,35 @@ const RESULT_OF: Partial<Record<MetaPairing['outcome'], PairingObservation['resu
 
 /**
  * Valid competitive pairing record: two players, both archetypes classified, known outcome.
- * Exclusion precedence: bye → doubleLoss → unknownOutcome → unclassified.
+ * Only pairings of `tournaments` (the selection) count. Exclusion precedence:
+ * multideck → phaseFiltered → bye → doubleLoss → unknownOutcome → unclassified.
+ * Multideck tournaments (`multideck === true`) are excluded because a player's archetype
+ * is not known per match; `multideck === null` (details not downloaded) is kept.
  */
 export function validPairingRecord(
   pairings: MetaPairing[],
+  tournaments: MetaTournament[],
   archetypeOf: (tournamentId: string, player: string) => string | null,
   phase: PhaseFilter,
-  phasesOf: (tournamentId: string) => TournamentPhase[] | null,
 ): PairingRecordResult {
+  const selected = new Map(tournaments.map((t) => [t.id, t]))
   const result: PairingRecordResult = {
     observations: [],
-    exclusions: { bye: 0, doubleLoss: 0, unknownOutcome: 0, unclassified: 0 },
+    exclusions: { multideck: 0, phaseFiltered: 0, bye: 0, doubleLoss: 0, unknownOutcome: 0, unclassified: 0 },
     total: 0,
   }
   for (const p of pairings) {
-    if (!inPhase(p, phase, phasesOf(p.tournamentId))) continue
+    const t = selected.get(p.tournamentId)
+    if (!t) continue
     result.total += 1
+    if (t.multideck === true) {
+      result.exclusions.multideck += 1
+      continue
+    }
+    if (!inPhase(p, phase, t.phases)) {
+      result.exclusions.phaseFiltered += 1
+      continue
+    }
     if (p.player2 === null || p.outcome === 'bye') {
       result.exclusions.bye += 1
       continue

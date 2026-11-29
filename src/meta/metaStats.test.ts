@@ -43,6 +43,8 @@ const TOP_CUT_PHASES: TournamentPhase[] = [
   { phase: 2, type: 'SINGLE_ELIMINATION', rounds: 3, mode: 'BO3' },
 ]
 
+const PAIRING_TOURNAMENT_ID = 'limitless-play:pairings'
+
 const identity: ArchetypeResolver = (_provider, externalId) => externalId
 
 function tournament(provider: ProviderId, externalId: string, overrides: Partial<MetaTournament> = {}): MetaTournament {
@@ -62,6 +64,7 @@ function tournament(provider: ProviderId, externalId: string, overrides: Partial
     classification: { setting: 'online', official: 'no', status: 'unknown' },
     phases: null,
     hasDecklists: null,
+    multideck: null,
     granularity: ['tournamentMetadata'],
     importId: null,
     pinned: false,
@@ -135,7 +138,7 @@ function aggregateRow(tournamentId: string, archetypeId: string, entries: number
 function pairingRow(overrides: Partial<MetaPairing>): MetaPairing {
   return {
     id: 'x',
-    tournamentId: 't',
+    tournamentId: PAIRING_TOURNAMENT_ID,
     round: 1,
     phase: 1,
     table: 1,
@@ -145,6 +148,10 @@ function pairingRow(overrides: Partial<MetaPairing>): MetaPairing {
     provenance: { provider: 'limitless-play', externalId: 't', fetchedAt: FETCHED_AT, sourceUrl: null, sourceName: 'Fictional source' },
     ...overrides,
   }
+}
+
+function pairingTournament(overrides: Partial<MetaTournament> = {}): MetaTournament {
+  return tournament('limitless-play', 'pairings', { granularity: ['individualPairings'], ...overrides })
 }
 
 function obs(a: string, b: string, result: PairingObservation['result']): PairingObservation {
@@ -244,6 +251,54 @@ describe('metaShare', () => {
     expect(deckA.officialRecordEntries).toBe(0)
     expect(deckA.officialRecord).toEqual({ wins: 0, losses: 0, ties: 0 })
     expect(deckA.topCut).toEqual({ entries: 0, eligibleEntries: 0 })
+  })
+
+  it('declared players above the aggregate rows count as unclassified', () => {
+    const imported = tournament('manual-import', 'fictional:regional-b', {
+      players: 200,
+      granularity: ['tournamentMetadata', 'aggregateMetagameCounts'],
+      classification: { setting: 'in_person', official: 'yes', status: 'completed' },
+    })
+    const result = metaShare({
+      tournaments: [imported],
+      standings: [],
+      aggregates: [aggregateRow(imported.id, 'deck-a', 100), aggregateRow(imported.id, 'deck-b', 50)],
+      resolve: identity,
+      now: NOW,
+    })
+    expect(result.totalEntries).toBe(200)
+    expect(result.classifiedEntries).toBe(150)
+    expect(result.coverage).toBe(0.75)
+    expect(result.rows[0].share).toMatchObject({ numerator: 100, denominator: 150, coverage: 0.75, exclusions: { unclassified: 50 } })
+  })
+
+  it('aggregate rows above the declared players keep the row sum as total', () => {
+    const imported = tournament('manual-import', 'fictional:regional-c', {
+      players: 20,
+      granularity: ['aggregateMetagameCounts'],
+      classification: { setting: 'in_person', official: 'yes', status: 'completed' },
+    })
+    const result = metaShare({
+      tournaments: [imported],
+      standings: [],
+      aggregates: [aggregateRow(imported.id, 'deck-a', 30)],
+      resolve: identity,
+      now: NOW,
+    })
+    expect(result.totalEntries).toBe(30)
+    expect(result.coverage).toBe(1)
+  })
+
+  it('declared players without any aggregate row is no data', () => {
+    const imported = tournament('manual-import', 'fictional:regional-d', {
+      players: 200,
+      granularity: ['aggregateMetagameCounts'],
+      classification: { setting: 'in_person', official: 'yes', status: 'completed' },
+    })
+    const result = metaShare({ tournaments: [imported], standings: [], aggregates: [], resolve: identity, now: NOW })
+    expect(result.totalEntries).toBe(0)
+    expect(result.coverage).toBeNull()
+    expect(result.tournamentsWithData).toBe(0)
   })
 
   it('prefers standings over aggregates when a tournament holds both', () => {
@@ -377,17 +432,18 @@ describe('topCutSize', () => {
 
 describe('validPairingRecord', () => {
   const archetypeOf = playerArchetypeIndex(fixtureStandings(), identity)
-  const phasesOf = () => FIXTURE_PHASES
+  const NO_EXCLUSIONS = { multideck: 0, phaseFiltered: 0, bye: 0, doubleLoss: 0, unknownOutcome: 0, unclassified: 0 }
+  const both = () => 'deck-a'
 
   it('valid pairing record from the fixture', () => {
-    const record = validPairingRecord(fixturePairings(), archetypeOf, 'all', phasesOf)
+    const record = validPairingRecord(fixturePairings(), [fixtureTournament()], archetypeOf, 'all')
     expect(record.observations.map((o) => o.result)).toEqual(['L', 'W', 'T'])
     expect(record.observations).toEqual([
       { tournamentId: FIXTURE_ID, round: 1, phase: 1, a: 'n-zoroark', b: 'dhelmise-pbl', result: 'L', mirror: false },
       { tournamentId: FIXTURE_ID, round: 2, phase: 1, a: 'dhelmise-pbl', b: 'lucario-hariyama', result: 'W', mirror: false },
       { tournamentId: FIXTURE_ID, round: 1, phase: 1, a: 'talonflame-dusknoir', b: 'toucannon-pbl', result: 'T', mirror: false },
     ])
-    expect(record.exclusions).toEqual({ bye: 4, doubleLoss: 1, unknownOutcome: 0, unclassified: 10 })
+    expect(record.exclusions).toEqual({ ...NO_EXCLUSIONS, bye: 4, doubleLoss: 1, unknownOutcome: 0, unclassified: 10 })
     expect(record.total).toBe(18)
   })
 
@@ -399,41 +455,72 @@ describe('validPairingRecord', () => {
       pairingRow({ outcome: 'unknown' }),
       pairingRow({ outcome: 'player1Win' }),
     ]
-    const record = validPairingRecord(pairings, none, 'all', () => null)
-    expect(record.exclusions).toEqual({ bye: 1, doubleLoss: 1, unknownOutcome: 1, unclassified: 1 })
+    const record = validPairingRecord(pairings, [pairingTournament()], none, 'all')
+    expect(record.exclusions).toEqual({ ...NO_EXCLUSIONS, bye: 1, doubleLoss: 1, unknownOutcome: 1, unclassified: 1 })
     expect(record.observations).toEqual([])
     expect(record.total).toBe(4)
   })
 
   it('total equals observations plus exclusions', () => {
-    const record = validPairingRecord(fixturePairings(), archetypeOf, 'all', phasesOf)
+    const record = validPairingRecord(fixturePairings(), [fixtureTournament()], archetypeOf, 'all')
     const excluded = Object.values(record.exclusions).reduce((a, b) => a + b, 0)
     expect(record.observations.length + excluded).toBe(record.total)
+  })
+
+  it('only counts pairings of the selected tournaments', () => {
+    const outside = pairingRow({ id: 'o', tournamentId: 'limitless-play:outside' })
+    const record = validPairingRecord([...fixturePairings(), outside], [fixtureTournament()], archetypeOf, 'all')
+    expect(record.total).toBe(18)
+    expect(record.observations).toHaveLength(3)
+    expect(validPairingRecord(fixturePairings(), [], archetypeOf, 'all')).toEqual({
+      observations: [],
+      exclusions: NO_EXCLUSIONS,
+      total: 0,
+    })
+  })
+
+  it('excludes multideck tournaments from matchup stats and counts them', () => {
+    const multi = pairingTournament({ multideck: true })
+    const pairings = [pairingRow({ id: 'a' }), pairingRow({ id: 'b', player2: null, outcome: 'bye' })]
+    const record = validPairingRecord(pairings, [multi], both, 'all')
+    expect(record.observations).toEqual([])
+    expect(record.exclusions).toEqual({ ...NO_EXCLUSIONS, multideck: 2 })
+    expect(record.total).toBe(2)
+  })
+
+  it('keeps tournaments whose multideck flag is unknown or false', () => {
+    const unknown = validPairingRecord([pairingRow({})], [pairingTournament({ multideck: null })], both, 'all')
+    expect(unknown.observations).toHaveLength(1)
+    const single = validPairingRecord([pairingRow({})], [pairingTournament({ multideck: false })], both, 'all')
+    expect(single.observations).toHaveLength(1)
   })
 
   it('phase filter', () => {
     const swiss = pairingRow({ id: 's', phase: 1 })
     const topCut = pairingRow({ id: 'c', phase: 2, round: 9 })
-    const both = () => 'deck-a'
-    const phases = () => TOP_CUT_PHASES
-    const swissOnly = validPairingRecord([swiss, topCut], both, 'swiss', phases)
+    const selected = [pairingTournament({ phases: TOP_CUT_PHASES })]
+    const swissOnly = validPairingRecord([swiss, topCut], selected, both, 'swiss')
     expect(swissOnly.observations.map((o) => o.phase)).toEqual([1])
-    expect(swissOnly.total).toBe(1)
-    const cutOnly = validPairingRecord([swiss, topCut], both, 'top_cut', phases)
+    expect(swissOnly.exclusions).toEqual({ ...NO_EXCLUSIONS, phaseFiltered: 1 })
+    expect(swissOnly.total).toBe(2)
+    const cutOnly = validPairingRecord([swiss, topCut], selected, both, 'top_cut')
     expect(cutOnly.observations.map((o) => o.phase)).toEqual([2])
-    expect(validPairingRecord([swiss, topCut], both, 'all', phases).observations).toHaveLength(2)
+    expect(cutOnly.exclusions.phaseFiltered).toBe(1)
+    expect(validPairingRecord([swiss, topCut], selected, both, 'all').observations).toHaveLength(2)
   })
 
   it('keeps pairings with unknown phases only for all', () => {
     const pairing = pairingRow({ phase: 1 })
-    const both = () => 'deck-a'
-    expect(validPairingRecord([pairing], both, 'swiss', () => null).observations).toHaveLength(0)
-    expect(validPairingRecord([pairing], both, 'top_cut', () => null).observations).toHaveLength(0)
-    expect(validPairingRecord([pairing], both, 'all', () => null).observations).toHaveLength(1)
+    const selected = [pairingTournament({ phases: null })]
+    const swiss = validPairingRecord([pairing], selected, both, 'swiss')
+    expect(swiss.observations).toHaveLength(0)
+    expect(swiss.exclusions.phaseFiltered).toBe(1)
+    expect(validPairingRecord([pairing], selected, both, 'top_cut').observations).toHaveLength(0)
+    expect(validPairingRecord([pairing], selected, both, 'all').observations).toHaveLength(1)
   })
 
   it('flags mirrors', () => {
-    const record = validPairingRecord([pairingRow({ outcome: 'tie' })], () => 'deck-a', 'all', () => null)
+    const record = validPairingRecord([pairingRow({ outcome: 'tie' })], [pairingTournament()], both, 'all')
     expect(record.observations[0]).toMatchObject({ a: 'deck-a', b: 'deck-a', result: 'T', mirror: true })
   })
 })
