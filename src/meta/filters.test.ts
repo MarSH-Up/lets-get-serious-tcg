@@ -70,12 +70,23 @@ describe('defaults', () => {
 })
 
 describe('parseFilters', () => {
-  it('URL beats stored beats default per field', () => {
-    const f = parseFilters(new URLSearchParams('min=128&bo=bo3'), JSON.stringify({ source: 'all', minPlayers: 32 }))
-    expect(f.source).toBe('all')
-    expect(f.minPlayers).toBe(128)
-    expect(f.bestOf).toEqual(['bo3'])
-    expect(f.datePreset).toBe('30d')
+  it('a URL with any filter key is authoritative: missing keys mean default, not stored', () => {
+    const stored = JSON.stringify({ source: 'all', minPlayers: 32, statuses: ['live'], country: 'MX' })
+    const f = parseFilters(new URLSearchParams('min=128&bo=bo3'), stored)
+    expect(f).toEqual({ ...DEFAULT_FILTERS, minPlayers: 128, bestOf: ['bo3'] })
+  })
+
+  it('a shared link reproduces the same view whatever the recipient has stored', () => {
+    const link = filtersToParams({ ...DEFAULT_FILTERS, source: 'all', statuses: [], organizerId: 'org-7' })
+    const mine = parseFilters(link, JSON.stringify({ minPlayers: 256, country: 'US' }))
+    const yours = parseFilters(link, null)
+    expect(mine).toEqual(yours)
+    expect(mine).toEqual({ ...DEFAULT_FILTERS, source: 'all', statuses: [], organizerId: 'org-7' })
+  })
+
+  it('with no filter keys the stored value applies, per field validated', () => {
+    const f = parseFilters(new URLSearchParams('tab=a'), JSON.stringify({ source: 'all', minPlayers: 32 }))
+    expect(f).toEqual({ ...DEFAULT_FILTERS, source: 'all', minPlayers: 32 })
   })
 
   it('an invalid field falls back alone', () => {
@@ -87,8 +98,8 @@ describe('parseFilters', () => {
     expect(f.source).toBe('official')
   })
 
-  it('an invalid URL value falls back to the stored value, not the default', () => {
-    expect(parseFilters(new URLSearchParams('min=abc'), JSON.stringify({ minPlayers: 32 })).minPlayers).toBe(32)
+  it('an invalid URL value falls back to the default even when storage has one', () => {
+    expect(parseFilters(new URLSearchParams('min=abc'), JSON.stringify({ minPlayers: 32 })).minPlayers).toBe(64)
   })
 
   it('custom dates need from <= to', () => {

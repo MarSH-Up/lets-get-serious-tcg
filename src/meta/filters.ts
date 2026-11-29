@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { CompetitivePeriod } from '../types'
 import type { TournamentClassification } from '../providers/types'
@@ -140,37 +140,52 @@ function intParam(params: URLSearchParams, key: string): number | undefined {
   return raw !== null && /^\d{1,9}$/.test(raw) ? Number(raw) : undefined
 }
 
-function textParam(params: URLSearchParams, key: string): string | undefined {
-  const raw = params.get(key)
-  return raw === null ? undefined : text(raw)
+function hasFilterParams(params: URLSearchParams): boolean {
+  return Object.values(FILTER_PARAM).some(key => params.has(key))
+}
+
+/** The URL's raw values, shaped like the stored object so one validation path serves both. */
+function rawFromParams(params: URLSearchParams): Record<string, unknown> {
+  const P = FILTER_PARAM
+  return {
+    source: params.get(P.source) ?? undefined,
+    datePreset: params.get(P.datePreset) ?? undefined,
+    from: params.get(P.from) ?? undefined,
+    to: params.get(P.to) ?? undefined,
+    period: params.get(P.period) ?? undefined,
+    settings: listParam(params, P.settings),
+    minPlayers: intParam(params, P.minPlayers),
+    bestOf: listParam(params, P.bestOf),
+    phase: params.get(P.phase) ?? undefined,
+    statuses: listParam(params, P.statuses),
+    organizerId: params.get(P.organizerId) ?? undefined,
+    country: params.get(P.country) ?? undefined,
+  }
 }
 
 /**
- * Per field: valid URL value > valid stored value > default. The date fields
- * are one unit: a custom range needs a valid from <= to, otherwise the whole
- * unit falls back. Invalid fields fall back alone.
+ * The URL is authoritative whenever it carries any filter key: keys it lacks
+ * mean the default, never the recipient's stored value, so a shared link
+ * reproduces the same view. With no filter keys at all the stored value is used.
+ * The date fields are one unit: a custom range needs a valid from <= to,
+ * otherwise the whole unit falls back. Invalid fields fall back alone.
  */
 export function parseFilters(params: URLSearchParams, stored: string | null): MetaFilters {
-  const s = parseStored(stored)
+  const raw = hasFilterParams(params) ? rawFromParams(params) : parseStored(stored)
   const d = DEFAULT_FILTERS
-  const P = FILTER_PARAM
-
-  const date =
-    dateGroup(params.get(P.datePreset), params.get(P.from), params.get(P.to)) ??
-    dateGroup(s.datePreset, s.from, s.to) ??
-    { datePreset: d.datePreset, from: d.from, to: d.to }
+  const date = dateGroup(raw.datePreset, raw.from, raw.to) ?? { datePreset: d.datePreset, from: d.from, to: d.to }
 
   return {
-    source: oneOf(SOURCES, params.get(P.source)) ?? oneOf(SOURCES, s.source) ?? d.source,
+    source: oneOf(SOURCES, raw.source) ?? d.source,
     ...date,
-    period: textParam(params, P.period) ?? text(s.period) ?? d.period,
-    settings: listOf(SETTINGS, listParam(params, P.settings)) ?? listOf(SETTINGS, s.settings) ?? d.settings,
-    minPlayers: intParam(params, P.minPlayers) ?? minPlayers(s.minPlayers) ?? d.minPlayers,
-    bestOf: listOf(BEST_OF, listParam(params, P.bestOf)) ?? listOf(BEST_OF, s.bestOf) ?? d.bestOf,
-    phase: oneOf(PHASES, params.get(P.phase)) ?? oneOf(PHASES, s.phase) ?? d.phase,
-    statuses: listOf(STATUSES, listParam(params, P.statuses)) ?? listOf(STATUSES, s.statuses) ?? d.statuses,
-    organizerId: textParam(params, P.organizerId) ?? text(s.organizerId) ?? d.organizerId,
-    country: textParam(params, P.country) ?? text(s.country) ?? d.country,
+    period: text(raw.period) ?? d.period,
+    settings: listOf(SETTINGS, raw.settings) ?? d.settings,
+    minPlayers: minPlayers(raw.minPlayers) ?? d.minPlayers,
+    bestOf: listOf(BEST_OF, raw.bestOf) ?? d.bestOf,
+    phase: oneOf(PHASES, raw.phase) ?? d.phase,
+    statuses: listOf(STATUSES, raw.statuses) ?? d.statuses,
+    organizerId: text(raw.organizerId) ?? d.organizerId,
+    country: text(raw.country) ?? d.country,
   }
 }
 
@@ -327,28 +342,64 @@ function withFilterParams(current: URLSearchParams, filters: MetaFilters): URLSe
   return next
 }
 
-/** Filters mirrored to the URL (replace) and localStorage. Changing them never touches stored data. */
+interface Resolved {
+  search: string
+  filters: MetaFilters
+}
+
+/**
+ * Filters mirrored to the URL (replace) and localStorage. Changing them never
+ * touches stored data. The resolved filters live in state so a change that
+ * leaves the URL string identical (a value going back to its default) still
+ * updates the view, and two calls in the same tick both apply.
+ */
 export function useMetaFilters(): {
   filters: MetaFilters
   setFilters: (patch: Partial<MetaFilters>) => void
   reset: () => void
 } {
   const [params, setParams] = useSearchParams()
-  const filters = useMemo(() => parseFilters(params, readStored()), [params])
+  const search = params.toString()
+  const [resolved, setResolved] = useState<Resolved>(() => ({ search, filters: parseFilters(params, readStored()) }))
+
+  let current = resolved
+  if (resolved.search !== search) {
+    current = { search, filters: parseFilters(params, readStored()) }
+    setResolved(current)
+  }
+  const { filters } = current
+
+  const latest = useRef(filters)
+  useEffect(() => {
+    latest.current = filters
+  })
+
+  // A link or stored preference shown without filter keys in the URL gets them mirrored once.
+  useEffect(() => {
+    if (hasFilterParams(params)) return
+    const mirrored = filtersToParams(filters)
+    if (mirrored.size === 0) return
+    setParams(withFilterParams(params, filters), { replace: true })
+  }, [params, filters, setParams])
+
+  const commit = useCallback(
+    (next: MetaFilters, toStore: MetaFilters | null) => {
+      latest.current = next
+      writeStored(toStore)
+      setResolved({ search, filters: next })
+      setParams(prev => withFilterParams(prev, next), { replace: true })
+    },
+    [search, setParams],
+  )
 
   const setFilters = useCallback(
     (patch: Partial<MetaFilters>) => {
-      const next = { ...filters, ...patch }
-      writeStored(next)
-      setParams(withFilterParams(params, next), { replace: true })
+      const next = { ...latest.current, ...patch }
+      commit(next, next)
     },
-    [filters, params, setParams],
+    [commit],
   )
-
-  const reset = useCallback(() => {
-    writeStored(null)
-    setParams(withFilterParams(params, DEFAULT_FILTERS), { replace: true })
-  }, [params, setParams])
+  const reset = useCallback(() => commit(DEFAULT_FILTERS, null), [commit])
 
   return { filters, setFilters, reset }
 }
