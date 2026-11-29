@@ -69,7 +69,7 @@ function SourceLink({ t }: { t: MetaTournament }) {
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex min-h-10 items-center gap-1 text-sm font-medium underline-offset-4 hover:underline"
+      className="inline-flex min-h-10 items-center gap-1 text-sm font-medium whitespace-nowrap underline-offset-4 hover:underline"
     >
       Source · {t.provenance.sourceName}
       <ExternalLinkIcon aria-hidden className="size-3.5" />
@@ -146,7 +146,7 @@ function TournamentRow(props: RowProps) {
       <td className="py-2 pr-3">
         <Badges t={t} live={props.live} />
       </td>
-      <td className="py-2">
+      <td className="py-2 whitespace-nowrap">
         <SourceLink t={t} />
       </td>
     </tr>

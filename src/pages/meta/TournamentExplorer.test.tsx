@@ -198,4 +198,14 @@ describe('Tournament explorer', () => {
     expect(source.getAttribute('target')).toBe('_blank')
     expect(source.getAttribute('rel')).toBe('noopener noreferrer')
   })
+
+  it('desktop: the source link stays on one line', async () => {
+    desktop = true
+    await metaDb.tournaments.bulkPut([A])
+    renderExplorer()
+    const table = await screen.findByRole('table', { name: 'Matching tournaments' })
+    const source = within(table).getByRole('link', { name: /Source/ })
+    expect(source.className).toContain('whitespace-nowrap')
+    expect(source.closest('td')?.className).toContain('whitespace-nowrap')
+  })
 })
