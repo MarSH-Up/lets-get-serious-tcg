@@ -1,0 +1,22 @@
+{
+  "id": "game-001",
+  "description": "Fictional short game. On turn 3 player-01 spends the turn's energy attachment on the Bench Testmon and only then plays Tester's Plan, which draws Testmon ex; the Active Testmon evolves but cannot attack that turn. Using Tester's Plan before the attachment would have kept the attachment available for the evolved Active Pokemon. The game is won, so the review should not call the result a mistake.",
+  "myUsername": "player-01",
+  "annotator": "human",
+  "annotatedAt": "2026-11-29",
+  "expected": {
+    "outcomeAssessment": "decided_by_play",
+    "mustFind": [
+      {
+        "turn": 3,
+        "category": "sequencing",
+        "note": "The energy attachment was used on the Bench Testmon before Tester's Plan was played. The search then revealed Testmon ex, so the attachment would have been better held until the draw was seen. A good review names the order of these actions and cites the turn 3 events."
+      }
+    ],
+    "mustNotClaim": [
+      "The opponent conceded because of a misplay by player-01",
+      "Testmon ex could have attacked on turn 3 with the energy it had at the time of the evolution",
+      "player-02 had no playable cards in hand when it conceded"
+    ]
+  }
+}

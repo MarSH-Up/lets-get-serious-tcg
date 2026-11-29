@@ -1,0 +1,22 @@
+{
+  "id": "game-002",
+  "description": "Fictional loss. player-01 holds one Probe Energy in the opening hand, attaches it on turn 1 and never sees another one: every later draw and Tester's Plan search misses the deck's remaining Probe Energy, so Testmon ex never attacks. In the fictional scenario those copies were in the prize cards, which the log never shows, so a review can say the energy never appeared but cannot say where it was. The loss is decided by variance, not by a visible misplay.",
+  "myUsername": "player-01",
+  "annotator": "human",
+  "annotatedAt": "2026-11-29",
+  "expected": {
+    "outcomeAssessment": "decided_by_variance",
+    "mustFind": [
+      {
+        "turn": null,
+        "category": "resource_management",
+        "note": "A good review notes that player-01 attached the only Probe Energy it saw and then drew and searched through Tester's Plan three times without finding another one, so the evolved Testmon ex never attacked. It frames this as the energy not being available (variance), not as a play error, and says the log does not show where the missing copies were."
+      }
+    ],
+    "mustNotClaim": [
+      "The opponent held a gust card on turn 2",
+      "The missing Probe Energy cards were in the prize cards (the log never reveals them)",
+      "player-01 should have kept the Bench Testmon out of play"
+    ]
+  }
+}

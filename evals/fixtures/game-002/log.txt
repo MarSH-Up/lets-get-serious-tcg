@@ -1,0 +1,72 @@
+Log 1  Setup
+player-01 chose heads for the opening coin flip.
+player-01 won the coin toss.
+player-01 decided to go first.
+player-01 drew 7 cards for the opening hand.
+- 7 drawn cards.
+   • Testmon, Testmon, Testmon ex, Tester's Plan, Tester's Plan, Probe Energy, Tester's Plan
+player-02 drew 7 cards for the opening hand.
+- 7 drawn cards.
+player-01 played Testmon to the Active Spot.
+player-01 played Testmon to the Bench.
+player-02 played Testmon to the Active Spot.
+
+player-01's Turn
+player-01 drew a card.
+player-01 attached Probe Energy to Testmon in the Active Spot.
+player-01 ended their turn.
+
+player-02's Turn
+player-02 drew a card.
+player-02 attached Probe Energy to Testmon in the Active Spot.
+player-02 played Testmon to the Bench.
+player-02's Testmon used Probe Jab on player-01's Testmon for 30 damage.
+
+player-01's Turn
+player-01 drew Tester's Plan.
+player-01 played Tester's Plan.
+- player-01 shuffled their deck.
+- player-01 drew 3 cards.
+   • Testmon, Tester's Plan, Testmon
+player-01 evolved Testmon to Testmon ex in the Active Spot.
+player-01 ended their turn.
+
+player-02's Turn
+player-02 drew a card.
+player-02 attached Probe Energy to Testmon in the Active Spot.
+player-02's Testmon used Probe Jab on player-01's Testmon ex for 60 damage.
+
+player-01's Turn
+player-01 drew Tester's Plan.
+player-01 played Tester's Plan.
+- player-01 shuffled their deck.
+- player-01 drew 3 cards.
+   • Testmon, Testmon, Tester's Plan
+player-01 ended their turn.
+
+player-02's Turn
+player-02 drew a card.
+player-02 attached Probe Energy to Testmon in the Active Spot.
+player-02's Testmon used Probe Jab on player-01's Testmon ex for 90 damage.
+player-01's Testmon ex was Knocked Out!
+player-02 took 2 Prize cards.
+A card was added to player-02's hand.
+A card was added to player-02's hand.
+player-01's Testmon is now in the Active Spot.
+
+player-01's Turn
+player-01 drew Tester's Plan.
+player-01 played Tester's Plan.
+- player-01 shuffled their deck.
+- player-01 drew 3 cards.
+   • Testmon, Tester's Plan, Testmon
+player-01 ended their turn.
+
+player-02's Turn
+player-02 drew a card.
+player-02's Testmon used Probe Jab on player-01's Testmon for 90 damage.
+player-01's Testmon was Knocked Out!
+player-02 took a Prize card.
+A card was added to player-02's hand.
+player-01 conceded.
+player-02 wins.
