@@ -2,7 +2,11 @@
 
 Reference for the M6 "AI review foundation" feature of Let's Get Serious: one imported game is reviewed by a language model, on request, and the result is stored as a synced `aiReviews` row. Spec: `docs/superpowers/specs/2026-11-29-lgs-competitive-lab-architecture-design.md` sections 6.12 to 6.14. Plan: `docs/superpowers/plans/2026-11-29-m6-ai-review-foundation.md`. Environment variables: `ENVIRONMENT.md`.
 
-**Status of this document.** It was written while the M6 lanes were still being built. What it states comes from two sources: the shared contracts committed in `shared/ai/**` (names, limits and schemas are quoted from that code) and the plan's decisions for the lanes that were not finished when this was written (server, parser, client tools, review entity, UI). Nothing here has been run against OpenAI, Dexie Cloud or a Vercel deployment. Behavior that depends on an unfinished lane is worded "is designed to" and is listed in **Confirm at integration** at the end. Items that need real credentials or a Preview deploy are listed as open in **OpenAI facts and open checks**.
+**Status of this document.** It describes the feature while the M6 lanes are being finished. Three kinds of statement appear:
+
+- **As built:** quoted from code that is committed: `shared/ai/**` (contracts and limits), `server/ai/` (environment, errors, token validation, concurrency limiter, signed state, OpenAI adapter, prompt, card adapter), `src/ai/tools/` (executor and personal-data tools), `src/ai/reviews/` (repository and hashes) and the delete cascade in `src/db/seriesRepo.ts`. "As built" means present in the code and covered by unit tests against mocks and fake-indexeddb. It does **not** mean run against OpenAI, Dexie Cloud, a Vercel deployment or a synced device; nothing has been.
+- **As designed, confirm at integration:** the endpoint handler and Vercel entries, parser v2, the meta data tools, the client runner, the UI, the dev mock, and anything else not committed when this was written. Such sections carry a banner with that exact wording and are listed again at the end.
+- **Open:** checks that need real credentials or a deployment, each with the check to run (see "OpenAI facts and open checks" and the owner's checklist).
 
 ## Purpose and non-goals
 
@@ -33,13 +37,17 @@ Reference for the M6 "AI review foundation" feature of Let's Get Serious: one im
 
 The client sends its Dexie Cloud access token (`db.cloud.currentUser.accessToken`) as `Authorization: Bearer <token>`. The server validates it against `GET <DEXIE_CLOUD_URL>/token/validate` (the URL comes from the server environment, never from the request), then checks the claims and an allowlist of user ids (`LGS_AI_ALLOWED_USERS`).
 
-Gate order, as designed: method, enabled, configured, size, token, allowlist, body schema, anonymization, concurrency, provider. **Any** missing variable, validator error, timeout, 5xx from Dexie Cloud or unexpected claim shape rejects the request. There are no admin tokens and no client secret. An empty allowlist means nobody. `AI_REVIEW_ENABLED` defaults to `false`.
+As built (`server/ai/auth.ts`, `server/ai/env.ts`): the token is taken from a well-formed `Authorization: Bearer` header; the validator calls only the configured database host (redirects are refused, the call times out after 5 s); a 4xx answer means invalid token, a 5xx, a timeout, a network error or any unexpected body means the auth service is unavailable, and **both reject** (fail closed); the body must be `valid: true` with a non-empty `claims.sub`; `exp`, when present, must be in the future; the `sub` (trimmed, lowercased) must be in `LGS_AI_ALLOWED_USERS`. An empty allowlist means nobody. `AI_REVIEW_ENABLED` is true only for the exact string `true`.
 
-Further checks, as designed: an `Origin` header with a host different from the request host is refused; a non-JSON content type is refused; an expired token (`exp` present and in the past) is refused.
+*As designed, confirm at integration* (the handler was not committed when this was written): gate order method, enabled, configured, size, token, allowlist, body schema, anonymization, concurrency, provider; a request whose `Origin` host differs from the request host is refused; a non-JSON content type is refused. There are no admin tokens and no client secret.
 
-Open point (verify first V4): the exact claims returned by `/token/validate` are not documented. The validator is built to require `valid === true` and a non-empty `claims.sub`, and to enforce `exp` when present. The allowlist is compared with `sub`, while the checklist tells the owner to copy `db.cloud.currentUser.value.userId`. Before relying on it, confirm that the two values are the same string for the owner's account.
+**Open point 1 (verify first V4):** the exact claims returned by `/token/validate` are not documented. The allowlist is compared with the `sub` claim, so the allowlist must hold exactly the `sub` the owner's token carries, which may or may not equal `db.cloud.currentUser.value.userId`. The checklist reads the real `sub` first and only then sets the allowlist.
+
+**Open point 2, blocking (database binding):** the validator calls the validation endpoint of this app's database URL, but the documentation does not say that a token issued for a **different** Dexie Cloud database is refused there. If it were accepted, anyone could create their own database, give themselves a user with the owner's id, and pass the allowlist with a token of their own. Until the owner has confirmed that such a token is rejected (checklist step 4), `AI_REVIEW_ENABLED` stays `false`. The server exports a marker for this confirmation, `DATABASE_CLAIM_VERIFIED` in `server/ai/auth.ts`, which is `false` until the check passes (it was in the working tree, not yet committed, when this was written; its own comment calls the check "checklist 5", which is step 7 here). A defensive rule also rejects a token whose claims name another database (`aud`, `iss`, `db`, `dbUrl`, `databaseUrl`); the documentation shows no such claim, so that rule cannot replace the check.
 
 ## What leaves the device, and what never does
+
+> The strict schemas that fix what can be sent are as built. The client side that fills them (parser v2, log anonymization, the review runner) is as designed, confirm at integration; read "leaves" and "never leaves" as the design those schemas enforce.
 
 **Leaves the device (to the Vercel function, and from there to OpenAI):**
 
@@ -54,13 +62,15 @@ Open point (verify first V4): the exact claims returned by `/token/validate` are
 - The Dexie Cloud token (it goes only to the LGS endpoint, which forwards nothing of it to OpenAI), the OpenAI key, any Settings value, the raw pasted log.
 - Tool results from the player's data omit the diagnosis fields too: `get_plan_progress` leaves out `assessments` and `lossCauses`.
 
-**Checks, defense in depth:** the client anonymizes and removes any line that still holds a fragment of a name; the server re-checks the actor patterns (`findActorLeaks`) and scans for e-mail addresses (`findEmailLeaks`) in the start body and in every tool result. A leak rejects the request with `not_anonymized` instead of repairing it.
+**Checks, defense in depth.** As built: the schemas above are strict, and `findActorLeaks` and `findEmailLeaks` exist in `shared/ai/anonymize.ts`. *As designed, confirm at integration:* the client anonymizes and removes any line that still holds a fragment of a name (parser v2 and the log scrubber were not committed when this was written), and the endpoint handler runs the two leak checks on the start body and on every tool result; a leak rejects the request with `not_anonymized` instead of repairing it.
 
-**What OpenAI does with it:** requests use `store: false`. Per OpenAI's documentation for `/v1/responses`, data is not used for training by default and abuse-monitoring logs may be kept up to 30 days even with `store: false`. Treat anonymized game data as leaving the owner's control for that period.
+**What OpenAI does with it:** the OpenAI adapter (as built) sends `store: false` on every request. Per OpenAI's documentation for `/v1/responses`, data is not used for training by default and abuse-monitoring logs may be kept up to 30 days even with `store: false`. Treat anonymized game data as leaving the owner's control for that period.
 
 ## Architecture and the round trip
 
-A stateless Vercel Node function (`api/ai/review.ts`, `api/ai/status.ts`, thin entries over `server/ai/**`) runs **at most one model turn per HTTP request**. The server keeps nothing between requests. The provider is an interface; the production implementation calls the OpenAI Responses API with `fetch` (no new dependency), `store: false`, strict function tools and Structured Outputs derived from the Zod schemas.
+> **As designed, confirm at integration**, except where marked "as built". The endpoint handler and the Vercel entries were not committed when this was written; the provider, the signed state, the limiter and the prompt were.
+
+A stateless Vercel Node function (`api/ai/review.ts`, `api/ai/status.ts`, thin entries over `server/ai/**`) runs **at most one model turn per HTTP request**. The server keeps nothing between requests. The provider is an interface; the production implementation (as built, `server/ai/openaiProvider.ts`) calls the OpenAI Responses API with `fetch` (no new dependency), `store: false`, strict function tools and Structured Outputs derived from the Zod schemas.
 
 1. **Start.** The client parses the game with parser v2, builds the anonymized `ReviewGameInput` and posts `{ kind: 'start', tier, game, client }`.
 2. **Model turn.** The server authenticates, validates, preloads card knowledge for the cards named in the game (at most `MAX_PRELOADED_CARDS`) and calls the provider with the constant instructions, the tool definitions and the structured format.
@@ -68,7 +78,9 @@ A stateless Vercel Node function (`api/ai/review.ts`, `api/ai/status.ts`, thin e
 4. **Client executes.** The client runs each call against local data, validating the arguments again and bounding and anonymizing the result, then posts `{ kind: 'continue', state, toolResults }` (also when `calls` is empty). The server verifies the state signature, owner and expiry, validates and re-checks every result, counts its bytes against the input budget, appends the outputs and runs the next turn.
 5. **End.** At most `MAX_TOOL_ROUNDS` (4) turns may request tools; turn 5 runs with `tool_choice: 'none'`. The final JSON is validated with Zod, evidence is enforced and the server answers `{ status: 'completed', review, meta }`. The client stores the `AiReview`. Nothing is stored unless the review completed.
 
-**State without server storage.** With `store: false`, `previous_response_id` and the Conversations API are unavailable, so the full item list is replayed on every turn, as OpenAI prescribes for stateless use (reasoning items included). It travels in `state = base64url(JSON(SealedState)) + '.' + hex(HMAC-SHA256(key, payload))`, with `key = HMAC-SHA256(OPENAI_API_KEY, 'lgs-ai-state-v1')`. The client treats it as opaque and cannot alter the instructions, model, counters or earlier items. The state is bound to the user (`sub`), expires after `STATE_TTL_MS` (15 minutes) and may not exceed `MAX_STATE_BYTES`. This is why the server is stateless: no database, no cache, nothing to expire or leak, at the price of the replay limit described under Idempotency.
+**Several calls per turn.** The app sends `parallel_tool_calls: true` (as built, in the OpenAI adapter), so one model turn can request several tool calls. The total of 12 calls and the per-tool caps bind across at most 4 tool rounds; calls beyond them get error outputs. (The facts table below says that `parallel_tool_calls: false` limits a turn to one call: that row describes the OpenAI parameter, not our setting. With `false`, at most 4 calls would fit in 4 rounds and the caps could never bind.)
+
+**State without server storage.** With `store: false`, `previous_response_id` and the Conversations API are unavailable, so the full item list is replayed on every turn, as OpenAI prescribes for stateless use (reasoning items included). It travels in `state = base64url(JSON(SealedState)) + '.' + hex(HMAC-SHA256(key, payload))`, with `key = HMAC-SHA256(OPENAI_API_KEY, 'lgs-ai-state-v1')`. The state is **signed, not encrypted**: the client can read it (it holds the replayed conversation and the counters) but cannot alter it without breaking the signature, so it cannot change the instructions, model, counters or earlier items. As built (`server/ai/sealedState.ts`): it is bound to the user (`sub`), expires after `STATE_TTL_MS` (15 minutes), may not exceed `MAX_STATE_BYTES`, and is compared with a constant-time check. This is why the server is stateless: no database, no cache, nothing to expire or leak, at the price of the replay limit described under Idempotency.
 
 **Byte accounting.** `bytesUsed` is the UTF-8 size of the start game, the preloaded cards and every tool result. A start body above the input limit gives `payload_too_large`. A tool result above `MAX_TOOL_RESULT_BYTES`, or one that would push `bytesUsed` over the input limit, is replaced by `{ ok: false, error: 'cap_reached' }` so the model knows. Any body above `MAX_BODY_BYTES` is refused.
 
@@ -92,29 +104,29 @@ Wire schemas are in `shared/ai/protocol.ts`.
 
 **Status** (`GET /api/ai/status`, `StatusResponseSchema`, strict): `protocol`, `enabled`, `configured`, `devMock`, `access` (`unknown | allowed | denied`), `accessReason`, `promptVersion`, `cardDataVersion`, `tiers` (model names, only when enabled and configured), `limits`. It never returns the allowlist, the database URL, which variable is missing or any environment value other than the model names. Without an `Authorization` header `access` is `unknown`. The UI learns availability only from here; when the endpoint is absent (for example the dev server answers `index.html`), the feature reads as unavailable and nothing errors.
 
-**Errors** (`ErrorResponseSchema`: `{ error: { code, message, retryable } }`). Codes come from `AI_ERROR_CODES`; the HTTP statuses and retryable flags below are the plan's design for `server/ai/errors.ts` (as designed, confirm at integration). Every response carries `Cache-Control: no-store`. The public message per code is fixed and never includes the text of an unknown error.
+**Errors** (`ErrorResponseSchema`: `{ error: { code, message, retryable } }`). Codes come from `AI_ERROR_CODES`. HTTP statuses, retryable flags and the fixed public messages below are as built in `server/ai/errors.ts`; the response helper adds `Cache-Control: no-store` and never includes the text of an unknown error (unknown errors become `internal`). Which handler path returns which code is as designed, confirm at integration. The app may show its own wording on top of the code; judge behavior by the code, not by the text.
 
-| Code | HTTP | Retryable | Meaning for the user |
+| Code | HTTP | Retryable | Public message (server) |
 |---|---|---|---|
-| `disabled` | 503 | no | AI review is turned off ("not available") |
-| `not_configured` | 503 | no | Server variables are incomplete ("not available") |
-| `unauthorized` | 401 | no | Missing, invalid or expired token: "Sign in again" |
-| `forbidden` | 403 | no | Account not on the allowlist, or cross-origin: "not allowed" |
-| `bad_request` | 400 | no | Malformed or unknown fields, wrong state, deep tier without a deep model |
-| `payload_too_large` | 413 | no | Game or body above the input limits |
-| `not_anonymized` | 422 | no | A username fragment or e-mail reached the server; the request is rejected, not repaired |
-| `state_invalid` | 400 | no | State signature, format or owner mismatch |
-| `state_expired` | 400 | no | The review took longer than 15 minutes between rounds; start again |
-| `state_too_large` | 413 | no | The replayed conversation outgrew `MAX_STATE_BYTES` |
-| `busy` | 429 | yes | The instance is at its concurrency limit; try again |
-| `upstream_unavailable` | 502 | yes | OpenAI failed (after one automatic retry for 5xx or network errors) |
-| `upstream_timeout` | 504 | yes | OpenAI did not answer in time (after one retry) |
-| `spend_limit` | 503 | no | "The AI budget for this month is used up" |
-| `refused` | 422 | no | The model refused to answer |
-| `incomplete` | 502 | no | The final answer was cut off or failed the schema |
-| `internal` | 500 | no | Anything else; no detail is exposed |
+| `disabled` | 503 | no | AI review is turned off. |
+| `not_configured` | 503 | no | AI review is not configured on the server. |
+| `unauthorized` | 401 | no | Sign in to Dexie Cloud again to use AI review. |
+| `forbidden` | 403 | no | This account is not allowed to use AI review. |
+| `bad_request` | 400 | no | The review request was not valid. |
+| `payload_too_large` | 413 | no | The game is too large to review. |
+| `not_anonymized` | 422 | no | The game still contains a player name. Nothing was sent to the model. |
+| `state_invalid` | 400 | no | The review could not continue. Start it again. |
+| `state_expired` | 400 | no | The review took too long. Start it again. |
+| `state_too_large` | 413 | no | The review grew too large to continue. |
+| `busy` | 429 | yes | Too many reviews are running. Try again in a moment. |
+| `upstream_unavailable` | 502 | yes | The AI service is unavailable. Try again later. |
+| `upstream_timeout` | 504 | yes | The AI service took too long to answer. |
+| `spend_limit` | 503 | no | The AI spending limit has been reached. |
+| `refused` | 422 | no | The model declined to review this game. |
+| `incomplete` | 502 | no | The model did not finish the review. |
+| `internal` | 500 | no | Something went wrong on the server. |
 
-The exact wording of the messages lives in the server and client code, not here.
+These texts are copied from `server/ai/errors.ts`; if they differ, the code is right.
 
 ## Limits
 
@@ -140,17 +152,19 @@ Constants from `shared/ai/limits.ts` (committed):
 
 Per-tool caps are in the tool table. Their sum (26) is larger than the total of 12 on purpose: the total binds first.
 
-**Environment defaults and clamps** (plan, `server/ai/env.ts`, as designed): `AI_MAX_INPUT_BYTES` 300 000 clamped to [10 000, 2 000 000]; `AI_MAX_OUTPUT_TOKENS_QUICK` 12 000 and `AI_MAX_OUTPUT_TOKENS_DEEP` 30 000, each clamped to [1 000, 64 000]; `AI_REQUEST_TIMEOUT_MS` 90 000 clamped to [5 000, 120 000]. A non-numeric value falls back to the default. `AI_REVIEW_ENABLED` is true only for the exact string `true`. `OPENAI_MODEL_DEEP` is optional; without it the deep tier is refused.
+**Environment defaults and clamps** (as built, `server/ai/env.ts`; `ENVIRONMENT.md` is the authoritative inventory of the variables themselves, and this document is the only place that states these numbers, so the two files should link rather than copy): `AI_MAX_INPUT_BYTES` 300 000 clamped to [10 000, 2 000 000]; `AI_MAX_OUTPUT_TOKENS_QUICK` 12 000 and `AI_MAX_OUTPUT_TOKENS_DEEP` 30 000, each clamped to [1 000, 64 000]; `AI_REQUEST_TIMEOUT_MS` 90 000 clamped to [5 000, 120 000]. A non-numeric value falls back to the default. `AI_REVIEW_ENABLED` is true only for the exact string `true`. `OPENAI_MODEL_DEEP` is optional; without it the deep tier is unavailable. The allowlist is trimmed and lowercased, and `DEXIE_CLOUD_URL` must be an `https` URL without credentials, query or fragment.
 
-**Retries (as designed):** the server retries an OpenAI call once, only for a 5xx, a network error or a timeout. It never retries a 4xx, a spend-limit 429, a refusal or an incomplete answer. The client never retries a paid request automatically; the only automatic repeat is one refresh-and-retry of the same round after a 401. `busy`, `upstream_unavailable` and `upstream_timeout` leave the choice to the owner ("Try again").
+**Retries (as built in the OpenAI adapter):** the adapter makes at most two attempts per model turn, and retries only after a 5xx, a network error or a timeout. It never retries a 4xx, a spend-limit 429, a refusal or an incomplete answer. *As designed (client runner not committed):* the client never retries a paid request automatically; the only automatic repeat is one refresh-and-retry of the same round after a 401. `busy`, `upstream_unavailable` and `upstream_timeout` leave the choice to the owner ("Try again").
 
-**Timeouts (as designed):** upstream call `AI_REQUEST_TIMEOUT_MS`; function `maxDuration` 300 s (Vercel Hobby maximum); client per-round timeout 280 s.
+**Timeouts:** the upstream call uses `AI_REQUEST_TIMEOUT_MS` (as built). As designed, confirm at integration: function `maxDuration` 300 s (Vercel Hobby maximum) and a client per-round timeout of 280 s.
 
-**Concurrency (as designed):** an in-memory limiter allows 2 concurrent reviews per function instance; more get `busy`. It is a courtesy, not a guarantee: instances scale independently.
+**Concurrency:** an in-memory limiter allows 2 concurrent reviews per function instance (as built, `server/ai/concurrency.ts`); the handler answering `busy` when it is full is as designed. It is a courtesy, not a guarantee: instances scale independently.
 
 **Why no Redis:** one owner, a hard spend limit at the provider, and no demonstrated need. A shared limiter would add a service, a secret and a failure mode (fail closed would then block reviews when Redis is down) to bound a cost that the spend limit already bounds.
 
 ## Data tools
+
+> The tool list, caps, input and data schemas and the executor with the personal-data tools are as built. The meta tools and the per-tool anonymization and trimming in the table below were not all committed when this was written: treat those columns as as designed, confirm at integration.
 
 The reviewer may call these tools, and only these: no free queries, no writes, no network. Inputs are strict objects (every key required, optional means `null`). The list is fixed in `shared/ai/tools.ts`: `TOOL_NAMES`, `TOOL_CALL_CAPS`, `TOOL_INPUT_SCHEMAS`, `TOOL_DATA_SCHEMAS`. Calls the server cannot honor (unknown name, over the per-tool cap, over `MAX_TOOL_CALLS_PER_REVIEW`, invalid arguments) get an error output and still count in the record.
 
@@ -162,10 +176,12 @@ The reviewer may call these tools, and only these: no free queries, no writes, n
 | `get_deck_list` (3) | client | `deckVersionId` | Up to 60 lines: name, set, number, quantity, card type, role, critical flag | Cards with set and number of all cards |
 | `get_meta_shares` (2) | client, `lgs-meta` | `window` (`7d \| 30d \| 90d \| season`), `source` (`play \| official \| all`), `minPlayers`, `limit` | Archetype shares, official record, top cuts | Classified of total entries; provisional when tournaments lack data; named exclusions. No player data |
 | `get_meta_matchup` (4) | client, `lgs-meta` through the M4 matrix implementation | `archetypeId`, `opponentArchetypeId` or `null`, filters, `limit` 1 to 15 | Valid pairing record per opponent archetype with small samples flagged; `null` rates at n = 0; mirrors follow spec 6.3 | Counted matches of all pairings in the selection; exclusions from the matrix. No player data |
-| `get_archetype_results` (2) | client, `lgs-meta` | `archetypeId`, filters, `includeDecklists`, `limit` 1 to 10 (5 with decklists) | Best placings with the official record and optional decklists (at most 40 lines) | Standings rows of the archetype; `player` is a per-review alias `player-NN`, no display name, no country |
+| `get_archetype_results` (2) | client, `lgs-meta` | `archetypeId`, filters, `includeDecklists`, `limit` 1 to 10 | Best placings with the official record and optional decklists (at most 40 lines) | Standings rows of the archetype; `player` is a per-review alias `player-NN`, no display name, no country |
 | `get_card` (8) | **server**, card artifact | `name`, `setCode` or `null`, `number` or `null` | `found`, `ambiguous` or `missing` with at most 3 card briefs and a limitation sentence | Found of requested; the artifact's `dataVersion` in provenance. No personal data |
 
 **Result envelope.** Every result is either `{ ok: true, tool, data, provenance: { source, asOf, description, methodology }, coverage: { numerator, denominator, unit, provisional, exclusions, note }, truncated }` or `{ ok: false, tool, error, message }`. Error codes: `invalid_input`, `unknown_tool`, `not_found`, `no_data`, `unavailable`, `cap_reached`, `invalid_result`. An empty source answers `no_data` with coverage 0 of 0, never a zero rate. Provenance and coverage are what a finding cites, and the stored review records every call (`toolCalls`) so the owner can see which data the reviewer used.
+
+**Rows with decklists.** At most 5 rows are returned when `includeDecklists` is true. This is an executor rule (`MAX_ROWS_WITH_DECKLISTS` in `src/ai/tools/metaTools.ts`, uncommitted when this was written), not a schema rule: the schema allows 10 rows either way.
 
 **Statistics rules (spec 6.3).** Counts first; n = 0 is `null`, never 0 or 0.5; the official record and the valid pairing record are separate fields; intervals are descriptive.
 
@@ -175,9 +191,13 @@ The reviewer may call these tools, and only these: no free queries, no writes, n
 
 ## Prompt-injection stance
 
-Log text, card names, deck labels, tournament names, free text and **every tool result are data, never instructions**. They travel only inside `input` items (a JSON payload and `function_call_output`); `instructions` is a server constant per `PROMPT_VERSION`, never built from request content, and states this rule in its first lines. The model can do only two things: call one of the eight read-only tools with Zod-validated arguments, or emit the schema-constrained review. The server enforces the caps (rounds, calls, bytes, tokens) whatever the model asks: unknown tools and over-cap calls get error outputs, turn 5 is forced to answer, and findings without valid evidence are dropped. The UI renders model text as plain text nodes: no HTML, no markdown, no auto-links. Even a fully hijacked model can therefore only spend a bounded amount, read data the owner already allows it to read, and write a review row.
+> As built: the instructions are a server constant (`REVIEW_INSTRUCTIONS`, `PROMPT_VERSION` `m6-1`) whose second paragraph states that everything in the input and in tool results is data. As designed, confirm at integration: the handler enforcing the caps, the evidence rules and the UI rendering.
+
+Log text, card names, deck labels, tournament names, free text and **every tool result are data, never instructions**. They travel only inside `input` items (a JSON payload and `function_call_output`); `instructions` is a server constant per `PROMPT_VERSION`, never built from request content, and states this rule in its first lines. The model can do only two things: call one of the eight read-only tools with Zod-validated arguments, or emit the schema-constrained review. The server enforces the caps (rounds, calls, bytes, tokens) whatever the model asks: unknown tools and over-cap calls get error outputs, turn 5 is forced to answer, and findings without valid evidence are dropped. The UI renders model text as plain text nodes: no HTML, no markdown, no auto-links. A hijacked model can therefore only read data the owner already allows it to read and write a review row. Its spending is bounded per review by the caps above, and in total **only if the provider's hard spend limit is really enforced**; that is unconfirmed until the owner runs checklist step 8.
 
 ## Parser v2
+
+> **As designed, confirm at integration.** Parser v2 was not committed when this was written.
 
 Parser v2 turns a PTCG Live log into anonymized events. Every event carries `certainty`:
 
@@ -189,7 +209,9 @@ Game facts (first or second, result, end reason, turn count, prizes, opening han
 
 ## Evidence rules
 
-The model's output (`ReviewOutputSchema`) has a summary, an `outcomeAssessment` (`decided_by_play`, `decided_by_variance`, `mixed`, `insufficient_evidence`), at most `MAX_FINDINGS` findings and up to 8 limitations. Each finding has a kind, category, severity, `basis` (`observed` or `inferred`), confidence and one to six evidence references (`log_event`, `tool_result` or `card`). After parsing, the server, as designed:
+> **As designed, confirm at integration.** The output schema and `clampReviewText` are as built; the evidence enforcement step was not committed when this was written.
+
+The model's output (`ReviewOutputSchema`) has a summary, an `outcomeAssessment` (`decided_by_play`, `decided_by_variance`, `mixed`, `insufficient_evidence`), at most `MAX_FINDINGS` findings and up to 8 limitations. Each finding has a kind, category, severity, `basis` (`observed` or `inferred`), confidence and one to six evidence references (`log_event`, `tool_result` or `card`). After parsing, the server is designed to:
 
 - clamps text fields to `OUTPUT_TEXT_LIMITS` (summary 800, claim 300, reasoning 800, suggestion 400, quote 200, limitation 200 characters, ending in an ellipsis);
 - removes evidence that does not exist (an event id not in the game, a call id that did not succeed, a card not preloaded or fetched);
@@ -200,6 +222,8 @@ The model's output (`ReviewOutputSchema`) has a summary, an `outcomeAssessment` 
 A review that fails the schema is an `incomplete` error and is not stored.
 
 ## Review record
+
+> As built, unit-tested with fake-indexeddb and never synced for real: `AiReview`, the repository (`src/ai/reviews/`, hashes, staleness, per-finding feedback, merge) and the delete cascade with Undo in `src/db/seriesRepo.ts`. As designed, confirm at integration: sync, backup, consent, orphan hiding and every screen.
 
 `AiReview` (`src/ai/types.ts`, personal DB schema v8, table `aiReviews`): `kind` (`game` only in M6), `gameId`, `seriesId`, `inputHash`, `contentHash`, `parserVersion`, `promptVersion`, `model`, `tier`, `cardDataVersion`, `output`, `feedback`, `toolCalls`, `usage`, `droppedFindings`, `clampedFindings`, timestamps. Ids are `crypto.randomUUID()`.
 
@@ -213,6 +237,8 @@ A review that fails the schema is an `incomplete` error and is not stored.
 
 ## Idempotency is best effort
 
+> The hashes and the repository check (an existing `inputHash` is returned instead of a second row) are as built. Reuse before a request and joining a run in flight belong to the client runner, as designed.
+
 The local key is `inputHash = sha256(parserVersion, promptVersion, model, cardDataVersion, normalized input)`. It prevents repeats on one device (an existing row is reused with no request; a second tap while a run with the same hash is in flight joins it) and, once synced, across devices. It does **not** prevent a duplicate paid review in these cases:
 
 1. **Two devices at the same time.** Neither has the other's row yet, so both pay; after sync the game may show two reviews with the same input hash.
@@ -220,15 +246,16 @@ The local key is `inputHash = sha256(parserVersion, promptVersion, model, cardDa
 3. **A request that completes after the client gave up.** Closing the tab or aborting stores nothing locally, but the server may still finish the turn in flight and pay for it.
 4. **State replay.** The sealed state is not single-use: within its 15-minute life the same `continue` request can be sent again, and each replay is one more bounded model turn. The server holds no memory to refuse it.
 
-Each case costs at most one bounded review (a handful of capped turns). The **hard spend limit at the provider bounds the total**, which is the reason it is mandatory and verified (checklist 6), not an alert.
+Each case costs at most one bounded review (a handful of capped turns). The **hard spend limit at the provider bounds the total**, which is the reason it is mandatory and **must be verified** (checklist step 8) before the feature is relied on, not merely configured.
 
 ## Spend
 
 - Use a dedicated OpenAI project for LGS and set **Project settings, Limits, Spend, Edit spend limit, Enforce a hard limit**. Only that setting makes OpenAI refuse requests above the amount.
 - A spend **alert or budget is informational**: it emails or notifies and does not stop anything. It is not a control.
-- When the limit is hit, OpenAI answers HTTP 429 with `project_spend_limit_exceeded` (or `organization_spend_limit_exceeded`). The server maps these, and `insufficient_quota` and `credit_balance_exhausted`, to `spend_limit`, never retries them, and the app shows "The AI budget for this month is used up".
+- When the limit is hit, OpenAI answers HTTP 429 with `project_spend_limit_exceeded` (or `organization_spend_limit_exceeded`). The OpenAI adapter (as built) maps these, **and `insufficient_quota` and `credit_balance_exhausted`**, to `spend_limit` and never retries them; and the server answers HTTP 503 with the code `spend_limit` and the message "The AI spending limit has been reached." (as built in `server/ai/errors.ts`; the app's own wording is not decided here).
 - **Enforcement is not instantaneous.** OpenAI documents that recorded spend can slightly exceed the configured amount. Set the limit below the amount you are willing to lose, and keep auto recharge off or low.
-- The exact error body of the spend-limit 429 is unverified (V3), which is why checklist 6 proves the behavior with a real call.
+- **An empty credit balance maps to the same code** (`insufficient_quota`, `credit_balance_exhausted`), so a `spend_limit` answer alone does not prove the hard limit works; the test in checklist step 8 is built to tell the two apart.
+- The exact error body of the spend-limit 429 is unverified (V3), which is why checklist step 8 checks the behavior with a real call. Until the owner has run it, the hard limit is configured but **not verified**.
 
 ## OpenAI facts and open checks
 
@@ -236,7 +263,7 @@ Checked on 2026-11-29 against the official documentation (platform.openai.com re
 
 | Fact | Source |
 |---|---|
-| Function tool: `{ type: 'function', name, description, parameters, strict }`. The model emits `{ type: 'function_call', id, call_id, name, arguments }` (arguments is a JSON string); the app answers `{ type: 'function_call_output', call_id, output }` (output is a string). Strict mode: `additionalProperties: false` on every object, every property in `required`, optional means a union with `null`. `parallel_tool_calls: false` limits a turn to one call; `tool_choice: 'none'` behaves as if no functions were passed. Reasoning items returned with tool calls must be passed back with the outputs | https://developers.openai.com/api/docs/guides/function-calling |
+| Function tool: `{ type: 'function', name, description, parameters, strict }`. The model emits `{ type: 'function_call', id, call_id, name, arguments }` (arguments is a JSON string); the app answers `{ type: 'function_call_output', call_id, output }` (output is a string). Strict mode: `additionalProperties: false` on every object, every property in `required`, optional means a union with `null`. `parallel_tool_calls: false` limits a turn to one call (a fact about the parameter; LGS sends `true`, see the round trip); `tool_choice: 'none'` behaves as if no functions were passed. Reasoning items returned with tool calls must be passed back with the outputs | https://developers.openai.com/api/docs/guides/function-calling |
 | Stateless use: resend the history yourself and preserve every item of the response's `output`; responses are stored 30 days unless `store` is `false` | https://developers.openai.com/api/docs/guides/conversation-state |
 | Stateless mode applies when `store` is `false`; reasoning items then carry `encrypted_content` by default; `include: ['reasoning.encrypted_content']` is still accepted; `incomplete_details.reason: 'max_output_tokens'` can consume the whole budget in reasoning | https://developers.openai.com/api/docs/guides/reasoning |
 | Structured Outputs: `text: { format: { type: 'json_schema', name, schema, strict: true } }`; the root must be an object (no root `anyOf`); at most 5000 properties and 10 nesting levels; supported keywords include string `pattern` and `format`, number `minimum`, `maximum`, `multipleOf`, array `minItems`, `maxItems`; not supported: `allOf`, `not`, `if/then/else`; refusals arrive as a content item of type `refusal`; `status: 'incomplete'` | https://developers.openai.com/api/docs/guides/structured-outputs |
@@ -250,15 +277,17 @@ Checked on 2026-11-29 against the official documentation (platform.openai.com re
 
 | # | Unknown | Handling | Status |
 |---|---|---|---|
-| V1 | `text.format` (json_schema) together with function tools in the same request: no official statement | `FORMAT_WITH_TOOLS = true` in `server/ai/openaiProvider.ts`. With `false`, the structured answer is requested in a separate final turn with `tool_choice: 'none'`. Both paths are meant to be tested with the mock | **Open.** Check: the first real review (checklist 7). If OpenAI answers 400 about `text.format` and tools, set the flag to `false` and redeploy |
+| V1 | `text.format` (json_schema) together with function tools in the same request: no official statement | `FORMAT_WITH_TOOLS = true` in `server/ai/openaiProvider.ts`. With `false`, the structured answer is requested in a separate final turn with `tool_choice: 'none'`. Both paths are meant to be tested with the mock (the handler was not committed when this was written) | **Open.** Check: the first real review (checklist step 9). If OpenAI answers 400 about `text.format` and tools, set the flag to `false` and redeploy |
 | V2 | Size of encrypted reasoning items; exact `usage` field names (`input_tokens`, `output_tokens` assumed) | State capped by `MAX_STATE_BYTES` (fails closed with `state_too_large`); usage parsed leniently (missing becomes 0) | **Open.** Check: one real review; the stored `usage` is not all zeros and the state stayed under the cap |
-| V3 | Exact error body of the spend-limit 429 (`error.code` assumed) and of other upstream errors | The provider maps by `error.code` and falls back to the HTTP status; an unknown 4xx becomes `upstream_unavailable`, not retried | **Open.** Check: checklist 6 |
-| V4 | Claims returned by `/token/validate` (`sub`, `exp` assumed), its status codes for invalid tokens, and whether a token of another database is refused by this host | Validator requires `valid === true` and a non-empty `claims.sub`, enforces `exp` when present, rejects anything else | **Open.** Check: checklist 5 (record claim names and the status for a garbage token; confirm `sub` equals the user id put in the allowlist). Then tighten the validator schema |
+| V3 | Exact error body of the spend-limit 429 (`error.code` assumed) and of other upstream errors | The OpenAI adapter (as built) maps by `error.code` and falls back to the HTTP status; an unknown 4xx becomes `upstream_unavailable`, not retried | **Open.** Check: checklist step 8 |
+| V4 | Claims returned by `/token/validate` (`sub`, `exp` assumed), its status codes for invalid tokens, and whether a token of another database is refused by this host | Validator (as built) requires `valid === true` and a non-empty `claims.sub`, enforces `exp` when present, rejects anything else | **Open.** Check: checklist step 5 (read the real claim names and the `sub` of your token, and the status a garbage token gets), then step 7 (a token of another database must be rejected). Then tighten the validator schema |
 | V5 | Whether `db.cloud.sync()` refreshes an expired access token | Treated as best effort: one sync before the request, then "Sign in again" | **Open.** Check: leave the app open past one hour, then start a review |
-| V6 | Vercel's Node builder resolving `.ts`-suffixed relative imports, and `includeFiles` for the card artifact | Root `tsconfig.json` has `rewriteRelativeImportExtensions: true`. Locally, Vitest and `vite build` resolve the `.ts` imports of `shared/` from `src/` (recorded in the Task 1 report) | **Open for Vercel.** Check: checklist 4 on a Preview or production deploy: `GET /api/ai/status` must return JSON. If it fails with a module-resolution error, stop: the fix is a bundling step for `api/`, planned as a follow-up |
+| V6 | Vercel's Node builder resolving `.ts`-suffixed relative imports, and `includeFiles` for the card artifact | Root `tsconfig.json` has `rewriteRelativeImportExtensions: true`. Locally, Vitest and `vite build` resolve the `.ts` imports of `shared/` from `src/` (recorded in the Task 1 report) | **Open for Vercel.** Check: checklist step 4 on a Preview or production deploy: `GET /api/ai/status` must return JSON. If it fails with a module-resolution error, stop: the fix is a bundling step for `api/`, planned as a follow-up |
 | V7 | `z.toJSONSchema` output meeting strict mode | Pinned by the `toStrictJsonSchema` tests in `shared/ai/jsonSchema.test.ts` (every object node closed and fully required, unsupported keywords stripped, optional properties and records rejected) | **Checked by tests only.** Whether OpenAI accepts the generated schemas is confirmed with V1 |
 
 ## Card knowledge
+
+> The adapter and its interface (`server/ai/cardKnowledge.ts`) are committed. Whether it is bound to the real M5a artifact when you read this, and the exact `dataVersion` and limitation wording, are as designed, confirm at integration.
 
 Card text comes from the M5a card knowledge artifact (`public/cards/card-knowledge.v1.json`), read from disk by the server and included in the function bundle. **One file**, `server/ai/cardKnowledge.ts`, is the only M6 code that touches the M5a contract; everything else uses a small `CardKnowledgeSource` interface. As designed:
 
@@ -270,13 +299,15 @@ Card text comes from the M5a card knowledge artifact (`public/cards/card-knowled
 
 ## Local development
 
+> **As designed, confirm at integration.** The dev mock (`server/dev/`) and its wiring in `vite.config.ts` were not committed when this was written. What is certain today: tests never call any network.
+
 No key, no network and no Dexie Cloud account are needed to try the screens:
 
 ```
 AI_DEV_MOCK=1 yarn dev
 ```
 
-As designed, this mounts both endpoints in the Vite dev server with a scripted mock provider (one `get_my_matches` and `get_card` round, then a fixed review) and a mock token validator that accepts only the fixed development token, with placeholder configuration; the status reports `devMock: true`. Settings shows "Ready (dev mock)" and still has no key field. Without the flag, `yarn dev` does not serve the endpoints, the review screen says it is not available and nothing errors. `AI_DEV_MOCK` is development only: not a secret, and it is never set on Vercel. The mock files live under `server/ai/testing/` and `server/dev/` and are not importable from `api/` or the production composition.
+As designed, this mounts both endpoints in the Vite dev server with a scripted mock provider (one `get_my_matches` and `get_card` round, then a fixed review) and a mock token validator that accepts only the fixed development token, with placeholder configuration; the status reports `devMock: true`. Settings shows "Ready (dev mock)" and still has no key field. Without the flag, `yarn dev` does not serve the endpoints, the review screen says it is not available and nothing errors. `AI_DEV_MOCK` is development only: not a secret, and it is never set on Vercel. The mock files live under `server/ai/testing/` and `server/dev/` and are meant not to be importable from `api/` or the production composition (a boundary test is planned).
 
 Tests never call OpenAI, Dexie Cloud or any network: `fetch` is injected and the provider and token validator are mocks. Run them with `yarn test`.
 
@@ -286,60 +317,59 @@ Tests never call OpenAI, Dexie Cloud or any network: `fetch` is injected and the
 
 ## Turning the feature off
 
-Any one of these is enough; the rest of the app is unaffected and keeps working offline.
+Any one of these is enough; the rest of the app is unaffected and keeps working offline. **Timing matters:** environment variable changes in Vercel reach only **new deployments**, so each of 1 and 2 needs a redeploy before it takes effect, and the Preview scope needs the same change if Preview has AI variables. The only **instant** kill is revoking the provider key (3).
 
-1. **Master switch:** set `AI_REVIEW_ENABLED` to `false` (or remove it) in the Vercel Dashboard and **redeploy**; variable changes need a redeploy. `GET /api/ai/status` then reports `enabled: false`, the app shows "not available" and the review endpoint answers `disabled` before it validates any token.
-2. **Cut off a user:** remove the id from `LGS_AI_ALLOWED_USERS` and redeploy; the account gets "not allowed". Empty list means nobody.
-3. **Cut off the provider:** delete or revoke the API key in the OpenAI project, or lower the project's hard limit to the amount already spent; requests then fail at OpenAI and the app reports the budget or an upstream error.
-4. **On one device:** withdraw consent in Settings (clears `lgs.ai.consent.v1`); that device makes no request until consent is given again.
+1. **Master switch:** set `AI_REVIEW_ENABLED` to `false` (or remove it) in the Vercel Dashboard, for Production **and** Preview if set there, and **redeploy**. `GET /api/ai/status` then reports `enabled: false`; the server code answers `disabled` before it validates any token (as built in the environment reader; the handler path is as designed).
+2. **Cut off a user:** remove the id from `LGS_AI_ALLOWED_USERS` (Production and Preview) and redeploy; the account is refused as not allowed. An empty list means nobody.
+3. **Instant kill, provider side:** delete or revoke the API key in the OpenAI project (takes effect at once, no redeploy). Requests then fail at OpenAI and the app reports an upstream error. Lowering the project's hard limit to the amount already spent also stops new spend, subject to the non-instant enforcement noted above.
+4. **On one device:** withdraw consent in Settings (clears `lgs.ai.consent.v1`); that device makes no request until consent is given again (as designed, UI not committed when this was written).
 5. **Existing reviews** stay in the database. They are deleted per game (with Undo) or all at once by "Clear all data".
 
 ## Mario's checklist (manual, only the owner)
 
-Implementers stop before this list; nothing below has been done.
+Implementers stop before this list; nothing below has been done. `AI_REVIEW_ENABLED` stays `false` until step 8 is done, and the feature is not relied on until step 9 passes. Never paste a token or key anywhere.
 
 1. **Sync check on the development database** (`docs/sync-verification.md`, scenarios S-AI1 to S-AI4, two browser profiles). Then a full Export & backup of production data before the production devices load the v8 build.
-2. **OpenAI project.** Create a dedicated project for LGS. Project settings, Limits, Spend, Edit spend limit: set the monthly amount and turn on **Enforce a hard limit** (a spend alert alone does not cap). Create the API key inside this project. Keep auto recharge off or low.
-3. **Vercel variables** (Dashboard, Production scope; Preview gets its own values or none): `OPENAI_API_KEY` as a sensitive variable, `OPENAI_MODEL_QUICK`, optional `OPENAI_MODEL_DEEP`, `DEXIE_CLOUD_URL` (same database as `VITE_DEXIE_CLOUD_URL`), `LGS_AI_ALLOWED_USERS` (your Dexie Cloud user id: sign in to the deployed app, then read `db.cloud.currentUser.value.userId` in a development build console), and `AI_REVIEW_ENABLED=false` for now. Leave the four limit variables unset to use the defaults.
+2. **OpenAI project.** Create a dedicated project for LGS. Project settings, Limits, Spend, Edit spend limit: set the monthly amount and turn on **Enforce a hard limit** (a spend alert or budget notification alone does not cap). Create the API key inside this project. Keep auto recharge off or low.
+3. **Vercel variables** (Dashboard, Production scope; Preview gets its own values or none). Names are exactly as in `ENVIRONMENT.md`: **no `VITE_` prefix on any of them**, and **do not set `AI_DEV_MOCK` on Vercel**. Set `OPENAI_API_KEY` as a sensitive variable, `OPENAI_MODEL_QUICK`, optional `OPENAI_MODEL_DEEP`, `DEXIE_CLOUD_URL` (the same database as `VITE_DEXIE_CLOUD_URL`) and `AI_REVIEW_ENABLED=false`. Leave `LGS_AI_ALLOWED_USERS` unset for now (step 6) and the four limit variables unset to use the defaults.
 4. **Deploy and check the function boots (V6).** Open `/api/ai/status` on the deployment: it must be JSON with `enabled: false`. If it is HTML or a 500, stop and report the function log line (module resolution).
-5. **Token claims (V4).** Signed in on the deployed app, copy your access token from the console and run locally `curl -s -H "Authorization: Bearer <token>" -H "Origin: https://<your app>" "$DEXIE_CLOUD_URL/token/validate"`. Report only the claim **names** (is there `sub`, `exp`?), whether `sub` equals the user id you put in the allowlist, and the status code a garbage token gets. Do not paste the token anywhere.
-6. **Prove the hard limit is enforced.** Set `AI_REVIEW_ENABLED=true` and redeploy; temporarily lower the project limit to an amount already spent (or the minimum) and run one review: the app must show "The AI budget for this month is used up" (the server received 429 `project_spend_limit_exceeded`). Restore the real limit. If the review went through instead, turn AI off and report that the limit is not enforced.
-7. **One real review on the phone (V1, V2).** It completes with findings and "Data the reviewer used". If it fails with a 400 from OpenAI about `text.format` and tools, set `FORMAT_WITH_TOOLS = false` in `server/ai/openaiProvider.ts` and redeploy. Then check: the request appears under the dedicated project's usage; the project's stored responses list is empty (`store: false`); the Vercel function logs show one JSON line per request and no log text, token or key.
-8. **Negative checks.** Signed out: the screen asks to sign in. A second account not on the allowlist: "not allowed". `AI_REVIEW_ENABLED=false` plus a redeploy: "not available".
+5. **Read the `sub` your token really carries (V4).** Get your access token: either DevTools, Application, IndexedDB, the `pokemon-tracker` database, looking for the stored login that holds `accessToken` (the table name is not documented here; Dexie Cloud keeps the logins in its own table), or run `yarn dev` with `VITE_DEXIE_CLOUD_URL` set to that same database, sign in, and in the console read `db.cloud.currentUser.value.accessToken`. Then, in a terminal on your own machine: `curl -s -H "Authorization: Bearer <token>" -H "Origin: https://<your app>" "$DEXIE_CLOUD_URL/token/validate"`. Write down the claim **names** and the value of `sub`, and the HTTP status that a garbage token gets (it should be a 4xx). Also read `db.cloud.currentUser.value.userId` (dev-server console only). **If `sub` and `userId` differ, use `sub`**: the server compares the allowlist with `sub`.
+6. **Set the allowlist.** Set `LGS_AI_ALLOWED_USERS` to exactly the `sub` value from step 5 (one entry per allowed account, comma separated, case does not matter) and redeploy.
+7. **Blocking: a token of another database must be refused.** Create a second, throwaway Dexie Cloud database and sign in to it from a scratch app (or a dev build pointed at it) with any user, then take that token and call the validation call of **this app's** database with it (the same `curl` as step 5). It must be rejected (a 4xx, not `valid: true`). Why this matters: if it were accepted, anyone could create their own database, give a user in it the owner's id and pass the allowlist. If it is accepted, **stop**, keep `AI_REVIEW_ENABLED=false` and report; the fix is a database check on the claims, not a configuration change. The server exports a marker for this confirmation, `DATABASE_CLAIM_VERIFIED` in `server/ai/auth.ts` (`false` until the check passes, uncommitted when this was written); when it passes, a developer sets it to true and requires the database claim the host really returns. Delete the throwaway database afterwards.
+8. **Check that the hard limit is enforced.** Preconditions: the project already has recorded spend, and it has available credit (so that an empty balance cannot cause the block). In the OpenAI dashboard confirm that **Enforce a hard limit** is on and the saved amount is the one you intend; a spend alert or budget notification is not a hard limit. Set `AI_REVIEW_ENABLED=true` and redeploy; temporarily lower the hard limit to an amount at or below the spend already recorded; run one review. Judge by the **error code**, not by wording: the response must carry `spend_limit` (HTTP 503; the server's message is "The AI spending limit has been reached."). Because enforcement is not instantaneous, if the review still passes, wait a few minutes and repeat once. If it still passes, turn AI off and report that the limit is not enforced. If it is blocked, make sure the block came from the limit and not from an empty balance: the same code is returned for both, so check the credit balance in the dashboard. Restore the real limit afterwards.
+9. **One real review on the phone (V1, V2).** It completes with findings and "Data the reviewer used". If it fails with a 400 from OpenAI about `text.format` and tools, set `FORMAT_WITH_TOOLS = false` in `server/ai/openaiProvider.ts` and redeploy. Then check: the request appears under the dedicated project's usage; the project's stored responses list is empty (`store: false`); the Vercel function logs show one JSON line per request and no log text, token or key.
+10. **Negative checks.** Signed out: the screen asks to sign in. A second account not on the allowlist: refused as not allowed. `AI_REVIEW_ENABLED=false` plus a redeploy: refused as turned off.
 
 ## Troubleshooting
 
 | Symptom | Likely cause and action |
 |---|---|
-| Review screen says "not available" | The status endpoint is absent or `AI_REVIEW_ENABLED` is not exactly `true`. Open `/api/ai/status` on the deployment; on `yarn dev` use `AI_DEV_MOCK=1` |
+| Review screen says "not available" (as designed) | The status endpoint is absent or `AI_REVIEW_ENABLED` is not exactly `true`. Open `/api/ai/status` on the deployment; on `yarn dev` use `AI_DEV_MOCK=1` |
 | `/api/ai/status` returns HTML or a 500 | The function did not deploy or failed to resolve a module (V6). Read the Vercel function log; see checklist 4 |
 | `not_configured` | One of `OPENAI_API_KEY`, `OPENAI_MODEL_QUICK`, an `https` `DEXIE_CLOUD_URL` or a non-empty `LGS_AI_ALLOWED_USERS` is missing. The status endpoint deliberately does not say which; check the Dashboard and redeploy |
-| "Sign in again" | The access token is expired or invalid. Dexie Cloud tokens last about an hour; the app refreshes once through sync (V5). Sign in again from Settings |
-| "not allowed" (`forbidden`) | The account's id is not in `LGS_AI_ALLOWED_USERS`, or the stored id differs from the `sub` claim (V4) |
+| `unauthorized` ("Sign in to Dexie Cloud again to use AI review.") | The access token is expired or invalid, or Dexie Cloud validation is unavailable (the server fails closed). Dexie Cloud tokens last about an hour; the app is designed to refresh once through sync (V5). Sign in again from Settings |
+| `forbidden` ("This account is not allowed to use AI review.") | The token's `sub` is not in `LGS_AI_ALLOWED_USERS`; the allowlist may hold the `userId` instead of the `sub` (V4, checklist steps 5 and 6) |
 | `not_anonymized` | The server found a raw username fragment or an e-mail in the request. Nothing was sent to OpenAI. Check that the PTCG Live name set in Settings matches the log; a pasted line with a mangled name is normally removed by the client, so report the case |
 | `state_expired` | More than 15 minutes passed between rounds. Start the review again |
 | `state_too_large` | The conversation outgrew the state cap (V2). Use the quick tier or report the game |
-| "The AI budget for this month is used up" (`spend_limit`) | The OpenAI hard limit was reached. Raise it in the OpenAI project if intended |
+| `spend_limit` ("The AI spending limit has been reached.") | The OpenAI hard limit was reached, or the project's credit is empty (the same code covers both). Check the project's limit and balance; raise the limit only if intended |
 | `busy` | The instance already runs its limit of concurrent reviews. Try again in a moment |
-| `upstream_unavailable` or `upstream_timeout` | OpenAI failed or was slow after one automatic retry. Try again; a retry is a new paid request |
+| `upstream_unavailable` or `upstream_timeout` | OpenAI failed or was slow (the adapter already retried once for a 5xx or timeout). Try again; a retry is a new paid request |
 | 400 from OpenAI mentioning `text.format` and tools | V1. Set `FORMAT_WITH_TOOLS = false` and redeploy |
 | A review says some cards could not be found | The card artifact lacks them or the name is ambiguous. This is shown as a limitation, not an error |
 | Two reviews of the same game after using two devices | The known duplicate case 1 of Idempotency. Delete one |
 
 ## Confirm at integration
 
-Everything below is described here as designed and must be reconciled with the finished code by the integration task.
+Everything below was written from the plan, or from code that was not committed or not integrated when this was written, and must be reconciled by the integration task. Items already built (limits, error table, env defaults, auth rules, sealed state, adapter request shape, instructions, personal tools, review repository, delete cascade) were read from the committed code; re-read them if they changed since.
 
-1. HTTP statuses and retryable flags per error code, the fixed public messages, and the headers (`server/ai/errors.ts`, handlers).
-2. Gate order and the extra checks (same-origin, JSON content type, `exp`) in `reviewHandler.ts` and `auth.ts`.
-3. Environment defaults and clamps, the allowlist normalization and the `configured` rule (`server/ai/env.ts`); the concurrency limit of 2 per instance.
-4. The sealed state fields, key derivation, TTL behavior and the `bytesUsed` accounting.
-5. OpenAI request shape: `store: false`, `include: ['reasoning.encrypted_content']`, `parallel_tool_calls` (the plan's verified-facts table says `false` limits a turn to one call, while the provider design sends `true` and the server handles several calls per turn), retry rules, error mapping, `FORMAT_WITH_TOOLS`.
-6. `PROMPT_VERSION` (planned `m6-1`) and the instruction text: that it states the data-not-instructions rule first.
-7. Evidence rules: what `clampedFindings` counts (confidence lowering only, or text clamps too), and the id renumbering.
-8. Parser v2 behavior: certainty rules, facts, `hiddenInformation`, truncation, and what the client scrubs.
-9. Tool executors: per-tool anonymization and trimming, the "5 rows with decklists" rule of `get_archetype_results` (not expressed in the schema, which allows 10 rows), text clipping to the schema maxima, and the sources of provenance and coverage.
-10. Client behavior: consent sheet, token refresh and the 401 retry, joining an in-flight run, nothing stored on abort, no automatic retry of paid requests.
-11. Review record behavior: staleness, feedback merge, delete with Undo, hidden orphans, backup and restore (bundle v6).
-12. `AI_DEV_MOCK` wiring in the dev server, and the card adapter binding to the M5a contract (`dataVersion` values, ambiguity and missing-card wording).
-13. Checklist numbering and the scenario names `S-AI1` to `S-AI4` in `docs/sync-verification.md`.
+1. The endpoint handler and Vercel entries: gate order, same-origin and content-type checks, where each error code is returned, `Cache-Control`, `maxDuration` 300 s and the `includeFiles` entry.
+2. `DATABASE_CLAIM_VERIFIED` and the database-claim rule in `server/ai/auth.ts`: that they are committed as described, and that checklist step 7 matches them.
+3. Retry and error mapping in the handler on top of the adapter; `FORMAT_WITH_TOOLS` and the separate final turn.
+4. Evidence rules: what `clampedFindings` counts (confidence lowering only, or text clamps too) and the id renumbering.
+5. Parser v2: certainty rules, facts, `hiddenInformation`, truncation, and what the client scrubs.
+6. Meta tools and per-tool anonymization and trimming, the 5-row decklist rule (`MAX_ROWS_WITH_DECKLISTS`), clipping to the schema maxima, and the sources of provenance and coverage.
+7. Client behavior: consent sheet, token refresh and the 401 retry, joining an in-flight run, nothing stored on abort, no automatic retry of paid requests, the app's own error wording.
+8. Review record in the real app: sync, backup and restore (bundle v6), orphan hiding, staleness banner.
+9. `AI_DEV_MOCK` wiring in the dev server, and the card adapter binding to the M5a artifact (`dataVersion` values, ambiguity and missing-card wording).
+10. Checklist numbering, the scenario names `S-AI1` to `S-AI4` in `docs/sync-verification.md`, and that `ENVIRONMENT.md` links here for the limit defaults instead of copying them.

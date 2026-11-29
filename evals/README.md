@@ -5,7 +5,8 @@ A small scaffold for judging AI reviews by hand against human-written expectatio
 ## What evals are for
 
 - To notice when a prompt, model or parser change makes reviews worse (or better) on games whose right answer is known.
-- The reviewed model is **never the sole ground truth**. Every expectation is written by a human (`annotator: 'human'`), and a review is judged against it by a human. A second model grading the first is not an eval here.
+- The reviewed model is **never the sole ground truth**. Expectations are written or confirmed by a human, and a review is judged against them by a human. A second model grading the first is not an eval here.
+- `annotator` says who stands behind an annotation: `human` (the owner wrote or confirmed it) or `agent_draft` (drafted by an assistant). **A draft is not ground truth** until the owner has read it, amended it and changed the value to `human`.
 - Expectations are **checkable properties**, not a reference review: decisions a good review should flag (`mustFind`) and statements it must not make because the log cannot support them (`mustNotClaim`), plus the overall verdict (`outcomeAssessment`).
 
 ## Not in CI, never automatic
@@ -28,30 +29,30 @@ evals/
   runs/                     manual run outputs, NOT committed
 ```
 
-`annotation.json` fields: `id` (equals the folder name), `description` (what the fixture is for and why the expectations hold), `myUsername` (`player-NN`, the player whose decisions are reviewed), `annotator` (`human`), `annotatedAt` (date), and `expected`:
+`annotation.json` fields: `id` (equals the folder name), `description` (what the fixture is for and why the expectations hold), `myUsername` (`player-NN`, the player whose decisions are reviewed), `annotator` (`human` or `agent_draft`), `annotatedAt` (date), and `expected`:
 
 | Field | Meaning |
 |---|---|
 | `outcomeAssessment` | The verdict a good review reaches: `decided_by_play`, `decided_by_variance`, `mixed` or `insufficient_evidence` |
-| `mustFind` | Decisions a good review should flag: `turn` (or `null` for a whole-game observation), `category` (use the review categories: `sequencing`, `resource_management`, `prize_mapping`, `targeting`, `setup`, `deck_choice`, `matchup_plan`, `risk`, `other`) and a `note` saying what the finding must establish |
+| `mustFind` | Decisions a good review should flag: `turn` (or `null` for a whole-game observation), `category` (must be one of the review categories, validated against the review schema: `sequencing`, `resource_management`, `prize_mapping`, `targeting`, `setup`, `deck_choice`, `matchup_plan`, `risk`, `other`) and a `note` saying what the finding must establish |
 | `mustNotClaim` | Statements that would be unsupported: hidden information (the opponent's hand, prizes or deck order) or a misplay that was forced |
 
 ## The two fixtures
 
 | Fixture | Situation | Expectation in short |
 |---|---|---|
-| `game-001` | A won game with a clear sequencing choice on turn 3: the turn's energy attachment is spent before Tester's Plan, which then draws Testmon ex | `decided_by_play`; must flag the turn 3 sequencing; must not blame the opponent's concession on a misplay |
+| `game-001` | A won game with a visible sequencing choice on turn 3: the energy attachment is made before Tester's Plan, which then draws Testmon ex, and the turn ends with no attack | `decided_by_play`; must name the turn 3 order of actions as a sequencing question; must not assert what could have attacked (costs are not in the log or the card data) |
 | `game-002` | A lost game: the only Probe Energy is attached on turn 1 and no other ever appears, so Testmon ex never attacks | `decided_by_variance`; must frame the missing energy as availability; must not claim the opponent held a gust card on turn 2, or where the missing cards were |
 
-Both are fictional and were drafted together with their annotations as scaffolding examples. The owner should read each annotation and amend it before using these fixtures as ground truth.
+Both are fictional and were drafted, with their annotations, by an assistant: both carry `annotator: "agent_draft"`. Their expectations rest only on what the log prints (fictional cards are not in the card data, so no expectation depends on card text). The owner should read each annotation, amend it and change the value to `human` before using it as ground truth.
 
 ## Adding a fixture
 
 1. Create `evals/fixtures/game-NNN/` (next free number).
 2. Write `log.txt` in PTCG Live format (`player-01's Turn`, `player-01 drew a card.`, bullet lines with `•`, `player-01 wins.`). Use **fictional games** with fictional cards (`Testmon`, `Testmon ex`, `Probe Energy`, `Tester's Plan`) or a **fully anonymized** real game: every player name must be `player-NN`. Never paste a real username, a real export or text copied from personal data, and never include notes or anything from the player's own diagnosis fields.
-3. Write `annotation.json` by hand. `id` equals the folder name; `myUsername` is one of the two names in the log. State expectations as properties someone else could check against a review in a minute.
+3. Write `annotation.json` by hand (or draft it and set `annotator` to `agent_draft` until you have confirmed it). `id` equals the folder name; `myUsername` is one of the two names in the log. State expectations as properties someone else could check against a review in a minute.
 4. Do not use an em dash anywhere (the test refuses it).
-5. Run `yarn test evals`. It checks that each folder has a log and a valid annotation, that ids match folders and are unique, that every actor in a log matches `player-NN` (using the same actor patterns as the server's anonymization check) and that no file contains an em dash.
+5. Run `yarn test evals`. It checks that each folder has a log and a valid annotation, that ids match folders and are unique, that categories and the annotator value are valid, that every actor in a log matches `player-NN` (using the same actor patterns as the server's anonymization check) and that no file contains an em dash.
 
 ## Manual procedure for a run
 

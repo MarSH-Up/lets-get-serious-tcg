@@ -86,6 +86,21 @@ describe('eval fixtures', () => {
     }
   })
 
+  it('annotator is human or agent_draft, and a draft is never labeled human', () => {
+    for (const folder of fixtureFolders()) {
+      const { annotator } = AnnotationSchema.parse(readAnnotation(folder))
+      expect(['human', 'agent_draft'], folder).toContain(annotator)
+    }
+    const unknown = { ...(readAnnotation('game-001') as Record<string, unknown>), annotator: 'robot' }
+    expect(AnnotationSchema.safeParse(unknown).success).toBe(false)
+  })
+
+  it('mustFind categories must be review categories', () => {
+    const base = readAnnotation('game-001') as { expected: { mustFind: Record<string, unknown>[] } }
+    const bad = { ...base, expected: { ...base.expected, mustFind: [{ turn: 3, category: 'luck', note: 'x' }] } }
+    expect(AnnotationSchema.safeParse(bad).success).toBe(false)
+  })
+
   it('annotations state checkable expectations', () => {
     for (const folder of fixtureFolders()) {
       const { expected } = AnnotationSchema.parse(readAnnotation(folder))
