@@ -12,6 +12,7 @@ import { useArchetypes } from '@/hooks/useArchetypes'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { setUserMapping, useArchetypeMappings } from '@/meta/archetypeSync'
 import { LIVE_JOB_STATUSES, tournamentHref, useNow, useTournamentDetail, type TournamentDetailData } from '@/meta/hooks'
+import { decklistText } from '@/meta/decklistText'
 import { setLinkStatus } from '@/meta/links'
 import {
   availability,
@@ -28,7 +29,7 @@ import { tournamentStatus } from '@/meta/status'
 import type { JobSpec } from '@/meta/sync/jobs'
 import { planRefresh, planSelection } from '@/meta/sync/planner'
 import { requestDownload } from '@/meta/sync/useMetaSync'
-import type { ArchetypeResolver, MetaPairing, MetaStanding, MetaTournament, SyncEndpoint } from '@/meta/types'
+import type { ArchetypeResolver, MetaDecklist, MetaPairing, MetaStanding, MetaTournament, SyncEndpoint } from '@/meta/types'
 import type { ExternalArchetype, OfficialRecord } from '@/providers/types'
 import { cn } from '@/lib/utils'
 
@@ -452,56 +453,119 @@ function PairingsView(props: { data: TournamentDetailData; resolve: ArchetypeRes
 
 /* ---------- decklists ---------- */
 
+const ALL_ARCHETYPES = 'all'
+const NO_ARCHETYPE = 'none'
+
+function byPlacingThenPlayer(standingOf: Map<string, MetaStanding>) {
+  return (x: MetaDecklist, y: MetaDecklist) =>
+    (standingOf.get(x.player)?.placing ?? Infinity) - (standingOf.get(y.player)?.placing ?? Infinity) ||
+    x.player.localeCompare(y.player)
+}
+
+/** "#1 · Official record 9-1-1": the organizer-recorded W-L-T (spec 6.3), not the valid pairing record. */
+function placingLine(s: MetaStanding): string {
+  return `${s.placing === null ? 'Unplaced' : `#${s.placing}`} · Official record ${record(s.record)}`
+}
+
+function copyList(d: MetaDecklist) {
+  Promise.resolve()
+    .then(() => navigator.clipboard.writeText(decklistText(d.cards)))
+    .then(() => toast.success('Decklist copied'))
+    .catch(() => toast.error('Could not copy the decklist'))
+}
+
+function DecklistCards({ d }: { d: MetaDecklist }) {
+  return (
+    <div className="grid gap-2 border-t border-border px-3 py-2">
+      {(['pokemon', 'trainer', 'energy'] as const).map(section => {
+        const cards = d.cards.filter(c => c.section === section)
+        if (cards.length === 0) return null
+        return (
+          <div key={section} className="grid gap-0.5">
+            <h4 className="text-xs font-semibold text-muted-foreground">{SECTION_LABEL[section]}</h4>
+            <ul className="grid gap-0.5 text-sm">
+              {cards.map(c => (
+                <li key={`${c.set}-${c.number}-${c.name}`} className="flex justify-between gap-2">
+                  <span>{`${c.count} ${c.name}`}</span>
+                  <span className="text-xs text-muted-foreground">{`${c.set} ${c.number}`}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      })}
+      <Button variant="outline" className="min-h-10 justify-self-start" onClick={() => copyList(d)}>
+        Copy list
+      </Button>
+    </div>
+  )
+}
+
 function DecklistsView(props: { data: TournamentDetailData; view: ArchetypeView }) {
   const { data, view } = props
   const [open, setOpen] = useState<string | null>(null)
+  const [archetype, setArchetype] = useState(ALL_ARCHETYPES)
+  const filterId = useId()
   if (data.decklists.length === 0) return <p className="text-sm text-muted-foreground">No data</p>
   const standingOf = new Map(data.standings.map(s => [s.player, s]))
-  const lists = [...data.decklists].sort(
-    (x, y) => (standingOf.get(x.player)?.placing ?? Infinity) - (standingOf.get(y.player)?.placing ?? Infinity),
-  )
+  const keyOf = (d: MetaDecklist) => {
+    const e = standingOf.get(d.player)?.archetype
+    return e ? externalKey(e) : NO_ARCHETYPE
+  }
+  const options = new Map<string, { name: string; count: number }>()
+  for (const d of data.decklists) {
+    const key = keyOf(d)
+    const seen = options.get(key)
+    options.set(key, { name: seen?.name ?? view.ofExternal(standingOf.get(d.player)?.archetype ?? null).name, count: (seen?.count ?? 0) + 1 })
+  }
+  const sortedOptions = [...options].sort(([, a], [, b]) => b.count - a.count || a.name.localeCompare(b.name))
+  const lists = data.decklists
+    .filter(d => archetype === ALL_ARCHETYPES || keyOf(d) === archetype)
+    .sort(byPlacingThenPlayer(standingOf))
+
   return (
-    <ul className="grid gap-2">
-      {lists.map(d => {
-        const s = standingOf.get(d.player)
-        const expanded = open === d.id
-        const archetype = s ? view.ofExternal(s.archetype).name : null
-        return (
-          <li key={d.id} className="grid rounded-xl border border-border bg-card">
-            <button
-              type="button"
-              aria-expanded={expanded}
-              onClick={() => setOpen(expanded ? null : d.id)}
-              className="flex min-h-10 items-center justify-between gap-2 px-3 py-2 text-left text-sm"
-            >
-              <span className="min-w-0 truncate font-medium">{s?.displayName ?? d.player}</span>
-              {archetype && <span className="truncate text-xs text-muted-foreground">{archetype}</span>}
-            </button>
-            {expanded && (
-              <div className="grid gap-2 border-t border-border px-3 py-2">
-                {(['pokemon', 'trainer', 'energy'] as const).map(section => {
-                  const cards = d.cards.filter(c => c.section === section)
-                  if (cards.length === 0) return null
-                  return (
-                    <div key={section} className="grid gap-0.5">
-                      <h4 className="text-xs font-semibold text-muted-foreground">{SECTION_LABEL[section]}</h4>
-                      <ul className="grid gap-0.5 text-sm">
-                        {cards.map(c => (
-                          <li key={`${c.set}-${c.number}-${c.name}`} className="flex justify-between gap-2">
-                            <span>{`${c.count} ${c.name}`}</span>
-                            <span className="text-xs text-muted-foreground">{`${c.set} ${c.number}`}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </li>
-        )
-      })}
-    </ul>
+    <div className="grid gap-3">
+      <div className="grid gap-1.5">
+        <label htmlFor={filterId} className="text-sm font-medium">
+          Archetype
+        </label>
+        <select
+          id={filterId}
+          value={archetype}
+          onChange={e => setArchetype(e.target.value)}
+          className="min-h-10 w-full min-w-0 rounded-md border border-input bg-transparent px-3 text-sm sm:max-w-xs"
+        >
+          <option value={ALL_ARCHETYPES}>{`All (${data.decklists.length})`}</option>
+          {sortedOptions.map(([key, o]) => (
+            <option key={key} value={key}>{`${o.name} (${o.count})`}</option>
+          ))}
+        </select>
+      </div>
+      <ul className="grid gap-2">
+        {lists.map(d => {
+          const s = standingOf.get(d.player)
+          const expanded = open === d.id
+          const name = s ? view.ofExternal(s.archetype).name : null
+          return (
+            <li key={d.id} className="grid rounded-xl border border-border bg-card">
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => setOpen(expanded ? null : d.id)}
+                className="flex min-h-10 items-center justify-between gap-2 px-3 py-2 text-left text-sm"
+              >
+                <span className="grid min-w-0">
+                  <span className="truncate font-medium">{s?.displayName ?? d.player}</span>
+                  {s && <span className="text-xs text-muted-foreground tabular-nums">{placingLine(s)}</span>}
+                </span>
+                {name && <span className="truncate text-xs text-muted-foreground">{name}</span>}
+              </button>
+              {expanded && <DecklistCards d={d} />}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }
 

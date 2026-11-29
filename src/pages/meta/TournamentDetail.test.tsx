@@ -12,6 +12,9 @@ import { enqueueJobs } from '@/meta/sync/jobs'
 import type { MetaPairing, MetaTournament } from '@/meta/types'
 import type { PairingOutcome } from '@/providers/types'
 import { NOW, SWISS, held, playTournament, seedArchetypeMappings, tenStandings } from '@/meta/__fixtures__/metaRows'
+import { decklistText } from '@/meta/decklistText'
+import type { DecklistEntry } from '@/providers/types'
+import { toast } from 'sonner'
 import { TournamentDetail } from './TournamentDetail'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
@@ -43,6 +46,8 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  vi.mocked(toast.success).mockClear()
+  vi.mocked(toast.error).mockClear()
 })
 
 function renderDetail(id: string, search = '') {
@@ -97,6 +102,55 @@ function importTournament(overrides: Partial<MetaTournament> = {}): MetaTourname
     provenance: { provider: 'manual-import', externalId: 't1', sourceUrl: null, sourceName: 'Fictional Series' },
     ...overrides,
   })
+}
+
+const LIST: DecklistEntry[] = [
+  { section: 'pokemon', count: 4, set: 'TST', number: '1', name: 'Fictional Mon' },
+  { section: 'trainer', count: 4, set: 'TST', number: '101', name: 'Fictional Ball' },
+  { section: 'energy', count: 4, set: 'TSE', number: '5', name: 'Basic Fictional Energy' },
+]
+
+/** Decklists of player-01 (#1, Zeta), player-02 (unplaced, Zeta), player-06 (#6, Gamma) and player-09 (#9, Alpha). */
+async function seedDecklists(): Promise<MetaTournament> {
+  const T = held(playTournament(0, 3), ['decklists'])
+  await metaDb.tournaments.put(T)
+  const standings = tenStandings(T).map(s => (s.player === 'player-02' ? { ...s, placing: null } : s))
+  await metaDb.standings.bulkPut(standings)
+  await metaDb.decklists.bulkPut(
+    ['player-09', 'player-02', 'player-06', 'player-01'].map(player => ({ id: `${T.id}:${player}`, tournamentId: T.id, player, cards: LIST })),
+  )
+  return T
+}
+
+function clipboard(writeText: (text: string) => Promise<void>) {
+  const fn = vi.fn(writeText)
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText: fn }, configurable: true })
+  return fn
+}
+
+async function decklistsCase() {
+  const T = await seedDecklists()
+  const write = clipboard(() => Promise.resolve())
+  renderDetail(T.id)
+  const panel = await openTab('Decklists')
+  await within(panel).findByRole('button', { name: /player-01/ })
+  const rows = () => within(panel).getAllByRole('button', { name: /player-\d\d/ })
+  expect(rows().map(r => /player-\d\d/.exec(r.textContent ?? '')?.[0])).toEqual(['player-01', 'player-06', 'player-09', 'player-02'])
+  expect(rows()[0].textContent).toContain('#1 · Official record 3-3-0')
+  expect(rows()[3].textContent).toContain('Unplaced · Official record 3-3-0')
+
+  const filter = within(panel).getByLabelText('Archetype') as HTMLSelectElement
+  expect(filter.className).toMatch(/min-h-1[01]/)
+  expect([...filter.options].map(o => o.textContent)).toEqual(['All (4)', 'Zeta Box (2)', 'Alpha Control (1)', 'Gamma Toolbox (1)'])
+  fireEvent.change(filter, { target: { value: [...filter.options][1].value } })
+  expect(rows().map(r => /player-\d\d/.exec(r.textContent ?? '')?.[0])).toEqual(['player-01', 'player-02'])
+
+  fireEvent.click(rows()[0])
+  const copy = within(panel).getByRole('button', { name: 'Copy list' })
+  expect(copy.className).toMatch(/min-h-1[01]/)
+  fireEvent.click(copy)
+  await waitFor(() => expect(write).toHaveBeenCalledWith(decklistText(LIST)))
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Decklist copied'))
 }
 
 describe('Tournament detail', () => {
@@ -246,6 +300,25 @@ describe('Tournament detail', () => {
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(within(panel).getByText('4 Fictional Mon')).toBeTruthy()
+  })
+
+  it('decklist rows show placing and official record, unplaced last, filter by archetype and copy a list (phone)', async () => {
+    await decklistsCase()
+  })
+
+  it('desktop: the same decklist rows, filter and copy', async () => {
+    desktop = true
+    await decklistsCase()
+  })
+
+  it('a decklist that cannot be copied says so', async () => {
+    const T = await seedDecklists()
+    clipboard(() => Promise.reject(new Error('denied')))
+    renderDetail(T.id)
+    const panel = await openTab('Decklists')
+    fireEvent.click(await within(panel).findByRole('button', { name: /player-01/ }))
+    fireEvent.click(within(panel).getByRole('button', { name: 'Copy list' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not copy the decklist'))
   })
 
   it('top cut tab only with a top-cut phase', async () => {
