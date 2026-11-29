@@ -40,4 +40,16 @@ describe('loadCardKnowledge', () => {
     const fetchImpl = vi.fn(async () => jsonResponse({ ...smallArtifact, schemaVersion: 2 }))
     await expect(loadCardKnowledge(fetchImpl)).rejects.toBeInstanceOf(CardKnowledgeFormatError)
   })
+
+  it('concurrent calls share one fetch', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(smallArtifact))
+    const [a, b] = await Promise.all([loadCardKnowledge(fetchImpl), loadCardKnowledge(fetchImpl)])
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(a).toBe(b)
+  })
+
+  it('a 200 response with an HTML body rejects with CardKnowledgeFormatError', async () => {
+    const fetchImpl = vi.fn(async () => new Response('<!doctype html><html></html>', { status: 200 }))
+    await expect(loadCardKnowledge(fetchImpl)).rejects.toBeInstanceOf(CardKnowledgeFormatError)
+  })
 })

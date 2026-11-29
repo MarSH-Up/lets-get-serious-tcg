@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 
 type State =
   | { status: 'idle' }
-  | { status: 'loading' }
+  | { status: 'loading'; retry: boolean }
   | { status: 'error' }
   | { status: 'loaded'; summary: CardKnowledgeSummary }
 
@@ -20,7 +20,7 @@ const GAP_LABEL: Record<CardGap, string> = {
 }
 
 const CARD_SHADOW = { boxShadow: '0 1px 2px rgba(20,18,14,0.04), 0 0 0 1px rgba(20,18,14,0.04)' }
-const BUTTON_CLASS = 'w-full min-h-10 h-auto text-sm'
+const BUTTON_CLASS = 'w-full min-h-11 h-auto text-sm'
 
 function count(n: number): string {
   return n.toLocaleString('en-US')
@@ -51,7 +51,7 @@ function Loaded({ summary }: { summary: CardKnowledgeSummary }) {
     <>
       <div>
         <p className="text-sm font-medium text-foreground">
-          {count(summary.cards)} cards from {count(summary.sets)} sets{newest}
+          {cardsPhrase(summary.cards)} from {count(summary.sets)} {summary.sets === 1 ? 'set' : 'sets'}{newest}
         </p>
         <p className="text-xs text-muted-foreground mt-0.5">
           Source: {summary.sourceName} ({summary.license} licence) · data {summary.dataVersion}
@@ -102,38 +102,45 @@ export function CardDataSection({ load = loadCardKnowledge }: { load?: () => Pro
   const [state, setState] = useState<State>({ status: 'idle' })
 
   const run = () => {
-    setState({ status: 'loading' })
+    setState({ status: 'loading', retry: state.status === 'error' })
     load().then(
       (index) => setState({ status: 'loaded', summary: artifactSummary(index) }),
       () => setState({ status: 'error' }),
     )
   }
 
+  const loading = state.status === 'loading'
+  const retry = state.status === 'error' || (state.status === 'loading' && state.retry)
+
   return (
     <section className="flex flex-col gap-2">
       <p className="text-xs font-medium uppercase tracking-widest text-muted-foreground px-0 pt-0 pb-1">Card data</p>
       <div className="bg-card rounded-2xl overflow-hidden" style={CARD_SHADOW}>
         <div className="px-4 py-3.5 flex flex-col gap-3">
-          {state.status === 'idle' && (
-            <>
+          <div role="status" aria-live="polite" className="flex flex-col gap-3 empty:hidden">
+            {state.status === 'idle' && (
               <p className="text-xs text-muted-foreground">Card text for decklists and AI review. Not loaded yet.</p>
-              <Button type="button" className={BUTTON_CLASS} onClick={run}>
-                Check card data
-              </Button>
-            </>
-          )}
-          {state.status === 'loading' && <p className="text-xs text-muted-foreground">Loading card data…</p>}
+            )}
+            {loading && <p className="text-xs text-muted-foreground">Loading card data…</p>}
+            {state.status === 'loaded' && <Loaded summary={state.summary} />}
+          </div>
           {state.status === 'error' && (
-            <>
-              <p className="text-xs text-muted-foreground">
-                Card data could not be loaded. Card lookups will report every card as unknown.
-              </p>
-              <Button type="button" variant="outline" className={BUTTON_CLASS} onClick={run}>
-                Try again
-              </Button>
-            </>
+            <p role="alert" className="text-xs text-muted-foreground">
+              Card data could not be loaded. Card lookups will report every card as unknown.
+            </p>
           )}
-          {state.status === 'loaded' && <Loaded summary={state.summary} />}
+          {state.status !== 'loaded' && (
+            <Button
+              type="button"
+              variant={retry ? 'outline' : 'default'}
+              className={BUTTON_CLASS}
+              disabled={loading}
+              aria-busy={loading}
+              onClick={run}
+            >
+              {retry ? 'Try again' : 'Check card data'}
+            </Button>
+          )}
         </div>
       </div>
     </section>

@@ -31,6 +31,9 @@ describe('CardDataSection', () => {
     render(<CardDataSection load={load} />)
     fireEvent.click(screen.getByRole('button', { name: 'Check card data' }))
     expect(screen.getByText('Loading card data…')).toBeTruthy()
+    const busy = screen.getByRole('button', { name: 'Check card data' }) as HTMLButtonElement
+    expect(busy.disabled).toBe(true)
+    expect(busy.getAttribute('aria-busy')).toBe('true')
     await screen.findByText(/cards from/)
     expect(load).toHaveBeenCalledTimes(1)
     expect(screen.getByText('8 cards from 4 sets · newest: Test Set Two (2026-05-01)')).toBeTruthy()
@@ -75,10 +78,51 @@ describe('CardDataSection', () => {
     render(<CardDataSection load={okLoad()} />)
     const check = screen.getByRole('button', { name: 'Check card data' })
     expect(check.className).toContain('w-full')
-    expect(check.className).toContain('min-h-10')
+    expect(check.className).toContain('min-h-11')
     await tapCheck()
     const show = screen.getByRole('button', { name: 'Show gaps' })
     expect(show.className).toContain('w-full')
-    expect(show.className).toContain('min-h-10')
+    expect(show.className).toContain('min-h-11')
+  })
+
+  it('keeps the trigger mounted and disabled while loading', async () => {
+    let resolve: (index: CardIndex) => void = () => undefined
+    const load = vi.fn(() => new Promise<CardIndex>((r) => { resolve = r }))
+    render(<CardDataSection load={load} />)
+    const button = screen.getByRole('button', { name: 'Check card data' })
+    fireEvent.click(button)
+    expect(document.body.contains(button)).toBe(true)
+    expect((button as HTMLButtonElement).disabled).toBe(true)
+    resolve(createCardIndex(smallArtifact))
+    await screen.findByText(/cards from/)
+  })
+
+  it('announces the error with role alert', async () => {
+    render(<CardDataSection load={vi.fn(async () => { throw new Error('x') })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Check card data' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Card data could not be loaded')
+  })
+
+  it('puts the loaded summary inside a polite live region', async () => {
+    render(<CardDataSection load={okLoad()} />)
+    await tapCheck()
+    const region = screen.getByRole('status')
+    expect(region.getAttribute('aria-live')).toBe('polite')
+    expect(region.textContent).toContain('8 cards from 4 sets')
+  })
+
+  it('singularizes one set and hides the gaps disclosure when there are none', async () => {
+    const clean = {
+      ...smallArtifact,
+      sets: smallArtifact.sets.slice(0, 1),
+      cards: smallArtifact.cards.filter((c) => c.gaps.length === 0).slice(0, 1),
+    }
+    render(<CardDataSection load={vi.fn(async () => createCardIndex(clean))} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Check card data' }))
+    await screen.findByText(/from 1 set/)
+    expect(screen.getByText(/1 card from 1 set · newest/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Show gaps' })).toBeNull()
+    expect(screen.queryByText(/incomplete data/)).toBeNull()
   })
 })

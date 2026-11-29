@@ -1,5 +1,5 @@
 import { createCardIndex } from './lookup.ts'
-import { parseCardKnowledge } from './schema.ts'
+import { parseCardKnowledgeText } from './schema.ts'
 import type { CardIndex } from './types.ts'
 
 export const CARD_KNOWLEDGE_URL = '/cards/card-knowledge.v1.json'
@@ -9,7 +9,7 @@ let cached: Promise<CardIndex> | null = null
 async function fetchIndex(fetchImpl: typeof fetch): Promise<CardIndex> {
   const response = await fetchImpl(CARD_KNOWLEDGE_URL)
   if (!response.ok) throw new Error(`card_data_http_${response.status}`)
-  return createCardIndex(parseCardKnowledge(await response.json()))
+  return createCardIndex(parseCardKnowledgeText(await response.text()))
 }
 
 /** Memoized per session; a failed load is not memoized, so the next call retries. */
