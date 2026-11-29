@@ -127,6 +127,8 @@ function rowMismatch(row: SeriesRow, games: MatchLog[]): boolean {
  * Rows logged before seriesId existed and never backfilled stand alone,
  * which keeps them visible rather than silently merged into a wrong series.
  * Series rows add the explicit end, result overrides and zero-game series.
+ * Callers must pass rows scoped like the games: a row without games here
+ * becomes a zero-game series, so another session's rows would leak in.
  */
 export function groupIntoSeries(matches: MatchLog[], rows: SeriesRow[] = []): MatchSeries[] {
   const rowsById = new Map(rows.map(r => [r.id, r]))

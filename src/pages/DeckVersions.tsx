@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
@@ -15,7 +14,7 @@ import { useDecks } from '@/hooks/useDecks'
 import { useActiveSession } from '@/store/useActiveSession'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useMatches } from '@/hooks/useMatches'
-import { db } from '@/db/database'
+import { useSeriesRows } from '@/hooks/useSeriesRows'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { PokemonIconsInput } from '@/components/PokemonIconsInput'
 import { HypothesisVerdict } from '@/components/HypothesisVerdict'
@@ -438,7 +437,7 @@ function DesktopDeckRow({
 
 export default function DeckVersions() {
   const navigate = useNavigate()
-  const { decks, versions, loading, createDeck, createVersion, updateVersion, deleteDeck } = useDecks()
+  const { decks, versions, loading: decksLoading, createDeck, createVersion, updateVersion, deleteDeck } = useDecks()
   const { matches: allMatches } = useMatches()
   const { activeSession } = useActiveSession()
 
@@ -457,7 +456,9 @@ export default function DeckVersions() {
   }
 
   // A version is identified by its id: two decks can both have a "v1.0.0".
-  const seriesRows = useLiveQuery(() => db.series.toArray(), [])
+  const seriesRows = useSeriesRows()
+  // Without the rows a verified or abandoned series would briefly count as legacy.
+  const loading = decksLoading || seriesRows === undefined
   const versionSeriesMap: Record<string, MatchSeries[]> = {}
   for (const s of groupIntoSeries(allMatches, seriesRows ?? [])) {
     const versionId = s.row?.myDeckVersionId ?? s.lead?.myDeckVersionId
@@ -644,7 +645,7 @@ export default function DeckVersions() {
             </div>
           )}
 
-          {decks.map((deck) => {
+          {!loading && decks.map((deck) => {
             const deckVersions = versions.filter((v) => v.deckId === deck.id)
             const currentVersion = deckVersions[deckVersions.length - 1]
             return (
@@ -909,7 +910,7 @@ export default function DeckVersions() {
           </div>
         )}
 
-        {decks.map((deck) => (
+        {!loading && decks.map((deck) => (
           <DeckRow
             key={deck.id}
             deck={deck}

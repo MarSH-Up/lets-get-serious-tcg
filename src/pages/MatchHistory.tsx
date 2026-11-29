@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { useMatches } from '@/hooks/useMatches'
+import { useSeriesRows } from '@/hooks/useSeriesRows'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { SeriesEntry } from '@/components/SeriesEntry'
 import { SeriesCorrectionDialog, type LegacyFix } from '@/components/SeriesCorrectionDialog'
@@ -51,7 +52,7 @@ export default function MatchHistory() {
   const navigate = useNavigate()
   const isDesktop = useIsDesktop()
   const { matches, loading: matchesLoading, deleteSeries, undo } = useMatches()
-  const seriesRows = useLiveQuery(() => db.series.toArray(), [])
+  const seriesRows = useSeriesRows()
   const sessions = useLiveQuery(() => db.sessions.toArray(), [])
   const [correcting, setCorrecting] = useState<string | null>(null)
   // Without the rows a verified series would briefly look like a legacy one.

@@ -1,5 +1,4 @@
 import { useNavigate } from 'react-router-dom'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { useMatches } from '@/hooks/useMatches'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useArchetypes } from '@/hooks/useArchetypes'
@@ -7,7 +6,7 @@ import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { opponentGroupKey, resolveOpponentGroup } from '@/utils/opponentMerge'
 import { groupIntoSeries } from '@/utils/series'
 import { matchRecord, selfAssessments } from '@/stats/matchStats'
-import { db } from '@/db/database'
+import { useSeriesRows } from '@/hooks/useSeriesRows'
 import { winRate } from '@/utils/wilson'
 import { PRIMARY_CAUSES } from '@/constants/enums'
 import type { MatchResult } from '@/types'
@@ -96,7 +95,7 @@ export default function Stats() {
   // self-assessments, counted once per answer; results by matchup and session
   // type are counted per match, so a BO3 is one win, not two. Matches that were
   // abandoned are left out of everything and disclosed.
-  const seriesRows = useLiveQuery(() => db.series.toArray(), [])
+  const seriesRows = useSeriesRows()
   const allSeries = groupIntoSeries(matches, seriesRows ?? [])
   const finalSeries = allSeries.filter(s => s.finalized)
   const record = matchRecord(allSeries)
@@ -107,6 +106,9 @@ export default function Stats() {
   const notFinishedNote = record.notFinalized > 0
     ? `${record.notFinalized} match${record.notFinalized !== 1 ? 'es' : ''} not finished, excluded`
     : ''
+
+  // Without the rows a verified or abandoned series would briefly count as legacy.
+  if (seriesRows === undefined) return null
 
   if (seriesTotal === 0) {
     return (

@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Info } from 'lucide-react'
@@ -12,6 +11,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { useActiveSession } from '@/store/useActiveSession'
 import { useMatches } from '@/hooks/useMatches'
+import { useSeriesRows } from '@/hooks/useSeriesRows'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useArchetypes } from '@/hooks/useArchetypes'
 import { useDecks } from '@/hooks/useDecks'
@@ -246,9 +246,12 @@ export default function Home() {
 
   // A BO3 counts as one match, not as its two or three games. The series rows
   // carry verified ends, so abandoned matches drop out of every figure below.
-  const seriesRows = useLiveQuery(() => db.series.toArray(), [])
-  const sessionSeries = groupIntoSeries(matches, seriesRows ?? [])
-  const allSeries = groupIntoSeries(allMatches, seriesRows ?? [])
+  // Rows are scoped like the games: the session view only sees its own rows.
+  const sessionRows = useSeriesRows(activeSession?.id)
+  const allRows = useSeriesRows()
+  const rowsLoading = sessionRows === undefined || allRows === undefined
+  const sessionSeries = groupIntoSeries(matches, sessionRows ?? [])
+  const allSeries = groupIntoSeries(allMatches, allRows ?? [])
   const sessionFinal = sessionSeries.filter(s => s.finalized)
   const allFinal = allSeries.filter(s => s.finalized)
 
@@ -286,6 +289,9 @@ export default function Home() {
     clearSession()
     toast('Session ended')
   }
+
+  // Without the rows a verified or abandoned series would briefly count as legacy.
+  if (rowsLoading) return null
 
   // ── Desktop: no active session — dashboard ────────────────────────────────
   if (!activeSession && isDesktop) {

@@ -161,6 +161,26 @@ describe('Home', () => {
     renderPage(<Home />)
     await screen.findByText('1-win streak')
   })
+
+  it('session record ignores series rows from other sessions', async () => {
+    const session: Session = {
+      id: 's1', type: 'league', location: 'store', sessionDate: '2026-08-18',
+      myDeckId: 'd1', myDeckVersionId: 'v1', isActive: true, createdAt: '2026-08-18T09:00:00.000Z',
+    }
+    useActiveSession.getState().setActiveSession(session, deck('d1', 'Alpha'), version('v1', 'd1'))
+    const otherContext = { ...seriesRow('x').context, sessionId: 's2' }
+    await seed({
+      games: [game({ result: 'win' }), game({ sessionId: 's2', seriesId: 'other-decided', result: 'loss' })],
+      series: [
+        // A concession with no games and a decided match, both in another session.
+        seriesRow('other-concession', { sessionId: 's2', end: 'concession', resultOverride: 'loss', context: otherContext, createdAt: '2026-08-18T11:00:00.000Z' }),
+        seriesRow('other-decided', { sessionId: 's2', bestOf: 1, end: 'decided', context: { ...otherContext, bestOf: 1 } }),
+      ],
+    })
+    renderPage(<Home />)
+    await screen.findByText('1-win streak')
+    expect(screen.getByText('league · match 2')).toBeTruthy()
+  })
 })
 
 describe('DeckVersions', () => {
