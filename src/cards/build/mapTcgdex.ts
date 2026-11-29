@@ -1,6 +1,7 @@
 import { cardKey, normalizeCardNumber, normalizeSetCode } from '../keys.ts'
 import type { CardGap, CardRecord, CardSet, Legality } from '../types.ts'
 import { rulesIdOf } from './rules.ts'
+import { TCGDEX_ENERGY_NORMAL, TCGDEX_ENERGY_SPECIAL } from './tcgdexSchemas.ts'
 import type { TcgdexCardRow, TcgdexSetRow } from './tcgdexSchemas.ts'
 
 type CardBody = Omit<CardRecord, 'gaps' | 'rulesId'>
@@ -28,24 +29,36 @@ function firstPresent(...values: (string | undefined)[]): string[] {
   return found === undefined ? [] : [found]
 }
 
-function isNormalEnergy(card: CardBody): boolean {
-  return card.supertype === 'Energy' && card.subtypes.includes('Normal')
+function isBasicEnergy(card: CardBody): boolean {
+  return card.supertype === 'Energy' && card.subtypes.includes(TCGDEX_ENERGY_NORMAL)
 }
 
 export function detectGaps(card: CardBody): CardGap[] {
   const gaps: CardGap[] = []
-  const markMissing = card.regulationMark === null && !isNormalEnergy(card)
+  // Exemption: basic Energy is always legal by game rule, so it needs neither a
+  // regulation mark nor a source legality flag; it never has these two gaps.
+  const basicEnergy = isBasicEnergy(card)
+  const markMissing = card.regulationMark === null && !basicEnergy
   if (markMissing) gaps.push('regulationMark')
-  if (markMissing || card.legality.standard === 'unknown') gaps.push('legality')
+  if (!basicEnergy && (markMissing || card.legality.standard === 'unknown')) gaps.push('legality')
 
   const isPokemon = card.supertype === 'Pokemon'
   const needsRulesText =
-    card.supertype === 'Trainer' || (card.supertype === 'Energy' && card.subtypes.includes('Special'))
+    card.supertype === 'Trainer' || (card.supertype === 'Energy' && card.subtypes.includes(TCGDEX_ENERGY_SPECIAL))
   const pokemonWithoutText = isPokemon && card.attacks.length === 0 && card.abilities.length === 0
   if (pokemonWithoutText || (needsRulesText && card.rulesText === null)) gaps.push('text')
   if (isPokemon && card.hp === null) gaps.push('hp')
   if (isPokemon && card.retreatCost === null) gaps.push('retreat')
   return gaps
+}
+
+// Basic Energy is always legal (see detectGaps). For any other card without a
+// regulation mark the source's standard legality was observed stale (2026-11-29),
+// so it becomes unknown; not_legal only survives for a card that has a mark.
+function resolveLegality(card: CardBody, gaps: CardGap[]): CardRecord['legality'] {
+  if (isBasicEnergy(card)) return { standard: 'legal', expanded: 'legal' }
+  if (gaps.includes('regulationMark')) return { ...card.legality, standard: 'unknown' }
+  return card.legality
 }
 
 export function mapTcgdexCard(raw: TcgdexCardRow, set: CardSet, retrievedAt: string): CardRecord {
@@ -91,10 +104,7 @@ export function mapTcgdexCard(raw: TcgdexCardRow, set: CardSet, retrievedAt: str
   }
   const body: CardBody = { ...content, ...provenance }
   const gaps = detectGaps(body)
-  // The source's standard legality was observed stale on records without a mark.
-  const legality = gaps.includes('regulationMark')
-    ? { ...body.legality, standard: 'unknown' as const }
-    : body.legality
+  const legality = resolveLegality(body, gaps)
   const rulesId = rulesIdOf(body)
   return { ...content, legality, rulesId, gaps, ...provenance }
 }

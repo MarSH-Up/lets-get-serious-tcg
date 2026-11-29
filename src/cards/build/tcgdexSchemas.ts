@@ -6,22 +6,32 @@ import { z } from 'zod'
 // silently wrong data. Objects are loose: unknown fields are allowed, only the
 // fields the mapper reads are typed.
 
-const cardCount = z.looseObject({ total: z.number(), official: z.number() })
+// Source enum values the mapper depends on. Each is an assumption about TCGdex
+// until the probe confirms it.
+export const TCGDEX_ENERGY_NORMAL = 'Normal'
+export const TCGDEX_ENERGY_SPECIAL = 'Special'
+
+// The constraints below mirror the artifact schema (src/cards/schema.ts), so a
+// bad response fails here (an 'invalid' source failure) instead of producing a
+// record that makes the whole artifact unloadable.
+const nonEmpty = z.string().min(1)
+const count = z.number().int().nonnegative()
+const cardCount = z.looseObject({ total: count, official: count })
 
 export const TcgdexSeries = z.looseObject({
-  id: z.string(),
+  id: nonEmpty,
   name: z.string(),
-  sets: z.array(z.looseObject({ id: z.string(), name: z.string(), cardCount })),
+  sets: z.array(z.looseObject({ id: nonEmpty, name: nonEmpty, cardCount })),
 })
 
 export const TcgdexSet = z.looseObject({
-  id: z.string(),
-  name: z.string(),
-  releaseDate: z.string(),
+  id: nonEmpty,
+  name: nonEmpty,
+  releaseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   serie: z.looseObject({ id: z.string(), name: z.string() }),
   abbreviation: z.looseObject({ official: z.string().optional() }).optional(),
   cardCount,
-  cards: z.array(z.looseObject({ id: z.string(), localId: z.string(), name: z.string() })),
+  cards: z.array(z.looseObject({ id: nonEmpty, localId: nonEmpty, name: z.string() })),
 })
 
 const attack = z.looseObject({
@@ -36,11 +46,11 @@ const ability = z.looseObject({ type: z.string(), name: z.string(), effect: z.st
 const typeValue = z.looseObject({ type: z.string(), value: z.string().optional() })
 
 export const TcgdexCard = z.looseObject({
-  id: z.string(),
-  localId: z.string(),
-  name: z.string(),
+  id: nonEmpty,
+  localId: nonEmpty,
+  name: nonEmpty,
   category: z.enum(['Pokemon', 'Trainer', 'Energy']),
-  hp: z.number().optional(),
+  hp: count.optional(),
   types: z.array(z.string()).optional(),
   stage: z.string().optional(),
   evolveFrom: z.string().optional(),
@@ -52,7 +62,7 @@ export const TcgdexCard = z.looseObject({
   energyType: z.string().optional(),
   weaknesses: z.array(typeValue).optional(),
   resistances: z.array(typeValue).optional(),
-  retreat: z.number().optional(),
+  retreat: count.optional(),
   regulationMark: z.string().optional(),
   legal: z
     .looseObject({ standard: z.boolean().optional(), expanded: z.boolean().optional() })

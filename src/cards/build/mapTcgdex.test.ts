@@ -84,6 +84,42 @@ describe('mapTcgdexCard', () => {
     expect(card.attacks[0]?.damage).toBe('30+')
   })
 
+  it('basic Energy with no mark is legal even when the source says standard false', () => {
+    const raw = TcgdexCard.parse({ ...basicEnergy, legal: { standard: false, expanded: false } })
+    const card = mapTcgdexCard(raw, mee, RETRIEVED_AT)
+    expect(card.regulationMark).toBeNull()
+    expect(card.legality).toEqual({ standard: 'legal', expanded: 'legal' })
+    expect(card.gaps).toEqual([])
+  })
+
+  it('basic Energy with no mark and standard true is legal', () => {
+    const raw = TcgdexCard.parse({ ...basicEnergy, legal: { standard: true } })
+    const card = mapTcgdexCard(raw, mee, RETRIEVED_AT)
+    expect(card.legality).toEqual({ standard: 'legal', expanded: 'legal' })
+    expect(card.gaps).toEqual([])
+  })
+
+  it('basic Energy without any source legality is still legal with no gaps', () => {
+    const raw = TcgdexCard.parse({ ...basicEnergy, legal: undefined })
+    const card = mapTcgdexCard(raw, mee, RETRIEVED_AT)
+    expect(card.legality).toEqual({ standard: 'legal', expanded: 'legal' })
+    expect(card.gaps).toEqual([])
+  })
+
+  it('a non-basic card with no mark and standard true is unknown, not legal', () => {
+    const raw = TcgdexCard.parse({ ...heracross, legal: { standard: true, expanded: true } })
+    const card = mapTcgdexCard(raw, dlr, RETRIEVED_AT)
+    expect(card.legality.standard).toBe('unknown')
+    expect(card.gaps).toEqual(['regulationMark', 'legality'])
+  })
+
+  it('a marked card with standard false is not_legal', () => {
+    const raw = TcgdexCard.parse({ ...pikachu, legal: { standard: false, expanded: true } })
+    const card = mapTcgdexCard(raw, ssp, RETRIEVED_AT)
+    expect(card.legality).toEqual({ standard: 'not_legal', expanded: 'legal' })
+    expect(card.gaps).toEqual([])
+  })
+
   it('absent source legality maps to unknown with a legality gap', () => {
     const raw = TcgdexCard.parse({ ...pikachu, legal: undefined })
     const card = mapTcgdexCard(raw, ssp, RETRIEVED_AT)
@@ -114,6 +150,15 @@ describe('mapTcgdexCard', () => {
 })
 
 describe('detectGaps', () => {
+  it('reports each of text, hp and retreat on its own', () => {
+    const pokemon = mapTcgdexCard(TcgdexCard.parse(pikachu), ssp, RETRIEVED_AT)
+    expect(detectGaps({ ...pokemon, attacks: [], abilities: [] })).toEqual(['text'])
+    expect(detectGaps({ ...pokemon, hp: null })).toEqual(['hp'])
+    expect(detectGaps({ ...pokemon, retreatCost: null })).toEqual(['retreat'])
+    const special = mapTcgdexCard(TcgdexCard.parse(enriching), ssp, RETRIEVED_AT)
+    expect(detectGaps({ ...special, rulesText: null })).toEqual(['text'])
+  })
+
   it('reports each gap in stable order', () => {
     const card = mapTcgdexCard(TcgdexCard.parse(jasmine), ssp, RETRIEVED_AT)
     expect(detectGaps(card)).toEqual([])
@@ -137,6 +182,28 @@ describe('mapTcgdexSet', () => {
     const noCode = Object.fromEntries(Object.entries(setMe03).filter(([name]) => name !== 'abbreviation'))
     expect(mapTcgdexSet(TcgdexSet.parse(noCode))).toBeNull()
     expect(mapTcgdexSet(TcgdexSet.parse({ ...setMe03, abbreviation: {} }))).toBeNull()
+  })
+})
+
+describe('TcgdexSet and TcgdexCard reject records the artifact would reject', () => {
+  const setCases: [string, Record<string, unknown>][] = [
+    ['releaseDate 2026-03', { releaseDate: '2026-03' }],
+    ['cardCount.total 12.5', { cardCount: { total: 12.5, official: 10 } }],
+    ['cardCount.official -1', { cardCount: { total: 12, official: -1 } }],
+    ['empty name', { name: '' }],
+  ]
+  it.each(setCases)('set with %s is invalid', (_label, patch) => {
+    expect(TcgdexSet.safeParse({ ...setMe03, ...patch }).success).toBe(false)
+  })
+
+  const cardCases: [string, Record<string, unknown>][] = [
+    ['empty localId', { localId: '' }],
+    ['empty name', { name: '' }],
+    ['hp 60.5', { hp: 60.5 }],
+    ['retreat -1', { retreat: -1 }],
+  ]
+  it.each(cardCases)('card with %s is invalid', (_label, patch) => {
+    expect(TcgdexCard.safeParse({ ...pikachu, ...patch }).success).toBe(false)
   })
 })
 

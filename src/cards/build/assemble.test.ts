@@ -53,6 +53,18 @@ describe('assembleArtifact', () => {
     expect(artifact.limitations.filter((l) => l.kind === 'key_collision')).toHaveLength(1)
   })
 
+  it('two records of one set with the same normalized number are a key_collision', () => {
+    const artifact = assembleArtifact({
+      ...baseInput(),
+      cards: [cardIn(por, 'A1', '2026-11-29T10:00:00.000Z'), cardIn(por, 'a1', '2026-11-29T10:00:00.000Z')],
+    })
+    expect(artifact.limitations).toContainEqual({
+      kind: 'key_collision',
+      key: 'POR|A1',
+      sourceIds: ['me03-A1', 'me03-a1'],
+    })
+  })
+
   it('source failures become limitations', () => {
     const artifact = assembleArtifact({
       ...baseInput(),
@@ -113,6 +125,22 @@ describe('assembleArtifact', () => {
     const b = assembleArtifact(reordered)
     expect(serializeArtifact(b)).toBe(serializeArtifact(a))
     expect(b.dataVersion).toBe(a.dataVersion)
+  })
+
+  it('dataVersion ignores retrievedAt', () => {
+    const a = assembleArtifact(baseInput())
+    const later = baseInput()
+    later.cards = later.cards.map((c) => ({ ...c, retrievedAt: '2027-01-01T00:00:00.000Z' }))
+    const b = assembleArtifact(later)
+    expect(b.generatedAt).not.toBe(a.generatedAt)
+    expect(b.dataVersion).toBe(a.dataVersion)
+  })
+
+  it('changing sourceUpdatedAt changes dataVersion', () => {
+    const a = assembleArtifact(baseInput())
+    const changed = baseInput()
+    changed.cards = changed.cards.map((c) => ({ ...c, sourceUpdatedAt: '2027-01-01T00:00:00+00:00' }))
+    expect(assembleArtifact(changed).dataVersion).not.toBe(a.dataVersion)
   })
 
   it('changing one attack text changes dataVersion', () => {

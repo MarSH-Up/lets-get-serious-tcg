@@ -39,6 +39,13 @@ describe('rulesId', () => {
     expect(rulesIdOf(print({ hp: 70 }))).not.toBe(base)
   })
 
+  it('weakness, resistance and retreat cost each change the rulesId', () => {
+    const base = rulesIdOf(print())
+    expect(rulesIdOf(print({ weaknesses: [{ type: 'Water', value: '×2' }] }))).not.toBe(base)
+    expect(rulesIdOf(print({ resistances: [{ type: 'Fighting', value: '-30' }] }))).not.toBe(base)
+    expect(rulesIdOf(print({ retreat: 2 }))).not.toBe(base)
+  })
+
   it('different attack cost or ability text gives a different rulesId', () => {
     const base = rulesIdOf(print())
     expect(

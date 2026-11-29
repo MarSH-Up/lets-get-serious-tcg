@@ -61,7 +61,7 @@ function collisionsOf(cards: CardRecord[]): ArtifactLimitation[] {
     byKey.set(card.key, [...(byKey.get(card.key) ?? []), card])
   }
   return [...byKey]
-    .filter(([, records]) => new Set(records.map((r) => r.sourceSetId)).size > 1)
+    .filter(([, records]) => records.length > 1)
     .sort(([a], [b]) => compare(a, b))
     .map(([key, records]) => ({
       kind: 'key_collision',
@@ -74,6 +74,13 @@ function failureLimitations(failures: SourceFailure[]): ArtifactLimitation[] {
   return [...failures]
     .sort((a, b) => compare(a.sourceId, b.sourceId) || compare(a.reason, b.reason))
     .map((f) => ({ kind: 'source_failure', sourceId: f.sourceId, key: f.key, reason: f.reason }))
+}
+
+// retrievedAt is bookkeeping, not content: re-fetching unchanged records must
+// not change the version. sourceUpdatedAt stays in because it is the source's.
+function contentHash(sets: CardSet[], cards: CardRecord[], limitations: ArtifactLimitation[]): string {
+  const content = cards.map((card) => ({ ...card, retrievedAt: undefined }))
+  return fnv1a64Hex(JSON.stringify([sets, content, limitations]))
 }
 
 export function assembleArtifact(input: AssembleInput): CardKnowledgeArtifact {
@@ -93,7 +100,7 @@ export function assembleArtifact(input: AssembleInput): CardKnowledgeArtifact {
   return {
     format: 'lgs-card-knowledge',
     schemaVersion: 1,
-    dataVersion: `tcgdex-${fnv1a64Hex(JSON.stringify([sets, cards, limitations]))}`,
+    dataVersion: `tcgdex-${contentHash(sets, cards, limitations)}`,
     generatedAt,
     source: TCGDEX_SOURCE,
     scope: input.scope,
