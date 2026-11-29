@@ -11,7 +11,24 @@ import { ensurePeriodSeed } from '@/meta/periods'
 import { isQueuePaused } from '@/meta/sync/jobs'
 import type { DiscoveryRun, MetaTournament, SyncJob } from '@/meta/types'
 import { NOW, held, playTournament, seedArchetypeMappings, tenStandings } from '@/meta/__fixtures__/metaRows'
+import { toast } from 'sonner'
 import { CoveragePanel } from './CoveragePanel'
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
+
+/** When set, the queue writes behind the panel's buttons reject (quota, blocked transaction). */
+const failing = vi.hoisted(() => ({ writes: false }))
+function guard<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+  return (...args) => (failing.writes ? Promise.reject(new Error('QuotaExceededError')) : fn(...args))
+}
+vi.mock('@/meta/sync/jobs', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/meta/sync/jobs')>()
+  return { ...actual, setQueuePaused: guard(actual.setQueuePaused), retryFailed: guard(actual.retryFailed) }
+})
+vi.mock('@/meta/sync/useMetaSync', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/meta/sync/useMetaSync')>()
+  return { ...actual, startDiscovery: guard(actual.startDiscovery) }
+})
 
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
@@ -33,6 +50,8 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.mocked(toast.error).mockClear()
+  failing.writes = false
 })
 
 function Harness() {
@@ -170,6 +189,28 @@ describe('CoveragePanel', () => {
     expect(await metaDb.officialImports.count()).toBe(1)
     expect(await metaDb.standings.count()).toBe(0)
     expect(await db.archetypes.count()).toBe(personal)
+  })
+
+  it('a failing pause, retry or clear says so instead of failing silently', async () => {
+    await metaDb.tournaments.bulkPut([A, B])
+    await metaDb.syncJobs.put(failedJob(B))
+    await metaDb.discoveryRuns.put(run({ finishedAt: new Date(NOW.getTime() - 60_000).toISOString(), error: 'HTTP 500' }))
+    renderPanel()
+    const panel = await screen.findByRole('dialog', { name: 'Coverage' })
+    await within(panel).findByRole('list', { name: 'Failed downloads' })
+    failing.writes = true
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Pause downloads' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not pause downloads'))
+    fireEvent.click(within(panel).getByRole('button', { name: 'Retry failed downloads' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not retry the failed downloads'))
+    fireEvent.click(within(panel).getByRole('button', { name: 'Retry discovery' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not start discovery'))
+    fireEvent.click(within(panel).getByRole('button', { name: 'Clear downloaded data' }))
+    fireEvent.click(within(within(panel).getByRole('alert')).getByRole('button', { name: 'Clear' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not clear downloaded data'))
+    expect(await metaDb.tournaments.count()).toBe(2)
+    expect(within(within(panel).getByRole('alert')).getByRole('button', { name: 'Clear' })).toBeTruthy()
   })
 
   it('ticks a clock while visible and stops it on unmount', async () => {

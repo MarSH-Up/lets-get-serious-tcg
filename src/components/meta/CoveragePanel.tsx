@@ -1,5 +1,6 @@
 import { useState, type JSX } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { metaDb } from '@/meta/db'
 import { clearDownloadedData, discoveryDays, useNow, utcToday, type FilteredMeta } from '@/meta/hooks'
@@ -69,6 +70,8 @@ function ClearData() {
     try {
       setCleared(await clearDownloadedData())
       setConfirming(false)
+    } catch {
+      toast.error('Could not clear downloaded data')
     } finally {
       setBusy(false)
     }
@@ -120,9 +123,17 @@ function CoverageBody({ meta }: { meta: FilteredMeta }) {
   const lastSuccess = budget.lastSuccessAt ? clockTime(Date.parse(budget.lastSuccessAt), now) : 'Never'
   const discoveryFailed = lastDiscovery !== null && lastDiscovery.finishedAt !== null && lastDiscovery.error !== null
 
-  async function retryDiscovery() {
+  function retryDiscovery() {
     const days = discoveryDays(meta.window, utcToday(Date.now()))
-    setDiscoveryRefused(!(await startDiscovery(days, new Date(), { force: true })))
+    startDiscovery(days, new Date(), { force: true })
+      .then(started => setDiscoveryRefused(!started))
+      .catch(() => toast.error('Could not start discovery'))
+  }
+  function retryFailedDownloads() {
+    retryFailed(Date.now()).catch(() => toast.error('Could not retry the failed downloads'))
+  }
+  function togglePaused() {
+    setQueuePaused(!paused).catch(() => toast.error(paused ? 'Could not resume downloads' : 'Could not pause downloads'))
   }
 
   return (
@@ -157,13 +168,13 @@ function CoverageBody({ meta }: { meta: FilteredMeta }) {
         <div className="grid gap-2">
           <h3 className="text-sm font-semibold">{plural(summary.failedJobs.length, 'failed download')}</h3>
           <FailedJobs jobs={summary.failedJobs} />
-          <Button variant="outline" className="min-h-11" onClick={() => void retryFailed(Date.now())}>
+          <Button variant="outline" className="min-h-11" onClick={retryFailedDownloads}>
             Retry failed downloads
           </Button>
         </div>
       )}
 
-      <Button className="min-h-11" onClick={() => void setQueuePaused(!paused)}>
+      <Button className="min-h-11" onClick={togglePaused}>
         {paused ? 'Resume downloads' : 'Pause downloads'}
       </Button>
       <ClearData />
