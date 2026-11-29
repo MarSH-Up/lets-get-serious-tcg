@@ -5,6 +5,7 @@ import tournamentsFixture from '../../providers/__fixtures__/tournaments.json'
 import detailsFixture from '../../providers/__fixtures__/details.json'
 import standingsFixture from '../../providers/__fixtures__/standings.json'
 import pairingsFixture from '../../providers/__fixtures__/pairings.json'
+import noDecklistsFixture from '../../providers/__fixtures__/standings-no-decklists.json'
 import { InvalidPayloadError, ProviderHttpError, createLimitlessPlayProvider } from '../../providers/limitlessPlay'
 import { metaDb } from '../db'
 import type { DiscoveryRun, MetaTournament, SyncJob } from '../types'
@@ -386,6 +387,19 @@ describe('sync job handlers', () => {
       expect(row?.granularity).toEqual(expect.arrayContaining(['tournamentMetadata', 'standings', 'decklists']))
       expect(await db.archetypeMappings.count()).toBe(8)
       expect(await metaDb.externalArchetypes.count()).toBe(8)
+    })
+
+    it('standings of an event without decklists store unclassified entries and complete', async () => {
+      await metaDb.tournaments.put(knownTournament())
+      await runJob(await job(tournamentSpec('standings')), setup({ standings: noDecklistsFixture }).deps)
+
+      expect(await metaDb.standings.where('tournamentId').equals(TID).count()).toBe(3)
+      expect(await metaDb.decklists.where('tournamentId').equals(TID).count()).toBe(0)
+      expect(await metaDb.standings.get(`${TID}:player-03`)).toMatchObject({ archetype: null, placing: null, dropRound: 7 })
+      expect(await metaDb.standings.get(`${TID}:player-02`)).toMatchObject({ archetype: { externalId: 'ext-alpha' } })
+      const row = await metaDb.tournaments.get(TID)
+      expect(row?.granularity).toContain('standings')
+      expect(row?.granularity).not.toContain('decklists')
     })
 
     it('re-downloaded standings replace previous rows', async () => {

@@ -58,8 +58,9 @@ const LpStanding = z.object({
   placing: z.number().nullable(),
   record: z.object({ wins: z.number(), losses: z.number(), ties: z.number() }),
   drop: z.number().nullable().optional(),
+  /** `{}` on events without decklists: every field can be missing. */
   deck: z
-    .object({ id: z.string(), name: z.string(), icons: z.array(z.string()) })
+    .object({ id: z.string().optional(), name: z.string().optional(), icons: z.array(z.string()).optional() })
     .nullable()
     .optional(),
   decklist: z
@@ -139,9 +140,10 @@ export function toTournamentDetails(raw: LpDetailsRow, ctx: MapContext): Tournam
   }
 }
 
+/** A deck without an id (`{}` when the event has no decklists) is an unclassified entry. */
 function toArchetype(deck: LpStandingRow['deck']): ExternalArchetype | null {
-  if (!deck) return null
-  return { provider: PROVIDER, externalId: deck.id, name: deck.name, icons: deck.icons }
+  if (!deck?.id) return null
+  return { provider: PROVIDER, externalId: deck.id, name: deck.name ?? deck.id, icons: deck.icons ?? [] }
 }
 
 function toDecklist(decklist: LpStandingRow['decklist']): DecklistEntry[] | null {

@@ -1,0 +1,30 @@
+[
+  {
+    "player": "player-01",
+    "name": "player-01",
+    "country": "US",
+    "placing": 1,
+    "record": { "wins": 4, "losses": 0, "ties": 0 },
+    "drop": null,
+    "deck": {},
+    "decklist": null
+  },
+  {
+    "player": "player-02",
+    "name": "player-02",
+    "country": "US",
+    "placing": 2,
+    "record": { "wins": 3, "losses": 1, "ties": 0 },
+    "drop": null,
+    "deck": { "id": "ext-alpha", "name": "Alpha Control", "icons": ["alpha", "beta"] }
+  },
+  {
+    "player": "player-03",
+    "name": "player-03",
+    "country": "CA",
+    "placing": null,
+    "record": { "wins": 1, "losses": 2, "ties": 0 },
+    "drop": 7,
+    "deck": {}
+  }
+]
