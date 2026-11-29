@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { MatchSeries, Suspicion } from '@/utils/series'
+import { suspicionReasons, type MatchSeries } from '@/utils/series'
 import type { MatchLog, MatchResult, SeriesEnd } from '@/types'
 
 const T = {
@@ -32,14 +32,6 @@ const END_TAGS: Partial<Record<SeriesEnd, string>> = {
   concession: 'Concession',
   administrative: 'Admin',
   intentional_draw: 'ID',
-}
-
-const SUSPICION_REASONS: Record<Suspicion, string> = {
-  bo3_undecided: 'Best of 3 without a winner',
-  game_number_gap: 'A game number is missing',
-  game_number_duplicate: 'Two games share a number',
-  mixed_context: 'Games disagree on session, opponent or deck version',
-  row_games_mismatch: 'The games do not match how this match ended, so it is left out of your stats. Delete it if it should not be here',
 }
 
 /** Row actions stay at least 40 px tall so they are easy to hit on a phone. */
@@ -112,7 +104,7 @@ export function SeriesEntry({
   const canCorrect = onCorrect !== undefined && series.status === 'legacy_assumed_finalized' && !noGames
   // A verified match cannot be corrected; when its games disagree with it, deleting is the way out.
   const canDeleteInline = !canCorrect && series.suspicious.includes('row_games_mismatch')
-  const reasons = series.suspicious.map(k => SUSPICION_REASONS[k]).join('. ')
+  const reasons = suspicionReasons(series)
   const time = new Date(series.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
   function primaryAction() {
@@ -153,7 +145,7 @@ export function SeriesEntry({
           <div style={{ fontSize: 14, fontWeight: 600, color: T.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {series.context.opponentDeck}
           </div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 2, fontFamily: T.mono, fontSize: 10, color: T.ink3, letterSpacing: '0.06em' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', minWidth: 0, columnGap: 8, rowGap: 4, marginTop: 2, fontFamily: T.mono, fontSize: 10, color: T.ink3, letterSpacing: '0.06em' }}>
             {series.context.roundNumber != null && <span>R{String(series.context.roundNumber).padStart(2, '0')}</span>}
             <span>{series.context.myDeck}{series.context.myDeckVersion ? ` ${series.context.myDeckVersion}` : ''}</span>
             {!multiGame && lead && <span>{lead.firstOrSecond === 'first' ? '1ST' : '2ND'} · SETUP {lead.setupQuality}</span>}
@@ -165,7 +157,7 @@ export function SeriesEntry({
             )}
           </div>
           {reasons && (
-            <div style={{ marginTop: 4, fontSize: 12, lineHeight: 1.35, color: T.loss }}>{reasons}.</div>
+            <div style={{ marginTop: 4, fontSize: 12, lineHeight: 1.35, color: T.loss }}>{reasons}</div>
           )}
         </div>
 
@@ -181,7 +173,7 @@ export function SeriesEntry({
           <button
             type="button"
             onClick={e => { e.stopPropagation(); onCorrect?.() }}
-            style={{ fontSize: 12, fontWeight: 600, color: T.loss, background: 'none', border: `1px solid ${T.loss}55`, borderRadius: 8, padding: '3px 10px', cursor: 'pointer', flexShrink: 0 }}
+            style={{ ...ACTION_BUTTON, color: T.loss, border: `1px solid ${T.loss}55` }}
           >
             Fix
           </button>

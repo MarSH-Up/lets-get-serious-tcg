@@ -403,7 +403,7 @@ export default function Stats() {
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
         <button type="button" onClick={() => navigate(-1)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px 0', color: T.ink3, fontSize: 13, fontFamily: 'inherit' }}>← Back</button>
         <h1 style={{ fontSize: 20, fontWeight: 600, letterSpacing: '-0.02em', margin: 0, color: T.ink, flex: 1 }}>Stats</h1>
-        <span style={{ fontSize: 12, color: T.ink3, fontFamily: T.mono }}>{total} games</span>
+        <span style={{ fontSize: 12, color: T.ink3, fontFamily: T.mono }}>{seriesTotal} matches · {total} games</span>
       </div>
       <FirstSecond />
       <SetupQuality />

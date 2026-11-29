@@ -31,7 +31,7 @@ const RESULT_LABEL: Record<MatchResult, string> = { win: 'Win', loss: 'Loss', ti
 
 function optionStyle(active: boolean): React.CSSProperties {
   return {
-    padding: '9px 12px', borderRadius: 8, cursor: 'pointer', fontSize: 13, fontWeight: 500,
+    minHeight: 40, padding: '11px 14px', borderRadius: 8, cursor: 'pointer', fontSize: 13, fontWeight: 500,
     background: active ? '#EFEBE3' : '#FFFFFF',
     color: active ? '#1A1814' : '#5A554C',
     border: `${active ? 1.5 : 1}px solid ${active ? '#1A1814' : 'rgba(20,18,14,0.08)'}`,

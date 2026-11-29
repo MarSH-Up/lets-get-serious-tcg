@@ -32,6 +32,19 @@ export interface MatchSeries extends SeriesRecord {
   suspicious: Suspicion[]
 }
 
+const SUSPICION_REASONS: Record<Suspicion, string> = {
+  bo3_undecided: 'Best of 3 without a winner',
+  game_number_gap: 'A game number is missing',
+  game_number_duplicate: 'Two games share a number',
+  mixed_context: 'Games disagree on session, opponent or deck version',
+  row_games_mismatch: 'The games do not match how this match ended, so it is left out of your stats. Delete it if it should not be here',
+}
+
+/** Why a series is flagged, one sentence per reason, shown as visible text on every layout. */
+export function suspicionReasons(series: Pick<MatchSeries, 'suspicious'>): string {
+  return series.suspicious.map(k => `${SUSPICION_REASONS[k]}.`).join(' ')
+}
+
 /** A series is won when it took more games than it dropped, regardless of BO1 or BO3. */
 export function seriesRecord(games: MatchLog[]): SeriesRecord {
   const wins = games.filter(g => g.result === 'win').length

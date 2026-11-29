@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
-import type { MatchSeries } from '@/utils/series'
+import { suspicionReasons, type MatchSeries } from '@/utils/series'
 import type { MatchResult, SeriesEnd } from '@/types'
 
 export interface LegacyFix {
@@ -85,10 +85,14 @@ function CorrectionForm({
         </DialogDescription>
       </DialogHeader>
 
+      {series.suspicious.length > 0 && (
+        <p className="text-sm text-destructive">{suspicionReasons(series)}</p>
+      )}
+
       <fieldset className="grid gap-2">
         <legend className="mb-1 text-xs text-muted-foreground">How did it end?</legend>
         {ENDS.map(option => (
-          <Label key={option.value}>
+          <Label key={option.value} className="min-h-10 py-2">
             <input
               type="radio"
               name="series-end"
@@ -104,7 +108,7 @@ function CorrectionForm({
         <fieldset className="grid gap-2">
           <legend className="mb-1 text-xs text-muted-foreground">Result</legend>
           {choices.map(option => (
-            <Label key={option.value}>
+            <Label key={option.value} className="min-h-10 py-2">
               <input
                 type="radio"
                 name="series-result"
@@ -121,7 +125,7 @@ function CorrectionForm({
         <fieldset className="grid gap-2">
           <legend className="mb-1 text-xs text-muted-foreground">Delete games that do not belong here (optional)</legend>
           {series.games.map((g, i) => (
-            <Label key={g.id}>
+            <Label key={g.id} className="min-h-10 py-2">
               <input type="checkbox" checked={removed.includes(g.id)} onChange={() => toggleGame(g.id)} />
               {`Remove game ${g.gameNumber ?? i + 1} (${letter(g.result)})`}
             </Label>
@@ -154,7 +158,7 @@ export function SeriesCorrectionDialog({
 }) {
   return (
     <Dialog open={series !== null} onOpenChange={open => { if (!open) onClose() }}>
-      <DialogContent>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
         {series && <CorrectionForm key={series.seriesId} series={series} onClose={onClose} onConfirm={onConfirm} />}
       </DialogContent>
     </Dialog>

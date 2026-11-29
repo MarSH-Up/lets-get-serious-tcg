@@ -94,7 +94,7 @@ function DeckVersionStats({ deckCards, series }: { deckCards: DeckCard[]; series
         {/* Phase 4: Observed performance */}
         <div style={{ background: '#FAF8F3', borderRadius: 8, padding: '10px 12px', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
           <div>
-            <div style={{ fontSize: 10, color: '#8C857A', marginBottom: 2 }}>Win rate</div>
+            <div style={{ fontSize: 12, color: '#8C857A', marginBottom: 2 }}>Win rate</div>
             {estimate === null ? (
               <div style={{ fontSize: 12, color: '#8C857A' }}>No data</div>
             ) : (
@@ -102,33 +102,33 @@ function DeckVersionStats({ deckCards, series }: { deckCards: DeckCard[]; series
                 <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: estimate.rate >= 0.5 ? '#2F7D5C' : '#C2553B' }}>
                   {`${Math.round(estimate.rate * 100)}%`}
                 </div>
-                <div style={{ fontSize: 10, color: '#8C857A', fontFamily: "'JetBrains Mono',monospace" }}>
+                <div style={{ fontSize: 12, color: '#8C857A', fontFamily: "'JetBrains Mono',monospace" }}>
                   {record.wins}–{record.losses}{record.ties > 0 ? `–${record.ties}` : ''}
                 </div>
-                <div style={{ fontSize: 10, color: '#8C857A' }}>{plural(record.n, 'match', 'matches')}</div>
+                <div style={{ fontSize: 12, color: '#8C857A' }}>{plural(record.n, 'match', 'matches')}</div>
                 {ties !== null && record.ties > 0 && (
-                  <div style={{ fontSize: 10, color: '#8C857A' }}>{`${Math.round(ties * 100)}% ties`}</div>
+                  <div style={{ fontSize: 12, color: '#8C857A' }}>{`${Math.round(ties * 100)}% ties`}</div>
                 )}
               </>
             )}
           </div>
           {avgSetup !== null && (
             <div>
-              <div style={{ fontSize: 10, color: '#8C857A', marginBottom: 2 }}>Avg setup</div>
+              <div style={{ fontSize: 12, color: '#8C857A', marginBottom: 2 }}>Avg setup</div>
               <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: '#1A1814' }}>{avgSetup.toFixed(1)} / 5</div>
-              <div style={{ fontSize: 10, color: '#8C857A' }}>over {assessments.length} {assessmentUnit}</div>
+              <div style={{ fontSize: 12, color: '#8C857A' }}>over {assessments.length} {assessmentUnit}</div>
             </div>
           )}
           {bricks > 0 && (
             <div>
-              <div style={{ fontSize: 10, color: '#8C857A', marginBottom: 2 }}>Brick rate</div>
+              <div style={{ fontSize: 12, color: '#8C857A', marginBottom: 2 }}>Brick rate</div>
               <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: '#C2553B' }}>{Math.round((bricks / assessments.length) * 100)}%</div>
-              <div style={{ fontSize: 10, color: '#8C857A' }}>{bricks} {assessmentUnit}</div>
+              <div style={{ fontSize: 12, color: '#8C857A' }}>{bricks} {assessmentUnit}</div>
             </div>
           )}
         </div>
-        {notFinished && <div style={{ fontSize: 10, color: '#8C857A' }}>{notFinished}</div>}
-        {attention && <div style={{ fontSize: 10, color: '#C2553B' }}>{attention}</div>}
+        {notFinished && <div style={{ fontSize: 12, color: '#8C857A' }}>{notFinished}</div>}
+        {attention && <div style={{ fontSize: 12, color: '#C2553B' }}>{attention}</div>}
 
         {/* Phase 3: Theoretical stats */}
         {a.hasRoles && (

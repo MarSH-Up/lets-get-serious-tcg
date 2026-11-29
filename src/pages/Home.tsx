@@ -419,6 +419,7 @@ export default function Home() {
 
   // ── Mobile: no active session ──────────────────────────────────────────────
   if (!activeSession) {
+    const deckPerf = deckPerformance(allFinal, decks)
     return (
       <div className="relative min-h-svh flex flex-col items-center justify-center bg-background px-6 gap-6">
         <button
@@ -487,6 +488,24 @@ export default function Home() {
             Settings
           </button>
         </div>
+
+        {deckPerf.length > 0 && (
+          <section className="w-full max-w-xs rounded-2xl border border-border bg-card px-4 py-3">
+            <h2 className="text-sm font-semibold text-foreground mb-1">Deck performance</h2>
+            {deckPerf.map(d => (
+              <div key={d.key} className="flex items-center gap-2.5 py-2 border-t border-border/50 first-of-type:border-t-0">
+                {d.pokemon && <ArchetypeSprite icons={d.pokemon} name={d.name} size={22} />}
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-medium text-foreground truncate">{d.name}</div>
+                  <div className="text-xs text-muted-foreground" style={{ fontFamily: T.mono }}>{d.w}–{d.l}{d.t > 0 ? `–${d.t}` : ''} · {d.total} matches</div>
+                </div>
+                <span style={{ fontFamily: T.mono, fontSize: 12, fontWeight: 700, color: d.wr >= 60 ? T.win : d.wr >= 45 ? T.ink2 : T.loss }}>{d.wr}%</span>
+              </div>
+            ))}
+            {notFinishedNote && <p className="text-xs text-muted-foreground mt-2">{notFinishedNote}</p>}
+            {attentionNote && <p className="text-xs text-destructive mt-1">{attentionNote}</p>}
+          </section>
+        )}
 
         <InfoDialog open={infoOpen} onOpenChange={setInfoOpen} />
       </div>
