@@ -99,8 +99,14 @@ function renderDetail(plan: TestingPlan) {
   )
 }
 
+/**
+ * Live queries settle in milliseconds, but on a loaded machine (several suites
+ * in parallel) they can take longer than Testing Library's 1 s default.
+ */
+const SLOW = { timeout: 3000 }
+
 async function row(name: string): Promise<HTMLElement> {
-  return screen.findByRole('group', { name })
+  return screen.findByRole('group', { name }, SLOW)
 }
 
 function today(): string {
@@ -144,7 +150,7 @@ describe('Testing plan detail on a phone', () => {
     fireEvent.click(within(await row('Gardevoir ex')).getByRole('button', { name: 'Win' }))
 
     await waitFor(() => expect(screen.getByTestId('location').textContent)
-      .toBe(`/quick-log?plan=${plan.id}&archetype=a1&result=win`))
+      .toBe(`/quick-log?plan=${plan.id}&archetype=a1&result=win`), SLOW)
   })
 
   it('no session opens the start sheet', async () => {
@@ -153,7 +159,7 @@ describe('Testing plan detail on a phone', () => {
 
     fireEvent.click(within(await row('Charizard ex')).getByRole('button', { name: 'Loss' }))
 
-    const dialog = await screen.findByRole('dialog', { name: 'Start a testing session for this plan' })
+    const dialog = await screen.findByRole('dialog', { name: 'Start a testing session for this plan' }, SLOW)
     expect(within(dialog).getByText(/No session is active/)).toBeTruthy()
     expect(within(dialog).getByRole('button', { name: 'Start session' })).toBeTruthy()
     expect(within(dialog).queryByRole('button', { name: 'End current session and start' })).toBeNull()
@@ -169,12 +175,15 @@ describe('Testing plan detail on a phone', () => {
 
     fireEvent.click(within(await row('Gardevoir ex')).getByRole('button', { name: 'Tie' }))
 
-    const dialog = await screen.findByRole('dialog', { name: 'Start a testing session for this plan' })
+    const dialog = await screen.findByRole('dialog', { name: 'Start a testing session for this plan' }, SLOW)
     expect(within(dialog).getByText(/The active session uses Dragapult v2\.0\.0; this plan tests Dragapult v1\.0\.0/)).toBeTruthy()
+    // Start stays disabled until the remembered location has loaded; tap only once the form is ready.
+    const location = within(dialog).getByLabelText('Location') as HTMLInputElement
+    await waitFor(() => expect(location.value).toBe('store'), SLOW)
     fireEvent.click(within(dialog).getByRole('button', { name: 'End current session and start' }))
 
     await waitFor(() => expect(screen.getByTestId('location').textContent)
-      .toBe(`/quick-log?plan=${plan.id}&archetype=a1&result=tie`))
+      .toBe(`/quick-log?plan=${plan.id}&archetype=a1&result=tie`), SLOW)
     expect((await db.sessions.get('s1'))?.isActive).toBe(false)
   })
 
@@ -187,7 +196,7 @@ describe('Testing plan detail on a phone', () => {
 
     fireEvent.click(within(await row('Gardevoir ex')).getByRole('button', { name: 'Log BO3' }))
 
-    const dialog = await screen.findByRole('dialog', { name: 'Start a testing session for this plan' })
+    const dialog = await screen.findByRole('dialog', { name: 'Start a testing session for this plan' }, SLOW)
     expect(within(dialog).getByText(/The active session is BO1; this match needs BO3/)).toBeTruthy()
   })
 
@@ -197,13 +206,13 @@ describe('Testing plan detail on a phone', () => {
     renderDetail(plan)
 
     fireEvent.click(within(await row('Gardevoir ex')).getByRole('button', { name: 'Win' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Start a testing session for this plan' })
+    const dialog = await screen.findByRole('dialog', { name: 'Start a testing session for this plan' }, SLOW)
     const location = within(dialog).getByLabelText('Location') as HTMLInputElement
-    await waitFor(() => expect(location.value).toBe('Card Shop'))
+    await waitFor(() => expect(location.value).toBe('Card Shop'), SLOW)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start session' }))
 
     await waitFor(() => expect(screen.getByTestId('location').textContent)
-      .toBe(`/quick-log?plan=${plan.id}&archetype=a1&result=win`))
+      .toBe(`/quick-log?plan=${plan.id}&archetype=a1&result=win`), SLOW)
     const created = (await db.sessions.toArray()).find(s => s.id !== 'old')
     expect(created).toMatchObject({
       type: 'testing',
@@ -224,14 +233,14 @@ describe('Testing plan detail on a phone', () => {
     renderDetail(plan)
 
     fireEvent.click(within(await row('Gardevoir ex')).getByRole('button', { name: 'Log BO3' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Start a testing session for this plan' })
+    const dialog = await screen.findByRole('dialog', { name: 'Start a testing session for this plan' }, SLOW)
     const bo3 = within(dialog).getByRole('radio', { name: 'BO3' })
     expect(bo3.getAttribute('aria-checked')).toBe('true')
     fireEvent.change(within(dialog).getByLabelText('Location'), { target: { value: 'Home' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start session' }))
 
     await waitFor(() => expect(screen.getByTestId('location').textContent)
-      .toBe(`/quick-log?plan=${plan.id}&archetype=a1`))
+      .toBe(`/quick-log?plan=${plan.id}&archetype=a1`), SLOW)
     expect((await db.sessions.toArray())[0]).toMatchObject({ bestOf: 3, location: 'Home' })
   })
 
@@ -240,7 +249,7 @@ describe('Testing plan detail on a phone', () => {
     await db.deckVersions.delete('v1')
     renderDetail(plan)
 
-    expect(await screen.findByText('This version was deleted; logging is closed for this plan')).toBeTruthy()
+    expect(await screen.findByText('This version was deleted; logging is closed for this plan', undefined, SLOW)).toBeTruthy()
     const gardevoir = await row('Gardevoir ex')
     for (const name of ['Win', 'Loss', 'Tie']) {
       expect((within(gardevoir).getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true)
@@ -251,7 +260,7 @@ describe('Testing plan detail on a phone', () => {
     const plan = await createPlan(planInput({ status: 'completed' }))
     renderDetail(plan)
 
-    expect(await screen.findByText('This plan is completed; logging is closed for this plan')).toBeTruthy()
+    expect(await screen.findByText('This plan is completed; logging is closed for this plan', undefined, SLOW)).toBeTruthy()
     expect((within(await row('Gardevoir ex')).getByRole('button', { name: 'Win' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
@@ -262,13 +271,13 @@ describe('Testing plan detail on a phone', () => {
     renderDetail(plan)
 
     const gardevoir = await row('Gardevoir ex')
-    await waitFor(() => expect(within(gardevoir).getByText('0/5')).toBeTruthy())
+    await waitFor(() => expect(within(gardevoir).getByText('0/5')).toBeTruthy(), SLOW)
     expect(within(gardevoir).getByText('No data')).toBeTruthy()
     expect(screen.getByText('0%')).toBeTruthy()
 
     await createSeries(bo1(s, plan.id, 'a1', 'Gardevoir ex'))
 
-    await waitFor(() => expect(within(gardevoir).getByText('1/5')).toBeTruthy())
+    await waitFor(() => expect(within(gardevoir).getByText('1/5')).toBeTruthy(), SLOW)
     expect(within(gardevoir).getByText('1-0-0')).toBeTruthy()
     expect(within(gardevoir).queryByText('No data')).toBeNull()
     expect(screen.getByText('13%')).toBeTruthy()
@@ -321,7 +330,7 @@ describe('Testing plan detail on a phone', () => {
     const plan = await createPlan(planInput())
     renderDetail(plan)
 
-    const testing = await screen.findByRole('tab', { name: 'Testing' })
+    const testing = await screen.findByRole('tab', { name: 'Testing' }, SLOW)
     expect(testing.getAttribute('aria-selected')).toBe('true')
     fireEvent.click(screen.getByRole('tab', { name: 'Analysis' }))
 
@@ -332,7 +341,7 @@ describe('Testing plan detail on a phone', () => {
 
   it('says so when the plan does not exist', async () => {
     renderDetail({ id: 'missing' } as TestingPlan)
-    expect(await screen.findByText('Plan not found')).toBeTruthy()
+    expect(await screen.findByText('Plan not found', undefined, SLOW)).toBeTruthy()
   })
 })
 

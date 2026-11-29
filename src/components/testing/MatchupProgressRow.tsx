@@ -1,5 +1,6 @@
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { BentoTile } from '@/components/bento'
+import { SegmentedResultBar } from '@/components/testing/SegmentedResultBar'
 import { cn } from '@/lib/utils'
 import { formatWinRate, type WinRateEstimate } from '@/utils/wilson'
 import type { MatchRecord } from '@/stats/matchStats'
@@ -34,23 +35,9 @@ function plural(n: number, word: string, many = `${word}s`): string {
   return `${n} ${n === 1 ? word : many}`
 }
 
-/**
- * Wins, losses and ties as segments of the target (or of the matches played
- * when there are more). Local stand-in for the shared SegmentedResultBar,
- * which is not on this branch.
- */
-function ResultBar({ record, target }: { record: MatchRecord; target?: number }) {
-  const total = Math.max(target ?? 0, record.n, 1)
-  const pct = (n: number) => `${(n / total) * 100}%`
-  const label = `${plural(record.wins, 'win')}, ${plural(record.losses, 'loss', 'losses')}, ${plural(record.ties, 'tie')}`
+function barLabel(record: MatchRecord, target?: number): string {
+  return `${plural(record.wins, 'win')}, ${plural(record.losses, 'loss', 'losses')}, ${plural(record.ties, 'tie')}`
     + (target !== undefined ? ` of ${target}` : '')
-  return (
-    <div role="img" aria-label={label} className="flex h-2 w-full overflow-hidden rounded-full bg-muted">
-      <span className="h-full bg-lgs-win" style={{ width: pct(record.wins) }} />
-      <span className="h-full bg-lgs-loss" style={{ width: pct(record.losses) }} />
-      <span className="h-full bg-lgs-tie" style={{ width: pct(record.ties) }} />
-    </div>
-  )
 }
 
 /**
@@ -74,7 +61,7 @@ export function MatchupProgressRow({ name, icons, record, winRate, target, bo1, 
           <span className="font-mono tabular-nums text-foreground">{`${record.wins}-${record.losses}-${record.ties}`}</span>
           <span>{winRate ? formatWinRate(winRate) : 'No data'}</span>
         </div>
-        <ResultBar record={record} target={target} />
+        <SegmentedResultBar wins={record.wins} losses={record.losses} ties={record.ties} total={target} label={barLabel(record, target)} />
         {hasActions && (
           <div className="grid grid-cols-3 gap-2">
             {bo1 && RESULTS.map(r => (
