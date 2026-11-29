@@ -11,7 +11,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 const context = {
   sessionId: 's1', sessionDate: '2026-08-18', sessionType: 'league' as const, location: 'store',
-  myDeck: 'Dragapult', myDeckVersion: 'v1.0.0', bestOf: 1,
+  myDeck: 'Dragapult', myDeckVersion: 'v1.0.0', bestOf: 1 as const,
   opponentDeck: 'Gardevoir ex', opponentDeckConfidence: 'certain' as const, primaryCause: '',
 }
 
