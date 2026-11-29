@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid'
 import { db } from './database'
 import { contextFromGame, gamesDecideMatch, inPlayOrder } from '../utils/series'
+import { checkPlanCompatibility, type Incompatibility } from './testingPlanRepo'
 import type {
   AssessmentScope,
   BrickLevel,
@@ -35,6 +36,8 @@ export interface NewSeriesInput {
   assessmentScope?: AssessmentScope
   /** May be empty only for concession, administrative and intentional_draw. */
   games: NewGame[]
+  /** Explicit plan for this series; it must accept the series (spec 6.8). */
+  testingPlanId?: string
 }
 
 export const GAME_EDITABLE = ['result', 'firstOrSecond', 'gameNumber', 'setupQuality', 'brickLevel', 'pilotScore',
@@ -90,6 +93,12 @@ const SETUP_VALUES: readonly SetupQuality[] = [1, 2, 3, 4, 5]
 const BRICK_VALUES: readonly BrickLevel[] = ['none', 'mild', 'moderate', 'heavy']
 const LEGACY_FIX_KEYS = ['end', 'resultOverride', 'removeGameIds'] as const
 const PLAN_PATCH_KEYS = ['testingPlanId', 'addedToPlanAt'] as const
+const INCOMPATIBILITY_MESSAGES: Record<Incompatibility, string> = {
+  version_mismatch: 'This match was played with another deck version than the plan tests',
+  format_mismatch: 'This plan does not take matches of this format',
+  plan_not_active: 'This plan no longer takes new matches',
+  unknown_version: 'This match has no recorded deck version, so it cannot join a plan',
+}
 
 let makeId: () => string = () => uuidv4()
 
@@ -197,6 +206,21 @@ async function readSeries(seriesId: string): Promise<SeriesSnapshot> {
   return { seriesId, row: row ?? null, games }
 }
 
+/** Refuses, inside the caller's transaction, a plan that would not accept the series. */
+async function assertPlanAccepts(planId: string, series: Parameters<typeof checkPlanCompatibility>[1]): Promise<void> {
+  const plan = await db.testingPlans.get(planId)
+  if (!plan) throw new SeriesValidationError('The testing plan no longer exists')
+  const problem = checkPlanCompatibility(plan, series)
+  if (problem) throw new SeriesValidationError(INCOMPATIBILITY_MESSAGES[problem])
+}
+
+/** The row is the authority; a legacy series counts only when all its games agree. */
+function seriesVersionId(snapshot: SeriesSnapshot): string | undefined {
+  if (snapshot.row) return snapshot.row.myDeckVersionId
+  const versions = new Set(snapshot.games.map(g => g.myDeckVersionId).filter((v): v is string => v !== undefined))
+  return versions.size === 1 ? [...versions][0] : undefined
+}
+
 function sameSnapshot(a: SeriesSnapshot, b: SeriesSnapshot): boolean {
   return a.seriesId === b.seriesId && deepEqual(a.row, b.row) && deepEqual(a.games, b.games)
 }
@@ -230,7 +254,7 @@ function legacyRowBase(seriesId: string, games: MatchLog[]): Omit<SeriesRow, 've
 }
 
 export async function createSeries(input: NewSeriesInput): Promise<{ row: SeriesRow; games: MatchLog[] }> {
-  return db.transaction('rw', [db.sessions, db.series, db.matchLogs], async () => {
+  return db.transaction('rw', [db.sessions, db.series, db.matchLogs, db.testingPlans], async () => {
     const session = await db.sessions.get(input.session.id)
     if (!session) throw new SeriesValidationError('The session no longer exists')
     if (input.version.deckId !== input.deck.id) throw new SeriesValidationError('The version belongs to another deck')
@@ -241,6 +265,13 @@ export async function createSeries(input: NewSeriesInput): Promise<{ row: Series
 
     const bestOf = input.bestOf ?? session.bestOf ?? 1
     validateOutcome(input.end, input.resultOverride, bestOf, input.games.map(g => g.result))
+    if (input.testingPlanId !== undefined) {
+      await assertPlanAccepts(input.testingPlanId, {
+        myDeckVersionId: input.version.id,
+        bestOf,
+        gameCount: input.games.length,
+      })
+    }
 
     const createdAt = now()
     const id = makeId()
@@ -265,6 +296,7 @@ export async function createSeries(input: NewSeriesInput): Promise<{ row: Series
       end: input.end,
       resultOverride: input.resultOverride,
       assessmentScope: input.assessmentScope,
+      testingPlanId: input.testingPlanId,
       context: compact({ ...level, ...identity }),
       createdAt,
       updatedAt: createdAt,
@@ -431,6 +463,38 @@ export async function materializeLegacyRow(
     })
     await db.series.add(row)
     await linkGamesToRow(seriesId, before.games)
+    return { before, after: await readSeries(seriesId) }
+  })
+}
+
+/**
+ * Explicitly adds a whole series to a plan, or removes it with `null`. A legacy
+ * series without a row gets a legacy_assumed row, so it stays
+ * legacy_assumed_finalized. Pass the result to `undo` to revert.
+ */
+export async function setSeriesPlan(seriesId: string, planId: string | null): Promise<Mutation> {
+  return db.transaction('rw', [db.testingPlans, db.series, db.matchLogs], async () => {
+    const before = await readSeries(seriesId)
+    if (!before.row && before.games.length === 0) throw new SeriesValidationError('Match not found')
+    const unchanged = planId === null ? !before.row?.testingPlanId : before.row?.testingPlanId === planId
+    if (unchanged) return { before, after: before }
+
+    const at = now()
+    if (planId === null) {
+      if (before.row) {
+        await db.series.put(compact({ ...before.row, testingPlanId: undefined, addedToPlanAt: undefined, updatedAt: at }))
+      }
+      return { before, after: await readSeries(seriesId) }
+    }
+
+    const lead = [...before.games].sort(inPlayOrder)[0]
+    await assertPlanAccepts(planId, {
+      myDeckVersionId: seriesVersionId(before),
+      bestOf: before.row ? before.row.bestOf : lead?.bestOf,
+      gameCount: before.games.length,
+    })
+    if (!before.row) return materializeLegacyRow(seriesId, { testingPlanId: planId, addedToPlanAt: at })
+    await db.series.put({ ...before.row, testingPlanId: planId, addedToPlanAt: at, updatedAt: at })
     return { before, after: await readSeries(seriesId) }
   })
 }
