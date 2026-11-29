@@ -6,16 +6,18 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 import { useActiveSession } from '@/store/useActiveSession'
-import { useMatches } from '@/hooks/useMatches'
 import { useArchetypes } from '@/hooks/useArchetypes'
+import { createSeries, SeriesValidationError, type NewGame } from '@/db/seriesRepo'
+import { endTakesOverride, gamesDecideMatch } from '@/utils/series'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { OpponentDeckField } from '@/components/OpponentDeckField'
+import { SeriesEndField, type ChosenEnd } from '@/components/SeriesEndField'
 import { getPtcgLiveUsername } from '@/services/ptcgLive'
 import {
   parseGameLog, splitGameLogs, unseenFromDeck, suggestArchetype, type ParsedGameLog,
 } from '@/utils/ptcgLiveLog'
 import { PRIMARY_CAUSES } from '@/constants/enums'
-import type { BrickLevel, MatchResult, SetupQuality } from '@/types'
+import type { BrickLevel, MatchResult, SeriesEnd, SetupQuality } from '@/types'
 
 const T = {
   surface: '#FFFFFF',
@@ -51,7 +53,6 @@ function resultTone(r: MatchResult | null) {
 export default function ImportLog() {
   const navigate = useNavigate()
   const { activeSession, activeDeck, activeVersion } = useActiveSession()
-  const { createMatch, newSeriesId } = useMatches(activeSession?.id)
   const { archetypes } = useArchetypes()
 
   const username = getPtcgLiveUsername()
@@ -63,6 +64,8 @@ export default function ImportLog() {
   const [primaryCause, setPrimaryCause] = useState('')
   const [avoidableLoss, setAvoidableLoss] = useState<boolean | null>(null)
   const [roundNumber, setRoundNumber] = useState('')
+  const [endChoice, setEndChoice] = useState<ChosenEnd | null>(null)
+  const [override, setOverride] = useState<MatchResult | null>(null)
   const [saving, setSaving] = useState(false)
 
   const games: ParsedGameLog[] = useMemo(() => {
@@ -87,8 +90,13 @@ export default function ImportLog() {
 
   const wins = games.filter(g => g.result === 'win').length
   const losses = games.filter(g => g.result === 'loss').length
-  const seriesResult: MatchResult = wins > losses ? 'win' : losses > wins ? 'loss' : 'tie'
-  const needsCause = games.length > 0 && seriesResult !== 'win'
+  // Several logs pasted together are one best of three (spec 12.4).
+  const bestOf: 1 | 3 = games.length > 1 ? 3 : activeSession?.bestOf ?? 1
+  const results = games.map(g => g.result).filter((r): r is MatchResult => r !== null)
+  const end: SeriesEnd | null = gamesDecideMatch(bestOf, results) ? 'decided' : endChoice
+  const gamesResult: MatchResult = wins > losses ? 'win' : losses > wins ? 'loss' : 'tie'
+  const seriesResult: MatchResult = endTakesOverride(end) && override ? override : gamesResult
+  const needsCause = games.length > 0 && seriesResult !== 'win' && end !== 'intentional_draw'
 
   function setGameInput(i: number, patch: Partial<GameInput>) {
     setInputs(prev => {
@@ -107,48 +115,57 @@ export default function ImportLog() {
     if (games.some((_, i) => !inputs[i]?.setupQuality || !inputs[i]?.brickLevel)) {
       toast.error('Fill setup quality and brick level for every game'); return
     }
+    if (!end) { toast.error('Choose how the match ended'); return }
+    if (endTakesOverride(end) && !override) { toast.error('Choose the match result'); return }
     if (needsCause && (!primaryCause || avoidableLoss === null)) {
       toast.error('Fill in primary cause and avoidable loss'); return
     }
 
+    const context = {
+      opponentDeck: effectiveOpponentName.trim(),
+      opponentArchetypeId: effectiveArchetypeId,
+      opponentDeckConfidence: 'certain' as const,
+      primaryCause: needsCause ? primaryCause : '',
+      avoidableLoss: needsCause ? (avoidableLoss ?? false) : undefined,
+      roundNumber: roundNumber ? parseInt(roundNumber) : undefined,
+      format: 'standard' as const,
+    }
+    const newGames = games.map((g, i): NewGame => {
+      const unseen = unseenPerGame[i]
+      return {
+        ...context,
+        result: g.result!,
+        firstOrSecond: g.firstOrSecond ?? 'first',
+        setupQuality: inputs[i]!.setupQuality!,
+        brickLevel: inputs[i]!.brickLevel!,
+        gameLog: g.raw,
+        turnCount: g.turnCount,
+        prizesTaken: g.prizesTaken.me,
+        opponentPrizesTaken: g.prizesTaken.opponent,
+        openingHand: g.openingHand.join(', ') || undefined,
+        prizedCardsRevealed: g.prizeCardsRevealed.join(', ') || undefined,
+        unseenCards: unseen.map(c => `${c.quantity}x ${c.name}`).join(', ') || undefined,
+      }
+    })
+
     setSaving(true)
     try {
-      const seriesId = newSeriesId()
-      for (let i = 0; i < games.length; i++) {
-        const g = games[i]
-        const unseen = unseenPerGame[i]
-        await createMatch({
-          seriesId,
-          sessionId: activeSession.id,
-          sessionDate: activeSession.sessionDate,
-          sessionType: activeSession.type,
-          location: activeSession.location,
-          myDeck: activeDeck.name,
-          myDeckVersion: activeVersion.versionLabel,
-          bestOf: games.length > 1 ? 3 : activeSession.bestOf,
-          opponentDeck: effectiveOpponentName.trim(),
-          opponentArchetypeId: effectiveArchetypeId,
-          opponentDeckConfidence: 'certain',
-          result: g.result!,
-          firstOrSecond: g.firstOrSecond ?? 'first',
-          setupQuality: inputs[i]!.setupQuality!,
-          brickLevel: inputs[i]!.brickLevel!,
-          primaryCause: seriesResult === 'win' ? '' : primaryCause,
-          avoidableLoss: seriesResult === 'win' ? undefined : (avoidableLoss ?? false),
-          roundNumber: roundNumber ? parseInt(roundNumber) : undefined,
-          gameNumber: games.length > 1 ? i + 1 : undefined,
-          format: 'standard',
-          gameLog: g.raw,
-          turnCount: g.turnCount,
-          prizesTaken: g.prizesTaken.me,
-          opponentPrizesTaken: g.prizesTaken.opponent,
-          openingHand: g.openingHand.join(', ') || undefined,
-          prizedCardsRevealed: g.prizeCardsRevealed.join(', ') || undefined,
-          unseenCards: unseen.map(c => `${c.quantity}x ${c.name}`).join(', ') || undefined,
-        })
-      }
+      await createSeries({
+        session: activeSession,
+        deck: activeDeck,
+        version: activeVersion,
+        context,
+        bestOf,
+        end,
+        resultOverride: endTakesOverride(end) ? override ?? undefined : undefined,
+        assessmentScope: 'game',
+        games: newGames,
+      })
       toast.success(games.length > 1 ? `Match imported (${games.length} games)` : 'Match imported')
       navigate('/history')
+    } catch (e) {
+      if (e instanceof SeriesValidationError) { toast.error(e.message); return }
+      throw e
     } finally {
       setSaving(false)
     }
@@ -201,7 +218,7 @@ export default function ImportLog() {
           <Textarea
             placeholder="Paste one game log, or all the logs of a best-of-three at once…"
             value={text}
-            onChange={(e) => { setText(e.target.value); setInputs({}) }}
+            onChange={(e) => { setText(e.target.value); setInputs({}); setEndChoice(null); setOverride(null) }}
             rows={8}
             style={{ fontFamily: T.mono, fontSize: 12 }}
           />
@@ -337,6 +354,16 @@ export default function ImportLog() {
             </div>
           )
         })}
+
+        {games.length > 0 && (
+          <SeriesEndField
+            bestOf={bestOf}
+            games={results}
+            value={endChoice}
+            override={override}
+            onChange={(next, nextOverride) => { setEndChoice(next); setOverride(nextOverride) }}
+          />
+        )}
 
         {needsCause && (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>

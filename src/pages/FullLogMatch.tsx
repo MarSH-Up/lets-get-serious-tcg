@@ -8,8 +8,16 @@ import {
 } from '@/components/ui/select'
 import { useActiveSession } from '@/store/useActiveSession'
 import { useMatches } from '@/hooks/useMatches'
+import { db } from '@/db/database'
+import {
+  createSeries, deleteGame, undo, updateGame as updateStoredGame, updateSeriesAssessment, updateSeriesContext,
+  SeriesValidationError, UndoConflictError,
+  type GameEdit, type Mutation, type NewGame, type NewSeriesInput, type SeriesAssessmentEdit, type SeriesContextEdit,
+} from '@/db/seriesRepo'
+import { endTakesOverride, gamesDecideMatch, resolveSeriesResult } from '@/utils/series'
 import { CardMultiPicker } from '@/components/CardMultiPicker'
 import { OpponentDeckField } from '@/components/OpponentDeckField'
+import { SeriesEndField, type ChosenEnd } from '@/components/SeriesEndField'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import {
   OPPONENT_CONFIDENCE, SETUP_QUALITY, BRICK_LEVELS, PRIMARY_CAUSES,
@@ -17,7 +25,7 @@ import {
 } from '@/constants/enums'
 import type {
   MatchLog, MatchResult, SetupQuality, BrickLevel, OpponentConfidence,
-  GameFormat, Familiarity, PrizeImpact, PlayaroundQuality,
+  GameFormat, Familiarity, PrizeImpact, PlayaroundQuality, SeriesEnd, SeriesRow,
 } from '@/types'
 
 // ── BO3 game card ─────────────────────────────────────────────────────────────
@@ -193,12 +201,33 @@ function seriesDecided(games: GameEntry[]): boolean {
   return wins >= 2 || losses >= 2
 }
 
-function seriesResult(games: GameEntry[]): MatchResult {
-  const wins = games.filter(g => g.result === 'win').length
-  const losses = games.filter(g => g.result === 'loss').length
+function resultOf(results: MatchResult[]): MatchResult {
+  const wins = results.filter(r => r === 'win').length
+  const losses = results.filter(r => r === 'loss').length
   if (wins > losses) return 'win'
   if (losses > wins) return 'loss'
   return 'tie'
+}
+
+function blankToUndefined(value: unknown): unknown {
+  return value === '' || value === null ? undefined : value
+}
+
+/** Only the fields the user actually changed, so an edit never rewrites what it did not touch. */
+function changedFields<T extends object>(next: T, original: MatchLog): Partial<T> {
+  const stored = original as unknown as Record<string, unknown>
+  return Object.fromEntries(
+    Object.entries(next).filter(([key, value]) => blankToUndefined(value) !== blankToUndefined(stored[key])),
+  ) as Partial<T>
+}
+
+function hasKeys(value: object): boolean {
+  return Object.keys(value).length > 0
+}
+
+/** Marks a field that is edited once for every game of the match. */
+function WholeMatchNote() {
+  return <span style={{ fontSize: 11, fontWeight: 500, color: '#8C857A' }}>applies to the whole match</span>
 }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
@@ -208,7 +237,6 @@ export default function FullLogMatch() {
   const { id: editId } = useParams<{ id?: string }>()
   const isEditing = !!editId
   const { activeSession, activeDeck, activeVersion } = useActiveSession()
-  const { createMatch, updateMatch, deleteMatch, restoreMatches, getMatch, newSeriesId } = useMatches(activeSession?.id)
   const { matches: allMatches } = useMatches()
   const isBO3 = !isEditing && activeSession?.bestOf === 3
   const isDesktop = useIsDesktop()
@@ -228,13 +256,18 @@ export default function FullLogMatch() {
   const game2Done = games[1].result !== null
   const showGame2 = game1Done
   const showGame3 = game2Done && !seriesDecided([games[0], games[1]])
-  const playedGames = games.filter(g => g.result !== null)
+  // Only games still on screen count.
+  const shownGames = games.slice(0, showGame3 ? 3 : showGame2 ? 2 : 1)
+  const playedGames = isBO3 ? shownGames.filter(g => g.result !== null) : []
 
-  const bo3IsDone = isBO3 && (seriesDecided(playedGames) || (showGame3 && games[2].result !== null))
-  const bo3SetResult = bo3IsDone ? seriesResult(playedGames) : null
+  // How the match ended, asked only when the games do not decide it
+  const [endChoice, setEndChoice] = useState<ChosenEnd | null>(null)
+  const [override, setOverride] = useState<MatchResult | null>(null)
 
   // Single-match state (BO1 + edit mode)
   const [editingMatch, setEditingMatch] = useState<MatchLog | null>(null)
+  const [seriesRow, setSeriesRow] = useState<SeriesRow | null>(null)
+  const [seriesGames, setSeriesGames] = useState<MatchLog[]>([])
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [opponentDeck, setOpponentDeck] = useState('')
   const [opponentArchetypeId, setOpponentArchetypeId] = useState<string | undefined>(undefined)
@@ -268,14 +301,44 @@ export default function FullLogMatch() {
     setOpponentArchetypeId(archetypeId)
   }
 
-  const showCauseFields = isBO3
-    ? bo3SetResult === 'loss' || bo3SetResult === 'tie'
-    : result !== null && result !== 'win'
+  const bestOf: 1 | 3 = isBO3 ? 3 : 1
+  const results: MatchResult[] = isBO3 ? playedGames.map(g => g.result!) : result ? [result] : []
+  const end: SeriesEnd | null = gamesDecideMatch(bestOf, results) ? 'decided' : endChoice
+  const matchResult: MatchResult | null = end === null ? null : endTakesOverride(end) ? override : resultOf(results)
+
+  // While editing, the diagnosis follows the whole match with this game's new result.
+  const editedMatchResult = editingMatch
+    ? resolveSeriesResult(
+      seriesGames.map(g => (g.id === editingMatch.id && result ? { ...g, result } : g)),
+      seriesRow ?? undefined,
+    ).result
+    : null
+  const seriesScopedSetup = seriesRow?.assessmentScope === 'series'
+
+  // The diagnosis explains a match that was played and not won.
+  const showCauseFields = isEditing
+    ? editedMatchResult !== null && editedMatchResult !== 'win'
+    : matchResult !== null && matchResult !== 'win' && results.length > 0 && end !== 'intentional_draw'
+
+  function handleEndChange(next: ChosenEnd, nextOverride: MatchResult | null) {
+    setEndChoice(next)
+    setOverride(nextOverride)
+  }
 
   useEffect(() => {
     if (!editId) return
-    getMatch(editId).then((m) => {
-      if (!m) return
+    let cancelled = false
+    async function load(id: string) {
+      const m = await db.matchLogs.get(id)
+      if (!m || cancelled) return
+      const seriesId = m.seriesId ?? m.id
+      const [row, linked] = await Promise.all([
+        db.series.get(seriesId),
+        db.matchLogs.where('seriesId').equals(seriesId).toArray(),
+      ])
+      if (cancelled) return
+      setSeriesRow(row ?? null)
+      setSeriesGames(linked.length > 0 ? linked : [m])
       setEditingMatch(m)
       setOpponentDeck(m.opponentDeck)
       setOpponentArchetypeId(m.opponentArchetypeId)
@@ -301,15 +364,15 @@ export default function FullLogMatch() {
       setDeadCard(m.deadCard ?? '')
       setStandoutCard(m.standoutCard ?? '')
       setNotes(m.notes ?? '')
-    })
-  }, [editId, getMatch])
+    }
+    load(editId)
+    return () => { cancelled = true }
+  }, [editId])
 
-  function sharedOptional() {
+  // Game-level optional fields
+  function gameOptional() {
     return {
-      format: format || undefined,
-      secondaryCause: secondaryCause || undefined,
       pilotScore: pilotScore ?? undefined,
-      matchupFamiliarity: matchupFamiliarity || undefined,
       prizeImpactLevel: prizeImpact || undefined,
       prizeIssueType: prizeIssueType || undefined,
       prizePlayaroundQuality: prizePlayaround || undefined,
@@ -319,133 +382,163 @@ export default function FullLogMatch() {
     }
   }
 
+  async function undoDelete(m: Mutation) {
+    try {
+      await undo(m)
+    } catch (e) {
+      if (e instanceof UndoConflictError) {
+        toast.error('This match changed since; undo is no longer possible')
+        return
+      }
+      throw e
+    }
+  }
+
   async function handleDelete() {
     if (!editId) return
-    const removed = await deleteMatch(editId)
+    let removed: Mutation
+    try {
+      removed = await deleteGame(editId)
+    } catch (e) {
+      if (e instanceof SeriesValidationError) { toast.error(e.message); return }
+      throw e
+    }
     toast.success('Log deleted', {
       duration: 10000,
-      action: removed ? { label: 'Undo', onClick: () => { restoreMatches([removed]) } } : undefined,
+      action: { label: 'Undo', onClick: () => { void undoDelete(removed) } },
     })
     navigate('/history')
   }
 
-  async function handleSave() {
-    if (!opponentDeck.trim() || !setupQuality || !brickLevel) {
-      toast.error('Fill in all required fields')
-      return
-    }
-
-    if (isBO3) {
-      if (playedGames.length === 0) { toast.error('Log at least one game'); return }
-      if (playedGames.some(g => !g.firstOrSecond)) { toast.error('Select First or Second for each game'); return }
-      const setRes = seriesResult(playedGames)
-      const isSetLoss = setRes !== 'win'
-      if (isSetLoss && (!primaryCause || avoidableLoss === null)) {
-        toast.error('Fill in primary cause and avoidable loss')
-        return
-      }
-      if (!activeSession || !activeDeck || !activeVersion) {
-        toast.error('No active session'); navigate('/'); return
-      }
-
-      const seriesId = newSeriesId()
-      const common = {
-        seriesId,
-        sessionId: activeSession.id,
-        sessionDate: activeSession.sessionDate,
-        sessionType: activeSession.type,
-        location: activeSession.location,
-        myDeck: activeDeck.name,
-        myDeckVersion: activeVersion.versionLabel,
-        bestOf: activeSession.bestOf,
-        roundNumber: roundNumber ? parseInt(roundNumber) : undefined,
-        opponentDeck: opponentDeck.trim(),
-        opponentArchetypeId,
-        opponentDeckConfidence: opponentConfidence,
-        setupQuality,
-        brickLevel,
-        primaryCause: isSetLoss ? primaryCause : '',
-        avoidableLoss: isSetLoss ? (avoidableLoss ?? false) : undefined,
-        notes: notes.trim() || undefined,
-        ...sharedOptional(),
-      }
-
-      for (let i = 0; i < playedGames.length; i++) {
-        const g = playedGames[i]
-        await createMatch({
-          ...common,
-          result: g.result!,
-          firstOrSecond: g.firstOrSecond!,
-          gameNumber: i + 1,
-          turningPoint: g.turningPoint.trim() || turningPoint.trim() || undefined,
-          keyDecision: g.keyDecision.trim() || keyDecision.trim() || undefined,
-          notes: g.notes.trim() || notes.trim() || undefined,
-        })
-      }
-      toast.success(`${playedGames.length} game${playedGames.length > 1 ? 's' : ''} logged!`)
-      navigate('/')
-      return
-    }
-
-    // BO1 or edit
-    const isWin = result === 'win'
-    if (!result || !firstOrSecond) {
-      toast.error('Fill in all required fields')
-      return
-    }
-    // The loss diagnosis describes the match, not the game: a dropped game
-    // inside a won series never had one, so editing it must not demand one.
-    if (!isEditing && !isWin && (!primaryCause || avoidableLoss === null)) {
-      toast.error('Fill in all required fields')
-      return
-    }
-
-    // Only what this form actually edits. The session/deck context of an
-    // existing log is never rewritten from whatever session happens to be
-    // active now — that would reassign the log to today's deck.
-    const editedFields = {
-      opponentDeck: opponentDeck.trim(),
-      opponentArchetypeId,
-      opponentDeckConfidence: opponentConfidence,
-      result,
-      firstOrSecond,
-      setupQuality,
-      brickLevel,
-      primaryCause: isWin ? '' : primaryCause,
-      avoidableLoss: isWin ? undefined : (avoidableLoss ?? false),
-      roundNumber: roundNumber ? parseInt(roundNumber) : undefined,
+  /**
+   * Game fields go to this game; match fields and a match-wide setup go to every game of the series.
+   * The session/deck context of an existing log is never rewritten from whatever session happens
+   * to be active now — that would reassign the log to today's deck. The repository refuses it anyway.
+   */
+  async function saveEdit(m: MatchLog, played: { result: MatchResult; firstOrSecond: 'first' | 'second' }) {
+    const matchWon = editedMatchResult === 'win'
+    const assessment: SeriesAssessmentEdit = { setupQuality: setupQuality ?? undefined, brickLevel: brickLevel ?? undefined }
+    const gameEdit = changedFields<GameEdit>({
+      ...played,
       gameNumber: gameNumber ? parseInt(gameNumber) : undefined,
+      ...(seriesScopedSetup ? {} : assessment),
+      ...gameOptional(),
       turningPoint: turningPoint || undefined,
       keyDecision: keyDecision || undefined,
       notes: notes || undefined,
-      ...sharedOptional(),
-    }
+    }, m)
+    const contextEdit = changedFields<SeriesContextEdit>({
+      opponentDeck: opponentDeck.trim(),
+      opponentArchetypeId,
+      opponentDeckConfidence: opponentConfidence,
+      roundNumber: roundNumber ? parseInt(roundNumber) : undefined,
+      format: format || undefined,
+      primaryCause: matchWon ? '' : primaryCause,
+      secondaryCause: secondaryCause || undefined,
+      avoidableLoss: matchWon ? undefined : (avoidableLoss ?? undefined),
+      matchupFamiliarity: matchupFamiliarity || undefined,
+    }, m)
+    const assessmentEdit = seriesScopedSetup ? changedFields(assessment, m) : {}
+    const seriesId = m.seriesId ?? m.id
 
-    if (isEditing && editId) {
-      await updateMatch(editId, editedFields)
+    // The game edit goes first: it is the one the repository may refuse.
+    if (hasKeys(gameEdit)) await updateStoredGame(m.id, gameEdit)
+    if (hasKeys(contextEdit)) await updateSeriesContext(seriesId, contextEdit)
+    if (hasKeys(assessmentEdit)) await updateSeriesAssessment(seriesId, assessmentEdit)
+  }
+
+  async function handleSave() {
+    if (isEditing) {
+      if (!editingMatch) return
+      // The loss diagnosis describes the match, not the game: a dropped game
+      // inside a won series never had one, so editing it must not demand one.
+      if (!opponentDeck.trim() || !setupQuality || !brickLevel || !result || !firstOrSecond) {
+        toast.error('Fill in all required fields')
+        return
+      }
+      try {
+        await saveEdit(editingMatch, { result, firstOrSecond })
+      } catch (e) {
+        if (e instanceof SeriesValidationError) { toast.error(e.message); return }
+        throw e
+      }
       toast.success('Match updated!')
       navigate('/history')
-    } else {
-      if (!activeSession || !activeDeck || !activeVersion) {
-        toast.error('No active session'); navigate('/'); return
-      }
-      await createMatch({
-        sessionId: activeSession.id,
-        sessionDate: activeSession.sessionDate,
-        sessionType: activeSession.type,
-        location: activeSession.location,
-        myDeck: activeDeck.name,
-        myDeckVersion: activeVersion.versionLabel,
-        bestOf: activeSession.bestOf,
-        ...editedFields,
-      })
-      toast.success('Match logged!')
-      navigate('/')
+      return
     }
+
+    if (!opponentDeck.trim()) { toast.error('Fill in all required fields'); return }
+    // A concession, administrative result or intentional draw can stand with no games.
+    const canSkipGames = endTakesOverride(end)
+    if (isBO3) {
+      if (playedGames.length === 0 && !canSkipGames) { toast.error('Log at least one game'); return }
+      if (playedGames.some(g => !g.firstOrSecond)) { toast.error('Select First or Second for each game'); return }
+    } else if ((!result && !canSkipGames) || (result && !firstOrSecond)) {
+      toast.error('Fill in all required fields'); return
+    }
+    const assessment = setupQuality && brickLevel ? { setupQuality, brickLevel } : null
+    if (results.length > 0 && !assessment) { toast.error('Fill in all required fields'); return }
+    if (!end) { toast.error('Choose how the match ended'); return }
+    if (endTakesOverride(end) && !override) { toast.error('Choose the match result'); return }
+    if (showCauseFields && (!primaryCause || avoidableLoss === null)) {
+      toast.error(isBO3 ? 'Fill in primary cause and avoidable loss' : 'Fill in all required fields')
+      return
+    }
+    if (!activeSession || !activeDeck || !activeVersion) {
+      toast.error('No active session'); navigate('/'); return
+    }
+
+    const context: NewSeriesInput['context'] = {
+      opponentDeck: opponentDeck.trim(),
+      opponentArchetypeId,
+      opponentDeckConfidence: opponentConfidence,
+      roundNumber: roundNumber ? parseInt(roundNumber) : undefined,
+      primaryCause: showCauseFields ? primaryCause : '',
+      avoidableLoss: showCauseFields ? (avoidableLoss ?? false) : undefined,
+      format: format || undefined,
+      secondaryCause: secondaryCause || undefined,
+      matchupFamiliarity: matchupFamiliarity || undefined,
+    }
+    const played = isBO3
+      ? playedGames.map(g => ({
+        result: g.result!,
+        firstOrSecond: g.firstOrSecond!,
+        turningPoint: g.turningPoint.trim() || turningPoint.trim() || undefined,
+        keyDecision: g.keyDecision.trim() || keyDecision.trim() || undefined,
+        notes: g.notes.trim() || notes.trim() || undefined,
+      }))
+      : result && firstOrSecond
+        ? [{ result, firstOrSecond, turningPoint: turningPoint || undefined, keyDecision: keyDecision || undefined, notes: notes || undefined }]
+        : []
+    const newGames: NewGame[] = assessment
+      ? played.map(g => ({ ...context, ...assessment, ...gameOptional(), ...g }))
+      : []
+
+    try {
+      await createSeries({
+        session: activeSession,
+        deck: activeDeck,
+        version: activeVersion,
+        context,
+        bestOf,
+        end,
+        resultOverride: endTakesOverride(end) ? override ?? undefined : undefined,
+        // The full log asks setup and brick once for the whole BO3 too.
+        assessmentScope: isBO3 ? 'series' : 'game',
+        games: newGames,
+      })
+    } catch (e) {
+      if (e instanceof SeriesValidationError) { toast.error(e.message); return }
+      throw e
+    }
+    toast.success(isBO3 && newGames.length > 0
+      ? `${newGames.length} game${newGames.length > 1 ? 's' : ''} logged!`
+      : 'Match logged!')
+    navigate('/')
   }
 
   // Derive series result tag for the header
-  const seriesTag = isBO3 && bo3SetResult ? bo3SetResult : null
+  const seriesTag = isBO3 ? matchResult : null
 
   if (isDesktop) {
     return (
@@ -485,7 +578,7 @@ export default function FullLogMatch() {
 
             {/* Card 1: Series / Opponent */}
             <div style={{ background: '#FFFFFF', borderRadius: 18, boxShadow: '0 1px 2px rgba(20,18,14,0.04), 0 0 0 1px rgba(20,18,14,0.04)', padding: 20 }}>
-              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 14, color: '#1A1814' }}>Opponent</div>
+              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 14, color: '#1A1814' }}>Opponent {isEditing && <WholeMatchNote />}</div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Opponent deck</span>
@@ -582,6 +675,12 @@ export default function FullLogMatch() {
                   </div>
                 </>
               )}
+
+              {!isEditing && (
+                <div style={{ marginTop: 16 }}>
+                  <SeriesEndField bestOf={bestOf} games={results} value={endChoice} override={override} onChange={handleEndChange} />
+                </div>
+              )}
             </div>
 
             {/* Card 2: Diagnosis */}
@@ -590,14 +689,14 @@ export default function FullLogMatch() {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Primary cause</span>
+                  <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Primary cause</span>{isEditing && <WholeMatchNote />}
                   <Select value={primaryCause} onValueChange={setPrimaryCause}>
                     <SelectTrigger className="py-3 bg-card border-border"><SelectValue placeholder="Select…" /></SelectTrigger>
                     <SelectContent>{PRIMARY_CAUSES.map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
                   </Select>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Secondary cause</span>
+                  <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Secondary cause</span>{isEditing && <WholeMatchNote />}
                   <Select value={secondaryCause} onValueChange={setSecondaryCause}>
                     <SelectTrigger className="py-3 bg-card border-border"><SelectValue placeholder="—" /></SelectTrigger>
                     <SelectContent>{PRIMARY_CAUSES.map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
@@ -607,7 +706,7 @@ export default function FullLogMatch() {
 
               <div style={{ marginTop: 14 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Setup quality</span>
+                  <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Setup quality</span>{isEditing && seriesScopedSetup && <WholeMatchNote />}
                   <div style={{ display: 'flex', gap: 6, border: '1px solid rgba(20,18,14,0.08)', borderRadius: 10, padding: 4, background: '#FAF8F3' }}>
                     {[1, 2, 3, 4, 5].map(n => {
                       const isActive = setupQuality === n
@@ -626,7 +725,7 @@ export default function FullLogMatch() {
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Brick level</span>
+                  <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Brick level</span>{isEditing && seriesScopedSetup && <WholeMatchNote />}
                   <div style={{ display: 'flex', gap: 6 }}>
                     {[
                       { value: 'none' as BrickLevel, label: 'None' },
@@ -659,7 +758,7 @@ export default function FullLogMatch() {
               {showCauseFields && (
                 <div style={{ marginTop: 14 }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Avoidable loss?</span>
+                    <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Avoidable loss?</span>{isEditing && <WholeMatchNote />}
                     <div style={{ display: 'flex', gap: 8 }}>
                       <button
                         type="button"
@@ -754,14 +853,14 @@ export default function FullLogMatch() {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Format</span>
+                  <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Format</span>{isEditing && <WholeMatchNote />}
                   <Select value={format} onValueChange={(v) => setFormat(v as GameFormat)}>
                     <SelectTrigger className="py-2 text-xs bg-card border-border"><SelectValue placeholder="—" /></SelectTrigger>
                     <SelectContent>{GAME_FORMATS.map(f => <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>)}</SelectContent>
                   </Select>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Matchup familiarity</span>
+                  <span style={{ fontSize: 13, fontWeight: 500, color: '#1A1814' }}>Matchup familiarity</span>{isEditing && <WholeMatchNote />}
                   <Select value={matchupFamiliarity} onValueChange={(v) => setMatchupFamiliarity(v as Familiarity)}>
                     <SelectTrigger className="py-2 text-xs bg-card border-border"><SelectValue placeholder="—" /></SelectTrigger>
                     <SelectContent>{FAMILIARITY.map(f => <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>)}</SelectContent>
@@ -881,7 +980,7 @@ export default function FullLogMatch() {
 
         {/* Opponent */}
         <div className="bg-card rounded-2xl p-4 flex flex-col gap-3" style={{ boxShadow: '0 1px 2px rgba(20,18,14,0.04), 0 0 0 1px rgba(20,18,14,0.04)' }}>
-          <p className="text-sm font-semibold text-foreground tracking-tight">Opponent</p>
+          <p className="text-sm font-semibold text-foreground tracking-tight">Opponent {isEditing && <WholeMatchNote />}</p>
           <div className="flex flex-col gap-2">
             <p className="text-sm font-medium text-muted-foreground">Opponent deck <span style={{ color: '#C2553B' }}>*</span></p>
             <OpponentDeckField
@@ -976,6 +1075,10 @@ export default function FullLogMatch() {
           </div>
         )}
 
+        {!isEditing && (
+          <SeriesEndField bestOf={bestOf} games={results} value={endChoice} override={override} onChange={handleEndChange} />
+        )}
+
         <div style={{ height: 1, background: 'rgba(20,18,14,0.05)' }} />
 
         {/* Required global details */}
@@ -985,7 +1088,7 @@ export default function FullLogMatch() {
           </p>
 
           <div className="flex flex-col gap-2">
-            <p className="text-sm font-medium text-muted-foreground">Setup quality <span style={{ color: '#C2553B' }}>*</span></p>
+            <p className="text-sm font-medium text-muted-foreground">Setup quality <span style={{ color: '#C2553B' }}>*</span></p>{isEditing && seriesScopedSetup && <WholeMatchNote />}
             <div style={{ display: 'flex', gap: 6, border: '1px solid rgba(20,18,14,0.08)', borderRadius: 10, padding: 4, background: '#FAF8F3' }}>
               {SETUP_QUALITY.map(s => {
                 const isActive = setupQuality === s.value
@@ -1005,7 +1108,7 @@ export default function FullLogMatch() {
           </div>
 
           <div className="flex flex-col gap-2">
-            <p className="text-sm font-medium text-muted-foreground">Brick level <span style={{ color: '#C2553B' }}>*</span></p>
+            <p className="text-sm font-medium text-muted-foreground">Brick level <span style={{ color: '#C2553B' }}>*</span></p>{isEditing && seriesScopedSetup && <WholeMatchNote />}
             <div style={{ display: 'flex', gap: 6 }}>
               {BRICK_LEVELS.map((b, i) => {
                 const isActive = brickLevel === b.value
@@ -1032,14 +1135,14 @@ export default function FullLogMatch() {
           {showCauseFields && (
             <>
               <div className="flex flex-col gap-2">
-                <p className="text-sm font-medium text-muted-foreground">Primary cause <span style={{ color: '#C2553B' }}>*</span></p>
+                <p className="text-sm font-medium text-muted-foreground">Primary cause <span style={{ color: '#C2553B' }}>*</span></p>{isEditing && <WholeMatchNote />}
                 <Select value={primaryCause} onValueChange={setPrimaryCause}>
                   <SelectTrigger className="py-3 bg-card border-border"><SelectValue placeholder="Select…" /></SelectTrigger>
                   <SelectContent>{PRIMARY_CAUSES.map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="flex flex-col gap-2">
-                <p className="text-sm font-medium text-muted-foreground">Avoidable loss? <span style={{ color: '#C2553B' }}>*</span></p>
+                <p className="text-sm font-medium text-muted-foreground">Avoidable loss? <span style={{ color: '#C2553B' }}>*</span></p>{isEditing && <WholeMatchNote />}
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button
                     type="button"
@@ -1067,14 +1170,14 @@ export default function FullLogMatch() {
 
           <div className="grid grid-cols-2 gap-3">
             <div className="flex flex-col gap-1.5">
-              <p className="text-sm font-medium text-muted-foreground">Format</p>
+              <p className="text-sm font-medium text-muted-foreground">Format</p>{isEditing && <WholeMatchNote />}
               <Select value={format} onValueChange={(v) => setFormat(v as GameFormat)}>
                 <SelectTrigger className="py-2 text-xs bg-card border-border"><SelectValue placeholder="—" /></SelectTrigger>
                 <SelectContent>{GAME_FORMATS.map(f => <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div className="flex flex-col gap-1.5">
-              <p className="text-sm font-medium text-muted-foreground">Secondary cause</p>
+              <p className="text-sm font-medium text-muted-foreground">Secondary cause</p>{isEditing && <WholeMatchNote />}
               <Select value={secondaryCause} onValueChange={setSecondaryCause}>
                 <SelectTrigger className="py-2 text-xs bg-card border-border"><SelectValue placeholder="—" /></SelectTrigger>
                 <SelectContent>{PRIMARY_CAUSES.map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
@@ -1102,7 +1205,7 @@ export default function FullLogMatch() {
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <p className="text-sm font-medium text-muted-foreground">Matchup familiarity</p>
+            <p className="text-sm font-medium text-muted-foreground">Matchup familiarity</p>{isEditing && <WholeMatchNote />}
             <Select value={matchupFamiliarity} onValueChange={(v) => setMatchupFamiliarity(v as Familiarity)}>
               <SelectTrigger className="py-2 text-xs bg-card border-border"><SelectValue placeholder="—" /></SelectTrigger>
               <SelectContent>{FAMILIARITY.map(f => <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>)}</SelectContent>

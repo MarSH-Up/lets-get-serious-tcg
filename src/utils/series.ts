@@ -50,6 +50,19 @@ export function inPlayOrder(a: MatchLog, b: MatchLog): number {
 
 const OVERRIDE_ENDS: SeriesEnd[] = ['concession', 'administrative', 'intentional_draw']
 
+/** Ends whose result is recorded explicitly instead of coming from the games. */
+export function endTakesOverride(end: SeriesEnd | null | undefined): boolean {
+  return end != null && OVERRIDE_ENDS.includes(end)
+}
+
+/** Whether the games alone finish a match: two wins or two losses in a BO3, a win or a loss in a BO1. */
+export function gamesDecideMatch(bestOf: 1 | 3, results: MatchResult[]): boolean {
+  const wins = results.filter(r => r === 'win').length
+  const losses = results.filter(r => r === 'loss').length
+  if (bestOf === 3) return wins >= 2 || losses >= 2
+  return results.length === 1 && results[0] !== 'tie'
+}
+
 /** Games decide the result, except for ends where the row carries an explicit override. */
 export function resolveSeriesResult(games: MatchLog[], row?: SeriesRow): SeriesRecord {
   const record = seriesRecord(games)
