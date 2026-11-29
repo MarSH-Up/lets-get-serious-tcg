@@ -214,11 +214,16 @@ async function assertPlanAccepts(planId: string, series: Parameters<typeof check
   if (problem) throw new SeriesValidationError(INCOMPATIBILITY_MESSAGES[problem])
 }
 
-/** The row is the authority; a legacy series counts only when all its games agree. */
+/**
+ * The row is the authority. A legacy series has a version only when every game
+ * carries the same defined id: the materialized row copies the lead game's id,
+ * so a game without one would leave a plan member with no version.
+ */
 function seriesVersionId(snapshot: SeriesSnapshot): string | undefined {
   if (snapshot.row) return snapshot.row.myDeckVersionId
-  const versions = new Set(snapshot.games.map(g => g.myDeckVersionId).filter((v): v is string => v !== undefined))
-  return versions.size === 1 ? [...versions][0] : undefined
+  const versions = new Set(snapshot.games.map(g => g.myDeckVersionId))
+  const [only] = versions
+  return versions.size === 1 ? only : undefined
 }
 
 function sameSnapshot(a: SeriesSnapshot, b: SeriesSnapshot): boolean {

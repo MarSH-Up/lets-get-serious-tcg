@@ -214,13 +214,16 @@ export async function updatePlan(id: string, patch: PlanPatch): Promise<void> {
   })
 }
 
-/** A new active plan for another version of the same deck: same hypothesis, format and targets, no series. */
+/**
+ * A new active plan for another version of the same deck (never the source's
+ * own version): same hypothesis, format and targets, no series.
+ */
 export async function duplicatePlan(id: string, deckVersionId: string): Promise<TestingPlan> {
   return db.transaction('rw', [db.testingPlans, db.decks, db.deckVersions], async () => {
     const source = await db.testingPlans.get(id)
     if (!source) throw new PlanValidationError('Plan not found')
     const version = await db.deckVersions.get(deckVersionId)
-    if (!version || version.deckId !== source.deckId) {
+    if (!version || version.deckId !== source.deckId || version.id === source.deckVersionId) {
       throw new PlanValidationError('A copy tests another version of the same deck')
     }
     return insertPlan({
@@ -235,6 +238,11 @@ export async function duplicatePlan(id: string, deckVersionId: string): Promise<
   })
 }
 
+/**
+ * Sets the status. Becoming 'completed' stamps `completedAt`; going back to
+ * 'active' clears it, since it describes the current completion; 'archived'
+ * keeps whatever it had.
+ */
 export async function setPlanStatus(id: string, status: PlanStatus): Promise<void> {
   if (!STATUSES.includes(status)) throw new PlanValidationError(`Unknown status: ${String(status)}`)
   await db.transaction('rw', db.testingPlans, async () => {

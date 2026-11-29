@@ -406,6 +406,8 @@ describe('testing plan repository', () => {
     expect(await db.series.where('testingPlanId').equals(copy.id).count()).toBe(0)
 
     await expect(duplicatePlan(p.id, 'v9')).rejects.toBeInstanceOf(PlanValidationError)
+    await expect(duplicatePlan(p.id, 'v1')).rejects.toBeInstanceOf(PlanValidationError)
+    expect(await db.testingPlans.count()).toBe(2)
   })
 
   it('legacy assignment keeps legacy status', async () => {
@@ -425,6 +427,23 @@ describe('testing plan repository', () => {
     await undo(mutation)
     expect(await db.series.get('old')).toBeUndefined()
     expect(await db.matchLogs.toArray()).toEqual(before)
+  })
+
+  it('legacy assignment refuses a series whose games do not all carry the same version', async () => {
+    const p = await createPlan(planInput())
+    const noVersion = legacyLog({ id: 'g1', seriesId: 'bo3', bestOf: 3, gameNumber: 1 })
+    delete noVersion.myDeckVersionId
+    await db.matchLogs.bulkAdd([noVersion, legacyLog({ id: 'g2', seriesId: 'bo3', bestOf: 3, gameNumber: 2 })])
+    await db.matchLogs.bulkAdd([
+      legacyLog({ id: 'h1', seriesId: 'mixed', gameNumber: 1, bestOf: 3 }),
+      legacyLog({ id: 'h2', seriesId: 'mixed', gameNumber: 2, bestOf: 3, myDeckVersionId: 'v2' }),
+    ])
+    const games = byId(await db.matchLogs.toArray())
+
+    await expect(assignSeriesToPlan('bo3', p.id)).rejects.toBeInstanceOf(SeriesValidationError)
+    await expect(assignSeriesToPlan('mixed', p.id)).rejects.toBeInstanceOf(SeriesValidationError)
+    expect(await db.series.count()).toBe(0)
+    expect(byId(await db.matchLogs.toArray())).toEqual(games)
   })
 
   it('undo after subsequent changes is refused', async () => {
