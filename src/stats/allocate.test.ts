@@ -155,6 +155,64 @@ describe('allocate', () => {
     })
   })
 
+  it('handles a single huge finite weight', () => {
+    expect(allocate(30, [item('a-deck', 1e308)])).toEqual({
+      ok: true,
+      allocations: [{ archetypeId: 'a-deck', matches: 30 }],
+      dropped: [],
+    })
+  })
+
+  it('splits two huge finite weights evenly and gives an odd unit to the smaller id', () => {
+    expect(allocate(30, [item('b-deck', 1e308), item('a-deck', 1e308)])).toEqual({
+      ok: true,
+      allocations: [
+        { archetypeId: 'a-deck', matches: 15 },
+        { archetypeId: 'b-deck', matches: 15 },
+      ],
+      dropped: [],
+    })
+    expect(allocate(31, [item('b-deck', 1e308), item('a-deck', 1e308)])).toEqual({
+      ok: true,
+      allocations: [
+        { archetypeId: 'a-deck', matches: 16 },
+        { archetypeId: 'b-deck', matches: 15 },
+      ],
+      dropped: [],
+    })
+  })
+
+  it('handles denormal weights', () => {
+    expect(allocate(30, [item('b-deck', 5e-324), item('a-deck', 5e-324)])).toEqual({
+      ok: true,
+      allocations: [
+        { archetypeId: 'a-deck', matches: 15 },
+        { archetypeId: 'b-deck', matches: 15 },
+      ],
+      dropped: [],
+    })
+    expect(allocate(10, [item('a-deck', 5e-324, 0), item('b-deck', 0, 0)])).toEqual({
+      ok: true,
+      allocations: [{ archetypeId: 'a-deck', matches: 10 }],
+      dropped: ['b-deck'],
+    })
+  })
+
+  it('a leftover of one goes to the smaller id even when float noise favors the larger id', () => {
+    const noisy = 0.1 + 0.2
+    expect(noisy).not.toBe(0.3)
+    const expected = {
+      ok: true,
+      allocations: [
+        { archetypeId: 'a-deck', matches: 3 },
+        { archetypeId: 'b-deck', matches: 2 },
+      ],
+      dropped: [],
+    }
+    expect(allocate(5, [item('a-deck', 0.3, 0), item('b-deck', noisy, 0)])).toEqual(expected)
+    expect(allocate(5, [item('b-deck', noisy, 0), item('a-deck', 0.3, 0)])).toEqual(expected)
+  })
+
   it('bad weight throws RangeError', () => {
     expect(() => allocate(10, [item('a-deck', -1)])).toThrow(RangeError)
     expect(() => allocate(10, [item('a-deck', Number.NaN)])).toThrow(RangeError)

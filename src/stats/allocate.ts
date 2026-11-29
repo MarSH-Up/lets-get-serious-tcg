@@ -56,13 +56,16 @@ export function allocate(budget: number, items: AllocationInput[]): AllocationRe
   }
 
   const remaining = budget - minimumTotal
-  const weightTotal = sorted.reduce((sum, i) => sum + i.weight, 0)
+  // Scale by the largest weight so huge or denormal finite weights never overflow, underflow or divide to NaN.
+  const maxWeight = sorted.reduce((max, i) => Math.max(max, i.weight), 0)
+  const scaled = sorted.map(i => (maxWeight === 0 ? 0 : i.weight / maxWeight))
+  const weightTotal = scaled.reduce((sum, w) => sum + w, 0)
   if (remaining > 0 && weightTotal === 0) {
     return infeasible('zero_weight', `No archetype has a weight to share the remaining ${remaining} matches.`)
   }
 
-  const shares = sorted.map(item => {
-    const quota = remaining > 0 ? (remaining * item.weight) / weightTotal : 0
+  const shares = sorted.map((item, index) => {
+    const quota = remaining > 0 ? (remaining * scaled[index]) / weightTotal : 0
     const base = Math.floor(quota + EPSILON)
     return { item, base, fraction: quota - base, bonus: 0 }
   })
