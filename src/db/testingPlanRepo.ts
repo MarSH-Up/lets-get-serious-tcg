@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from 'uuid'
 import { db } from './database'
 import { setSeriesPlan, type Mutation } from './seriesRepo'
-import type { DeckVersion, PlanFormat, PlanRevision, PlanStatus, PlanTarget, TestingPlan } from '../types'
+import type { DeckVersion, MetaPlanParams, MetaPlanStrategyKind, PlanFormat, PlanOrigin, PlanRevision, PlanStatus, PlanTarget, TestingPlan } from '../types'
 
 /**
  * The only write path for testing plans (spec 6.8). Deck and version names are
@@ -12,6 +12,8 @@ import type { DeckVersion, PlanFormat, PlanRevision, PlanStatus, PlanTarget, Tes
 export type PlanInput = Omit<TestingPlan, 'id' | 'createdAt' | 'updatedAt' | 'completedAt' | 'skillObjectives' | 'origin'
   | 'revisions' | 'deckName' | 'versionLabel' | 'baselineVersionLabel'>
 export type PlanPatch = Partial<PlanInput & Pick<TestingPlan, 'verdict' | 'verdictNotes' | 'conclusions' | 'notes'>>
+/** What a caller knows about where the targets came from; the methodology is read from the stored snapshot, never passed in. */
+export type PlanOriginDraft = { kind: 'meta'; snapshotId: string; strategy: MetaPlanStrategyKind; params: MetaPlanParams }
 export type Incompatibility = 'version_mismatch' | 'format_mismatch' | 'plan_not_active' | 'unknown_version'
 
 export interface DeletedPlan {
@@ -148,8 +150,16 @@ async function identityLabels(input: Pick<PlanInput, 'deckId' | 'deckVersionId' 
   }
 }
 
-/** Runs inside the caller's transaction over plans, decks and versions. */
-async function insertPlan(input: PlanInput): Promise<TestingPlan> {
+/** Runs inside the caller's transaction; a snapshot that is gone refuses the plan, since its methodology cannot be copied. */
+async function resolveOrigin(draft: PlanOriginDraft | undefined): Promise<PlanOrigin> {
+  if (draft === undefined) return { kind: 'manual' }
+  const snapshot = await db.metaSnapshots.get(draft.snapshotId)
+  if (!snapshot) throw new PlanValidationError('The snapshot behind these targets no longer exists')
+  return { kind: 'meta', snapshotId: draft.snapshotId, strategy: draft.strategy, params: draft.params, methodology: snapshot.methodology }
+}
+
+/** Runs inside the caller's transaction over plans, decks, versions and (for a meta origin) snapshots. */
+async function insertPlan(input: PlanInput, origin: PlanOrigin): Promise<TestingPlan> {
   assertPlanKeys(input)
   const errors = validateTargets(input)
   if (errors.length > 0) throw new PlanValidationError(errors)
@@ -160,7 +170,7 @@ async function insertPlan(input: PlanInput): Promise<TestingPlan> {
     ...labels,
     id: uuidv4(),
     skillObjectives: [],
-    origin: { kind: 'manual' },
+    origin,
     revisions: [],
     createdAt: at,
     updatedAt: at,
@@ -170,8 +180,9 @@ async function insertPlan(input: PlanInput): Promise<TestingPlan> {
   return plan
 }
 
-export async function createPlan(input: PlanInput): Promise<TestingPlan> {
-  return db.transaction('rw', [db.testingPlans, db.decks, db.deckVersions], () => insertPlan(input))
+/** Without an origin the plan is manual. A meta origin stores the snapshot's own methodology. */
+export async function createPlan(input: PlanInput, origin?: PlanOriginDraft): Promise<TestingPlan> {
+  return db.transaction('rw', [db.testingPlans, db.decks, db.deckVersions, db.metaSnapshots], async () => insertPlan(input, await resolveOrigin(origin)))
 }
 
 /**
@@ -235,7 +246,7 @@ export async function duplicatePlan(id: string, deckVersionId: string): Promise<
       format: source.format,
       targets: source.targets,
       status: 'active',
-    })
+    }, source.origin)
   })
 }
 

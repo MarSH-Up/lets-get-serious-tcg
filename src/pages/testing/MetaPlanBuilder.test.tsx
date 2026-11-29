@@ -1,0 +1,243 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import 'fake-indexeddb/auto'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MetaPlanBuilder } from './MetaPlanBuilder'
+import TestingPlanForm from './TestingPlanForm'
+import { db } from '../../db/database'
+import { sampleSnapshot } from '../../meta/__fixtures__/snapshot'
+import type { Deck, DeckVersion } from '../../types'
+
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
+
+let desktop = false
+
+beforeAll(() => {
+  window.matchMedia = ((query: string) => ({
+    matches: desktop, media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {},
+    addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+  // Radix Select (the plan form) needs these, and jsdom does not implement them.
+  window.HTMLElement.prototype.scrollIntoView = () => {}
+  window.HTMLElement.prototype.hasPointerCapture = () => false
+  window.HTMLElement.prototype.releasePointerCapture = () => {}
+})
+
+const DECK: Deck = { id: 'd1', name: 'Dragapult Dusknoir', archetype: 'Dragapult', createdAt: '2026-08-01T00:00:00.000Z' }
+const V1: DeckVersion = { id: 'v1', deckId: 'd1', versionLabel: 'v1.0.0', createdAt: '2026-08-01T00:00:00.000Z' }
+
+/** Live queries can take longer than Testing Library's 1 s default when suites run in parallel. */
+const SLOW = { timeout: 3000 }
+
+function Where() {
+  const location = useLocation()
+  return <div data-testid="where">{location.pathname + location.search}</div>
+}
+
+function renderAt(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/testing/from-meta" element={<MetaPlanBuilder />} />
+        <Route path="/testing/new" element={<TestingPlanForm />} />
+        <Route path="/testing/:planId" element={<div>Plan detail</div>} />
+        <Route path="/meta/snapshots" element={<div>Snapshot list</div>} />
+      </Routes>
+      <Where />
+    </MemoryRouter>,
+  )
+}
+
+function allocatedList(): number[] {
+  return screen.getAllByLabelText('Allocated matches').map(el => Number(el.textContent))
+}
+
+function row(name: string): HTMLElement {
+  return within(screen.getByRole('list', { name: 'Candidates' })).getByText(name).closest('li') as HTMLElement
+}
+
+function setNumber(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } })
+}
+
+async function pickSelect(trigger: HTMLElement, option: string) {
+  fireEvent.keyDown(trigger, { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('option', { name: option }))
+}
+
+beforeEach(async () => {
+  desktop = false
+  await db.open()
+  await Promise.all([
+    db.metaSnapshots.clear(), db.testingPlans.clear(), db.decks.clear(), db.deckVersions.clear(), db.series.clear(), db.archetypes.clear(),
+  ])
+  await db.decks.add(DECK)
+  await db.deckVersions.add(V1)
+})
+
+afterEach(cleanup)
+
+describe('Meta plan builder (mobile)', () => {
+  it('empty state links to snapshots', async () => {
+    renderAt('/testing/from-meta')
+
+    expect(await screen.findByText('No snapshots yet. Save one from the meta first.', {}, SLOW)).toBeTruthy()
+    const link = screen.getByRole('link', { name: 'Open snapshots' })
+    expect(link.getAttribute('href')).toBe('/meta/snapshots')
+    fireEvent.click(link)
+    expect(await screen.findByText('Snapshot list')).toBeTruthy()
+  })
+
+  it('share strategy preview sums to the budget', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+    expect(allocatedList().reduce((a, b) => a + b, 0)).toBe(30)
+    expect(screen.getByText('Σ 30 of 30 matches')).toBeTruthy()
+    expect(within(row('Dragapult ex')).getByText('Share 40.0%')).toBeTruthy()
+    expect(within(row('Dragapult ex')).getByText('Weighted')).toBeTruthy()
+
+    setNumber('Budget in matches', '10')
+    expect(screen.getByText('Σ 10 of 10 matches')).toBeTruthy()
+    expect(allocatedList().reduce((a, b) => a + b, 0)).toBe(10)
+  })
+
+  it('top N and minimum share leave archetypes out of the allocation', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+
+    fireEvent.click(screen.getByRole('radio', { name: '6' }))
+    setNumber('Minimum share %', '15')
+    expect(within(row("N's Zoroark ex")).getByText('Below threshold')).toBeTruthy()
+    expect(within(row("N's Zoroark ex")).getByLabelText('Allocated matches').textContent).toBe('0')
+    expect(screen.getByText('Σ 30 of 30 matches')).toBeTruthy()
+  })
+
+  it('unknown matchup shows No data and gets the minimum', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'By matchup difficulty' }))
+    expect((screen.getByLabelText("Your deck's archetype") as HTMLSelectElement).value).toBe('dragapult-ex')
+
+    const zoroark = row("N's Zoroark ex")
+    expect(within(zoroark).getByText('No data')).toBeTruthy()
+    expect(within(zoroark).getByText('Unknown matchup')).toBeTruthy()
+    expect(within(zoroark).getByLabelText('Allocated matches').textContent).toBe('1')
+    expect(within(row('Gardevoir ex')).getByText(/^60.* · n=20$/)).toBeTruthy()
+    expect(screen.getByText('Σ 30 of 30 matches')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Leave out' }))
+    expect(within(row("N's Zoroark ex")).getByLabelText('Allocated matches').textContent).toBe('0')
+  })
+
+  it('mirror cell shows its match count as the sample', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'By matchup difficulty' }))
+    expect(within(row('Dragapult ex')).getByText(/^Mirror .* · n=4$/)).toBeTruthy()
+  })
+
+  it('infeasible budget explains and disables Continue', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+
+    setNumber('Budget in matches', '3')
+    expect(screen.getByRole('alert').textContent).toBe('A budget of 3 matches cannot give 4 archetypes their minimum of 1 each (4 needed).')
+    expect(screen.queryByText(/^Σ/)).toBeNull()
+    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true)
+
+    setNumber('Budget in matches', '')
+    expect(screen.getByRole('alert').textContent).toBe('The budget must be a whole number of matches, at least 1.')
+    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('a minimum that is not a whole number explains itself and disables Continue', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+
+    setNumber('Minimum matches per target', '1.5')
+    expect(screen.getByRole('alert').textContent).toBe('Minimum matches per target must be a whole number, 0 or more.')
+    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('a provisional snapshot carries a warning, and the query parameter picks the snapshot', async () => {
+    const base = sampleSnapshot()
+    await db.metaSnapshots.bulkAdd([
+      sampleSnapshot({ id: 'snap-old', name: 'Older meta', createdAt: '2026-11-01T12:00:00.000Z', coverage: { ...base.coverage, provisional: true } }),
+      sampleSnapshot({ id: 'snap-new', name: 'Newer meta', createdAt: '2026-11-20T12:00:00.000Z' }),
+    ])
+    renderAt('/testing/from-meta?snapshot=snap-old')
+
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+    expect((screen.getByLabelText('Snapshot') as HTMLSelectElement).value).toBe('snap-old')
+    expect(screen.getByText(/^Provisional/)).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Snapshot'), { target: { value: 'snap-new' } })
+    await waitFor(() => expect((screen.getByLabelText('Snapshot') as HTMLSelectElement).value).toBe('snap-new'))
+    expect(screen.queryByText(/^Provisional/)).toBeNull()
+  })
+
+  it('Continue opens the form with targets and banner, Save stores origin meta', async () => {
+    await db.metaSnapshots.add(sampleSnapshot({ name: 'Weekly meta' }))
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+
+    await screen.findByLabelText('Plan name', {}, SLOW)
+    expect(screen.getByTestId('where').textContent).toBe('/testing/new')
+    expect(screen.getByRole('note').textContent)
+      .toBe('Targets from snapshot Weekly meta. Edit them freely; the original allocation is kept with the plan.')
+    expect(screen.getAllByLabelText(/^Target matches \d+$/)).toHaveLength(4)
+
+    fireEvent.change(screen.getByLabelText('Plan name'), { target: { value: 'Meta week' } })
+    await pickSelect(screen.getByRole('combobox', { name: 'Deck' }), 'Dragapult Dusknoir')
+    await pickSelect(screen.getByRole('combobox', { name: 'Version under test' }), 'v1.0.0')
+    fireEvent.change(screen.getByLabelText('Hypothesis'), { target: { value: 'The list holds up against the field' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save plan' }))
+
+    const [plan] = await waitFor(async () => {
+      const rows = await db.testingPlans.toArray()
+      expect(rows).toHaveLength(1)
+      return rows
+    }, SLOW)
+    expect(plan.origin.kind).toBe('meta')
+    if (plan.origin.kind !== 'meta') throw new Error('expected a meta origin')
+    expect(plan.origin.snapshotId).toBe('snap-1')
+    expect(plan.origin.strategy).toBe('share')
+    expect(plan.origin.params.allocation).toHaveLength(4)
+    expect(plan.origin.methodology).toEqual(sampleSnapshot().methodology)
+    expect(plan.targets.map(t => t.targetMatches)).toEqual(plan.origin.params.allocation.map(a => a.matches))
+  })
+
+  it('the plan form without builder state stays unchanged', async () => {
+    renderAt('/testing/new')
+    await screen.findByLabelText('Plan name', {}, SLOW)
+    expect(screen.queryByRole('note')).toBeNull()
+    expect(screen.getAllByLabelText(/^Target matches \d+$/)).toHaveLength(1)
+  })
+})
+
+describe('Meta plan builder (desktop)', () => {
+  it('desktop layout', async () => {
+    desktop = true
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+
+    const list = await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+    const grid = list.closest('[data-size]')?.parentElement as HTMLElement
+    expect(grid.className).toContain('grid-cols-4')
+    expect(grid.className).not.toContain('grid-cols-2')
+    expect(screen.getByText('Σ 30 of 30 matches')).toBeTruthy()
+  })
+})

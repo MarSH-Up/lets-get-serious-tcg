@@ -14,6 +14,7 @@ import { BentoGrid, BentoTile, StatTile } from '@/components/bento'
 import { MatchupProgressRow } from '@/components/testing/MatchupProgressRow'
 import { StartPlanSessionSheet } from '@/components/testing/StartPlanSessionSheet'
 import { PlanAnalysis } from '@/components/testing/PlanAnalysis'
+import { PlanOriginCard } from '@/components/testing/PlanOriginCard'
 import { planLogUrl, planSessionIssue, type PlanSessionIssue } from './planSession'
 import type { MatchResult, TestingPlan } from '@/types'
 
@@ -125,6 +126,7 @@ function TestingView({ plan, versionExists, isDesktop }: { plan: TestingPlan; ve
           <div className="mt-0.5 text-xs text-muted-foreground">{FORMAT_LABEL[plan.format]}</div>
           <p className="mt-2 text-sm leading-snug">{plan.hypothesis}</p>
         </BentoTile>
+        <PlanOriginCard plan={plan} />
         {closed && (
           <BentoTile size="2x1" tone="muted" className="min-h-0">
             <p className="text-sm">{closed}</p>

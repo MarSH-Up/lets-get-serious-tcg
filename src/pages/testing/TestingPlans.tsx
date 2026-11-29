@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { FlaskConical, Plus, Upload } from 'lucide-react'
+import { BarChart3, FlaskConical, Plus, Upload } from 'lucide-react'
 import { BentoGrid, BentoTile } from '@/components/bento'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { PlanImportDialog } from '@/components/testing/PlanImportDialog'
 import { SegmentedResultBar } from '@/components/testing/SegmentedResultBar'
 import { useArchetypes } from '@/hooks/useArchetypes'
+import { META_PATHS } from '@/meta/paths'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { usePlanSeries, useTestingPlans } from '@/hooks/useTestingPlans'
 import { planProgress, type PlanProgress } from '@/stats/planStats'
@@ -202,6 +203,13 @@ export default function TestingPlans() {
             <Upload aria-hidden className="size-4" />
             Import template
           </button>
+          <Link
+            to={META_PATHS.metaPlan}
+            className="inline-flex h-11 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-sm font-medium text-foreground no-underline"
+          >
+            <BarChart3 aria-hidden className="size-4" />
+            From meta
+          </Link>
           <Link
             to="/testing/new"
             className="inline-flex h-11 items-center gap-1.5 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground no-underline"

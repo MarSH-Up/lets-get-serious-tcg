@@ -84,6 +84,7 @@ function renderAt(path: string) {
       <Routes>
         <Route path="/testing" element={<TestingPlans />} />
         <Route path="/testing/new" element={<TestingPlanForm />} />
+        <Route path="/testing/from-meta" element={<div>Meta plan builder</div>} />
         <Route path="/testing/:planId/edit" element={<TestingPlanForm />} />
         <Route path="/testing/:planId" element={<div>Plan detail</div>} />
       </Routes>
@@ -196,6 +197,15 @@ describe('Plan list (mobile)', () => {
     const sizes = screen.getAllByRole('link').filter(l => l.hasAttribute('data-size')).map(l => l.getAttribute('data-size'))
     expect(sizes.sort()).toEqual(['2x1', '2x2'])
     expect(screen.getByRole('link', { name: 'New plan' }).getAttribute('href')).toBe('/testing/new')
+  })
+
+  it('From meta opens the builder', async () => {
+    renderAt('/testing')
+    const link = await screen.findByRole('link', { name: 'From meta' })
+    expect(link.getAttribute('href')).toBe('/testing/from-meta')
+    fireEvent.click(link)
+    expect(await screen.findByText('Meta plan builder')).toBeTruthy()
+    expect(screen.getByTestId('where').textContent).toBe('/testing/from-meta')
   })
 
   it('opens the plan detail from its card', async () => {

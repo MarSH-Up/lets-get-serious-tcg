@@ -15,6 +15,7 @@ import {
   PlanLockedError,
   PlanValidationError,
   type PlanInput,
+  type PlanOriginDraft,
 } from './testingPlanRepo'
 import {
   createSeries,
@@ -27,7 +28,8 @@ import {
   type NewSeriesInput,
 } from './seriesRepo'
 import { groupIntoSeries } from '../utils/series'
-import type { Deck, DeckVersion, MatchLog, PlanTarget, Session, TestingPlan } from '../types'
+import { sampleSnapshot } from '../meta/__fixtures__/snapshot'
+import type { Deck, DeckVersion, MatchLog, MethodologyVersion, PlanTarget, Session, TestingPlan } from '../types'
 
 const DECK: Deck = { id: 'd1', name: 'Dragapult Dusknoir', archetype: 'Dragapult', createdAt: '2026-08-01T00:00:00.000Z' }
 const OTHER_DECK: Deck = { id: 'd2', name: 'Gholdengo', archetype: 'Gholdengo', createdAt: '2026-08-01T00:00:00.000Z' }
@@ -488,5 +490,81 @@ describe('testing plan repository', () => {
 
     expect(await findDanglingPlanRefs()).toEqual([orphan.id])
     expect((await db.series.where('testingPlanId').equals(p.id).toArray()).map(r => r.id)).toEqual([member.id])
+  })
+})
+
+describe('plans made from a snapshot', () => {
+  const ORIGIN: PlanOriginDraft = {
+    kind: 'meta',
+    snapshotId: 'snap-1',
+    strategy: 'share',
+    params: {
+      budget: 10,
+      topN: 4,
+      minShare: 0.02,
+      minPerTarget: 1,
+      allocation: [{ archetypeId: 'a1', matches: 6 }, { archetypeId: 'a2', matches: 4 }],
+    },
+  }
+  const TARGETS: PlanTarget[] = [
+    { archetypeId: 'a1', archetypeName: 'Gardevoir ex', targetMatches: 6 },
+    { archetypeId: 'a2', archetypeName: 'Charizard ex', targetMatches: 4 },
+  ]
+
+  beforeEach(async () => {
+    await db.open()
+    await Promise.all([db.series.clear(), db.testingPlans.clear(), db.decks.clear(), db.deckVersions.clear(), db.metaSnapshots.clear()])
+    await db.decks.bulkAdd([DECK])
+    await db.deckVersions.bulkAdd([V1, V2])
+    await db.metaSnapshots.add(sampleSnapshot())
+  })
+
+  it('createPlan without origin stays manual', async () => {
+    const created = await createPlan(planInput())
+    expect(created.origin).toEqual({ kind: 'manual' })
+    expect((await db.testingPlans.get(created.id))?.origin).toEqual({ kind: 'manual' })
+  })
+
+  it('meta origin copies the snapshot methodology, not the caller\'s', async () => {
+    const forged: MethodologyVersion = { ...sampleSnapshot().methodology, statsDefinitions: 'forged/9', mappingSet: 'ms1-00000000' }
+    const created = await createPlan(planInput({ targets: TARGETS }), { ...ORIGIN, methodology: forged } as PlanOriginDraft)
+    const stored = await db.testingPlans.get(created.id)
+    expect(stored?.origin).toEqual({
+      kind: 'meta',
+      snapshotId: 'snap-1',
+      strategy: 'share',
+      params: ORIGIN.params,
+      methodology: sampleSnapshot().methodology,
+    })
+  })
+
+  it('missing snapshot refused, nothing written', async () => {
+    await expect(createPlan(planInput({ targets: TARGETS }), { ...ORIGIN, snapshotId: 'ghost' }))
+      .rejects.toThrow('The snapshot behind these targets no longer exists')
+    await expect(createPlan(planInput({ targets: TARGETS }), { ...ORIGIN, snapshotId: 'ghost' })).rejects.toBeInstanceOf(PlanValidationError)
+    expect(await db.testingPlans.count()).toBe(0)
+  })
+
+  it('duplicatePlan keeps the meta origin', async () => {
+    const source = await createPlan(planInput({ targets: TARGETS }), ORIGIN)
+    const copy = await duplicatePlan(source.id, 'v2')
+    expect(copy.origin).toEqual(source.origin)
+    expect((await db.testingPlans.get(copy.id))?.origin).toEqual(source.origin)
+  })
+
+  it('updatePlan of targets keeps origin and records a revision', async () => {
+    const source = await createPlan(planInput({ targets: TARGETS }), ORIGIN)
+    await updatePlan(source.id, { targets: [{ archetypeId: 'a1', archetypeName: 'Gardevoir ex', targetMatches: 9 }] })
+    const stored = await db.testingPlans.get(source.id)
+    expect(stored?.origin).toEqual(source.origin)
+    expect(stored?.revisions.map(r => r.field)).toEqual(['targets'])
+    expect(stored?.targets[0].targetMatches).toBe(9)
+  })
+
+  it('deleting the snapshot later leaves the plan\'s targets and origin unchanged', async () => {
+    const source = await createPlan(planInput({ targets: TARGETS }), ORIGIN)
+    const before = await db.testingPlans.get(source.id)
+    await db.metaSnapshots.delete('snap-1')
+    expect(await db.testingPlans.get(source.id)).toEqual(before)
   })
 })
