@@ -4,7 +4,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom'
 import { toast } from 'sonner'
 import SessionList from './SessionList'
-import type { MatchLog, Session } from '../types'
+import type { MatchLog, SeriesRow, Session } from '../types'
 
 const deleteSession = vi.fn()
 const restoreSession = vi.fn()
@@ -32,6 +32,7 @@ function game(sessionId: string, seriesId: string, result: MatchLog['result']): 
 }
 
 let activeSessionId: string | null = null
+let seriesRowsFixture: SeriesRow[] = []
 
 vi.mock('../hooks/useSessions', () => ({
   useSessions: () => ({
@@ -41,6 +42,7 @@ vi.mock('../hooks/useSessions', () => ({
       game('league', 'bo3', 'win'), game('league', 'bo3', 'loss'), game('league', 'bo3', 'win'),
       game('league', 'solo', 'loss'),
     ],
+    seriesRows: seriesRowsFixture,
     loading: false,
     deleteSession,
     restoreSession,
@@ -66,6 +68,7 @@ describe('Sessions list', () => {
   beforeEach(() => {
     n = 0
     activeSessionId = null
+    seriesRowsFixture = []
     deleteSession.mockReset()
     deleteSession.mockResolvedValue({ session: LEAGUE, games: [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }, { id: 'm4' }] })
     restoreSession.mockReset()
@@ -82,6 +85,21 @@ describe('Sessions list', () => {
   it('counts matches rather than games, so a best-of-three counts once', () => {
     renderList()
     expect(screen.getByText('2 matches · 4 games')).toBeTruthy()
+  })
+
+  it('says No data, not nothing logged, when every match of a session was abandoned', () => {
+    seriesRowsFixture = [{
+      id: 'gone', sessionId: 'empty', bestOf: 1, verification: 'verified', end: 'abandoned',
+      context: {
+        sessionId: 'empty', sessionDate: '2026-08-01', sessionType: 'testing', location: 'Home',
+        myDeck: 'Gardevoir ex', myDeckVersion: 'v1.0.0', bestOf: 1,
+        opponentDeck: 'Charizard ex', opponentDeckConfidence: 'certain', primaryCause: '',
+      },
+      createdAt: '2026-08-01T10:00:00.000Z', updatedAt: '2026-08-01T10:00:00.000Z',
+    }]
+    renderList()
+    expect(screen.getByText('No data')).toBeTruthy()
+    expect(screen.queryByText('nothing logged')).toBeNull()
   })
 
   it('says plainly when a session has nothing logged', () => {

@@ -85,7 +85,7 @@ function SessionRow({
 
         <div style={{ width: 96, textAlign: 'right', flexShrink: 0 }}>
           {winRate === null ? (
-            <span style={{ fontSize: 12, color: T.ink4 }}>nothing logged</span>
+            <span style={{ fontSize: 12, color: T.ink4 }}>{matches === 0 ? 'nothing logged' : 'No data'}</span>
           ) : (
             <>
               <span style={{ fontFamily: T.mono, fontSize: 15, fontWeight: 700, color: winRate >= 0.5 ? T.win : T.loss }}>
@@ -131,10 +131,10 @@ function SessionRow({
 
 export default function SessionList() {
   const navigate = useNavigate()
-  const { sessions, matches, loading, deleteSession, restoreSession } = useSessions()
+  const { sessions, matches, seriesRows, loading, deleteSession, restoreSession } = useSessions()
   const { activeSession, clearSession } = useActiveSession()
 
-  const summaries = summarizeSessions(sessions, matches)
+  const summaries = summarizeSessions(sessions, matches, seriesRows)
   const totalGames = matches.length
 
   async function handleDelete(sessionId: string) {

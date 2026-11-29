@@ -37,18 +37,20 @@ export async function restoreRemovedSession(removed: DeletedSession): Promise<vo
   })
 }
 
-/** Live view of every session together with the games logged into them. */
+/** Live view of every session together with the games and series rows logged into them. */
 export function useSessions() {
   const data = useLiveQuery(async () => {
-    const [sessions, matches] = await Promise.all([
+    const [sessions, matches, seriesRows] = await Promise.all([
       db.sessions.orderBy('createdAt').reverse().toArray(),
       db.matchLogs.toArray(),
+      db.series.toArray(),
     ])
-    return { sessions, matches }
+    return { sessions, matches, seriesRows }
   }, [])
 
   const sessions = data?.sessions ?? []
   const matches = data?.matches ?? []
+  const seriesRows = data?.seriesRows ?? []
 
   async function endSession(sessionId: string) {
     await db.sessions.update(sessionId, { isActive: false })
@@ -60,6 +62,7 @@ export function useSessions() {
   return {
     sessions,
     matches,
+    seriesRows,
     loading: data === undefined,
     refresh,
     deleteSession: removeSession,
