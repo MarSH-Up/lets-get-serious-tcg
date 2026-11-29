@@ -1,4 +1,4 @@
-import { AUTO_SCOPE, REVALIDATE_AFTER_MS } from '../limits'
+import { AUTO_SCOPE, COMPLETED_AFTER_HOURS, REVALIDATE_AFTER_MS } from '../limits'
 import { tournamentStatus } from '../status'
 import type { MetaTournament, SyncJob, SyncReason } from '../types'
 import { etaMs, type BudgetStatus } from './budget'
@@ -77,23 +77,31 @@ function fetchedAtMs(job: SyncJob | undefined): number | null {
 }
 
 /**
- * Live or not-yet-completed Limitless Play tournaments: each standings or
- * pairings endpoint whose own job is done and was fetched more than
- * REVALIDATE_AFTER_MS ago is planned again. An endpoint never downloaded, or
- * whose job failed or was cancelled, is never revived here: its download needs
- * consent or a manual retry. Enqueue with `force`.
+ * When an endpoint fetched at `at` is out of date: while the tournament is not
+ * completed, once older than REVALIDATE_AFTER_MS; once completed, only when it
+ * was fetched before the completion moment (one final snapshot), never again.
+ */
+function staleBefore(t: MetaTournament, now: Date): number {
+  if (tournamentStatus(t, now) !== 'completed') return now.getTime() - REVALIDATE_AFTER_MS
+  return new Date(t.date).getTime() + COMPLETED_AFTER_HOURS * 3_600_000
+}
+
+/**
+ * Limitless Play tournaments: each standings or pairings endpoint whose own job
+ * is done and is out of date (see `staleBefore`) is planned again, so a live
+ * event is re-downloaded until it completes plus once after. An endpoint never
+ * downloaded, or whose job failed or was cancelled, is never revived here: its
+ * download needs consent or a manual retry. Enqueue with `force`.
  */
 export function planRevalidation(ts: MetaTournament[], jobs: SyncJob[], now: Date): JobSpec[] {
   const byId = new Map(jobs.map(j => [j.id, j]))
-  const staleBefore = now.getTime() - REVALIDATE_AFTER_MS
-  return ts
-    .filter(t => isPlay(t) && tournamentStatus(t, now) !== 'completed')
-    .flatMap(t =>
-      REVALIDATED_ENDPOINTS.map(endpoint => spec(t, endpoint, 'revalidate')).filter(s => {
-        const at = fetchedAtMs(byId.get(jobId(s)))
-        return at !== null && at < staleBefore
-      }),
-    )
+  return ts.filter(isPlay).flatMap(t => {
+    const before = staleBefore(t, now)
+    return REVALIDATED_ENDPOINTS.map(endpoint => spec(t, endpoint, 'revalidate')).filter(s => {
+      const at = fetchedAtMs(byId.get(jobId(s)))
+      return at !== null && at < before
+    })
+  })
 }
 
 export interface DownloadEstimate {

@@ -287,6 +287,9 @@ function MetagameView(props: { data: TournamentDetailData; view: ArchetypeView; 
         <p className="text-sm">Players registered several decks: no entry is attributed to an archetype.</p>
       )}
       {!fromStandings && aggregateCaption}
+      {share.provisional && share.classifiedEntries > 0 && (
+        <p className="text-xs font-medium text-muted-foreground">Provisional · the tournament is still running</p>
+      )}
       {share.classifiedEntries === 0 ? (
         <p className="text-sm text-muted-foreground">No data</p>
       ) : desktop ? (
@@ -624,7 +627,7 @@ function DetailView({ data }: { data: TournamentDetailData }) {
   const tabs: TabKey[] = ['standings', 'metagame', 'pairings', 'decklists', ...(cut !== null ? (['topcut'] as const) : [])]
   const active = tabs.includes(tab) ? tab : 'standings'
   const queued = data.jobs.filter(j => LIVE_JOB_STATUSES.includes(j.status)).map(j => j.endpoint)
-  const canRefresh = t.provider === 'limitless-play' && status === 'completed'
+  const canRefresh = t.provider === 'limitless-play' && (status === 'live' || status === 'completed')
 
   function refresh() {
     requestDownload(planRefresh(t), { force: true })

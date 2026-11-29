@@ -18,6 +18,8 @@ export const BACKOFF_MAX_MS = 300_000
 /** A Limitless Play tournament older than this reads as completed. */
 export const COMPLETED_AFTER_HOURS = 24
 export const REVALIDATE_AFTER_MS = 3_600_000
+/** How often the app host looks for live tournaments due for revalidation while the app is open. */
+export const REVALIDATE_CHECK_MS = 300_000
 export const DISCOVERY_STALE_MS = 1_800_000
 
 export const AUTO_SCOPE = { days: 30, minPlayers: 64 } as const

@@ -158,6 +158,18 @@ describe('progressive download planner', () => {
     })
   })
 
+  it('planRevalidation takes one final snapshot of a tournament last fetched before it completed', () => {
+    // Started 30 h ago: completed 6 h ago (COMPLETED_AFTER_HOURS = 24).
+    const justCompleted = tournament('done', 30 * HOUR, 200)
+    const beforeEnd = doneJob(justCompleted, 'standings', 8 * HOUR)
+    const afterEnd = doneJob(justCompleted, 'pairings', 5 * HOUR)
+    expect(summary(planRevalidation([justCompleted], [beforeEnd, afterEnd], NOW))).toEqual({
+      'limitless-play:done': ['standings:revalidate'],
+    })
+    expect(planRevalidation([justCompleted], [doneJob(justCompleted, 'standings', 6 * HOUR - 1)], NOW)).toEqual([])
+    expect(planRevalidation([tournament('x', 30 * HOUR, 200, { provider: 'manual-import' })], [], NOW)).toEqual([])
+  })
+
   it('planRevalidation only re-plans endpoints whose own job is done and stale', () => {
     const live = tournament('live', 2 * HOUR, 200)
     const failed = doneJob(live, 'pairings', 2 * HOUR, 'failed')

@@ -6,12 +6,13 @@ import { cleanup, render, waitFor } from '@testing-library/react'
 import detailsFixture from '../../providers/__fixtures__/details.json'
 import { metaDb } from '../db'
 import { DISCOVERY_STALE_MS } from '../limits'
-import type { SyncEndpoint, SyncReason } from '../types'
+import type { MetaTournament, SyncEndpoint, SyncReason } from '../types'
 import { budgetStatus, etaMs } from './budget'
 import { enqueueJobs, jobId, leaseNext, setQueuePaused, type JobSpec } from './jobs'
 import {
   AUTO_SYNC_KEY,
   MetaSyncHost,
+  enqueueRevalidation,
   getAutoConsent,
   requestDownload,
   setAutoConsent,
@@ -25,6 +26,28 @@ const NOW = new Date('2026-11-29T12:00:00.000Z')
 
 function spec(id: string, endpoint: SyncEndpoint = 'details', reason: SyncReason = 'window'): JobSpec {
   return { provider: P, endpoint, tournamentId: `${P}:${id}`, page: null, reason }
+}
+
+const HOUR = 3_600_000
+
+function playRow(externalId: string, ageMs: number): MetaTournament {
+  return {
+    id: `${P}:${externalId}`, provider: P, externalId, name: `Fictional Cup ${externalId}`,
+    date: new Date(NOW.getTime() - ageMs).toISOString(), format: 'STANDARD', players: 150, organizerId: null,
+    organizerName: null, country: null, city: null, platform: null,
+    classification: { setting: 'unknown', official: 'unknown', status: 'unknown' }, phases: null, hasDecklists: null,
+    multideck: null, granularity: ['tournamentMetadata', 'standings', 'individualPairings'], importId: null, pinned: false,
+    provenance: { provider: P, externalId, sourceUrl: null, sourceName: 'Limitless Play' },
+    discoveredAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+  }
+}
+
+/** Standings, details and pairings of `t`, all done and fetched `fetchedAgoMs` before NOW. */
+async function downloaded(t: MetaTournament, fetchedAgoMs: number) {
+  const endpoints: SyncEndpoint[] = ['standings', 'details', 'pairings']
+  await enqueueJobs(endpoints.map(endpoint => ({ ...spec(t.externalId, endpoint, 'recent128') })), NOW.getTime())
+  const fetchedAt = new Date(NOW.getTime() - fetchedAgoMs).toISOString()
+  await metaDb.syncJobs.where('tournamentId').equals(t.id).modify({ status: 'done', fetchedAt })
 }
 
 const discoveryJobs = () => metaDb.syncJobs.filter(j => j.endpoint === 'discovery').toArray()
@@ -235,6 +258,47 @@ describe('meta sync host and hooks', () => {
     expect(await requestDownload([spec('t1', 'details', 'manual')])).toBe(0)
     expect(await requestDownload([spec('t1', 'details', 'manual')], { force: true })).toBe(1)
     expect((await metaDb.syncJobs.get(jobId(spec('t1'))))?.status).toBe('pending')
+  })
+
+  it('enqueueRevalidation re-queues stale standings and pairings of live tournaments, last, and never while paused', async () => {
+    const live = playRow('live', 2 * HOUR)
+    const fresh = playRow('fresh', 2 * HOUR)
+    const old = playRow('old', 5 * 24 * HOUR)
+    await metaDb.tournaments.bulkPut([live, fresh, old])
+    await downloaded(live, 2 * HOUR)
+    await downloaded(fresh, 10 * 60_000)
+    await downloaded(old, 3 * 24 * HOUR)
+
+    await setQueuePaused(true)
+    expect(await enqueueRevalidation(NOW)).toBe(0)
+    expect(await metaDb.syncJobs.where('status').notEqual('done').count()).toBe(0)
+    await setQueuePaused(false)
+
+    expect(await enqueueRevalidation(NOW)).toBe(2)
+    const requeued = await metaDb.syncJobs.where('status').equals('pending').toArray()
+    expect(requeued.map(j => `${j.tournamentId}:${j.endpoint}`).sort()).toEqual([`${live.id}:pairings`, `${live.id}:standings`])
+    expect(requeued.every(j => j.reason === 'revalidate' && j.priority >= 500)).toBe(true)
+    expect((await metaDb.syncJobs.get(jobId(spec('live', 'details'))))?.status).toBe('done')
+    expect(await enqueueRevalidation(NOW)).toBe(0)
+  })
+
+  it('MetaSyncHost revalidates a live tournament fetched 2 h ago as soon as it mounts', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+    let release: () => void = () => {}
+    const fetchMock = stubFetch(new Promise<void>(resolve => (release = resolve)))
+    const live = playRow('live', 2 * HOUR)
+    await metaDb.tournaments.put(live)
+    await downloaded(live, 2 * HOUR)
+
+    render(<MetaSyncHost />)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    expect(String(fetchMock.mock.calls[0][0])).toBe('https://play.limitlesstcg.com/api/tournaments/live/standings')
+    const standings = await metaDb.syncJobs.get(jobId(spec('live', 'standings')))
+    expect(standings).toMatchObject({ status: 'leased', reason: 'revalidate' })
+    expect((await metaDb.syncJobs.get(jobId(spec('live', 'pairings'))))?.status).toBe('pending')
+    cleanup()
+    release()
   })
 
   it('useMetaSyncStatus reports pending requests, budget and ETA', async () => {

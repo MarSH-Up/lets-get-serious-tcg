@@ -357,12 +357,24 @@ describe('Tournament detail', () => {
     })
   })
 
-  it('a live tournament offers no Refresh', async () => {
+  it('a live tournament can be refreshed and its metagame reads provisional', async () => {
     const live = held(playTournament(0, 0.5))
     await seedHeld(live)
     renderDetail(live.id)
     await screen.findByRole('heading', { level: 1, name: 'Fictional Cup 1' })
     expect(screen.getByText('Live')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull()
+    const panel = await openTab('Metagame')
+    expect(within(panel).getByText(/Provisional/).textContent).toContain('still running')
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(async () => expect(await metaDb.syncJobs.where('tournamentId').equals(live.id).count()).toBe(3))
+    expect(await screen.findByText('Refresh queued')).toBeTruthy()
+  })
+
+  it('a completed tournament metagame is not provisional', async () => {
+    await seedHeld()
+    renderDetail(A.id)
+    const panel = await openTab('Metagame')
+    await within(panel).findAllByText(/of 10 entries/)
+    expect(within(panel).queryByText(/Provisional/)).toBeNull()
   })
 })

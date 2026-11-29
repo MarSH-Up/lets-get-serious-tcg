@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { createLimitlessPlayProvider } from '../../providers/limitlessPlay'
 import { metaDb } from '../db'
-import { DISCOVERY_STALE_MS } from '../limits'
-import type { DiscoveryRun, SyncJob } from '../types'
+import { DISCOVERY_STALE_MS, REVALIDATE_CHECK_MS } from '../limits'
+import type { DiscoveryRun, MetaTournament, SyncJob } from '../types'
 import { budgetStatus, etaMs, type BudgetStatus } from './budget'
 import { enqueueJobs, isQueuePaused, queueSummary, type JobSpec, type QueueSummary } from './jobs'
+import { planRevalidation } from './planner'
 import { IDLE_WAKE_MS, abortableSleep, startSyncLoop } from './runner'
 
 /**
@@ -62,10 +63,46 @@ async function hasRunnableWork(): Promise<boolean> {
   return (await metaDb.syncJobs.where('status').anyOf('pending', 'leased').count()) > 0
 }
 
-/** Runs the sync loop while there is work and the queue is not paused; aborts on unmount or when none remains. */
+/**
+ * Re-queues (forced, lowest priority) the standings and pairings of Limitless
+ * Play tournaments that planRevalidation finds out of date: live events whose
+ * download is older than REVALIDATE_AFTER_MS, and one final download of an
+ * event fetched before it completed. Only endpoints already downloaded; nothing
+ * while the queue is paused. Returns jobs re-queued.
+ */
+export async function enqueueRevalidation(now: Date): Promise<number> {
+  return metaDb.transaction('rw', [metaDb.syncJobs, metaDb.tournaments, metaDb.syncState], async () => {
+    if (await isQueuePaused()) return 0
+    const done = await metaDb.syncJobs
+      .where('status')
+      .equals('done')
+      .filter(j => j.endpoint === 'standings' || j.endpoint === 'pairings')
+      .toArray()
+    const ids = [...new Set(done.flatMap(j => (j.tournamentId ? [j.tournamentId] : [])))]
+    const tournaments = (await metaDb.tournaments.bulkGet(ids)).filter((t): t is MetaTournament => t !== undefined)
+    const specs = planRevalidation(tournaments, done, now)
+    if (specs.length === 0) return 0
+    const { added, promoted } = await enqueueJobs(specs, now.getTime(), { force: true })
+    return added + promoted
+  })
+}
+
+/**
+ * Runs the sync loop while there is work and the queue is not paused; aborts on unmount or when none remains.
+ * While mounted it also looks for tournaments due for revalidation every REVALIDATE_CHECK_MS.
+ */
 export function MetaSyncHost(): null {
   const [owner] = useState(() => crypto.randomUUID())
   const active = useLiveQuery(hasRunnableWork, [], false)
+
+  useEffect(() => {
+    const check = () => {
+      enqueueRevalidation(new Date()).catch(() => undefined)
+    }
+    check()
+    const id = setInterval(check, REVALIDATE_CHECK_MS)
+    return () => clearInterval(id)
+  }, [])
 
   useEffect(() => {
     if (!active) return
