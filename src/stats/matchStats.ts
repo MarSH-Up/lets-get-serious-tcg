@@ -19,6 +19,8 @@ export interface Assessment {
   unit: 'game' | 'series'
   setupQuality: SetupQuality
   brickLevel: BrickLevel
+  /** Result of the game, or of the series when the answer counts once per series. */
+  result: MatchResult
   seriesId: string
 }
 
@@ -64,6 +66,7 @@ function assessmentsOf(s: MatchSeries): Assessment[] {
     unit: 'series',
     setupQuality: g.setupQuality,
     brickLevel: g.brickLevel,
+    result: s.result,
     seriesId: s.seriesId,
   })
 
@@ -73,6 +76,7 @@ function assessmentsOf(s: MatchSeries): Assessment[] {
     unit: 'game',
     setupQuality: g.setupQuality,
     brickLevel: g.brickLevel,
+    result: g.result,
     seriesId: s.seriesId,
   }))
 

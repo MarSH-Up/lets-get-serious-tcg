@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Info } from 'lucide-react'
@@ -19,7 +20,9 @@ import { LGSWordmark } from '@/components/LGSWordmark'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { opponentGroupKey, resolveOpponentGroup } from '@/utils/opponentMerge'
 import { groupIntoSeries } from '@/utils/series'
-import type { MatchResult } from '@/types'
+import type { MatchSeries } from '@/utils/series'
+import { matchRecord, matchWinRate, streak } from '@/stats/matchStats'
+import type { Deck, MatchResult } from '@/types'
 
 // ── Design tokens ──────────────────────────────────────────────────────────────
 
@@ -171,6 +174,61 @@ function ActionCard({ label, sub, icon, onClick }: { label: string; sub: string;
   )
 }
 
+// ── Deck performance ───────────────────────────────────────────────────────────
+
+interface DeckPerformance {
+  key: string
+  name: string
+  pokemon?: string[]
+  w: number
+  l: number
+  t: number
+  total: number
+  wr: number
+}
+
+/**
+ * Finalized matches grouped by the deck they were logged with. The id is the
+ * identity, so renaming a deck does not split its history; the name snapshot is
+ * only a fallback for ids that no longer match a deck, and is labeled as such.
+ */
+function deckPerformance(series: MatchSeries[], decks: Deck[]): DeckPerformance[] {
+  const decksById = new Map(decks.map(d => [d.id, d]))
+  const groups = new Map<string, { name: string; pokemon?: string[]; series: MatchSeries[] }>()
+
+  for (const s of series) {
+    const id = s.row?.myDeckId ?? s.lead?.myDeckId
+    const deck = id ? decksById.get(id) : undefined
+    const key = deck ? `id:${deck.id}` : `name:${s.context.myDeck}`
+    const name = deck ? deck.name : `${s.context.myDeck} (unlinked)`
+    const group = groups.get(key) ?? { name, pokemon: deck?.pokemon, series: [] }
+    group.series.push(s)
+    groups.set(key, group)
+  }
+
+  return Array.from(groups.entries())
+    .map(([key, g]) => {
+      const record = matchRecord(g.series)
+      const estimate = matchWinRate(record)
+      return {
+        key,
+        name: g.name,
+        pokemon: g.pokemon?.length ? g.pokemon : undefined,
+        w: record.wins,
+        l: record.losses,
+        t: record.ties,
+        total: record.n,
+        wr: Math.round((estimate?.rate ?? 0) * 100),
+      }
+    })
+    .sort((a, b) => b.total - a.total)
+    .slice(0, 6)
+}
+
+function notFinishedText(count: number): string {
+  return count > 0 ? `${count} match${count !== 1 ? 'es' : ''} not finished, excluded` : ''
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function Home() {
@@ -181,45 +239,45 @@ export default function Home() {
   const { matches: allMatches } = useMatches()
   const { archetypes } = useArchetypes()
   const { decks } = useDecks()
-  const deckPokemonByName = new Map(decks.filter(d => d.pokemon?.length).map(d => [d.name, d.pokemon!]))
   const [infoOpen, setInfoOpen] = useState(false)
   const [sessionCount, setSessionCount] = useState(0)
 
   useState(() => { db.sessions.count().then(setSessionCount) })
 
-  // A BO3 counts as one match, not as its two or three games.
-  const sessionSeries = groupIntoSeries(matches)
-  const allSeries = groupIntoSeries(allMatches)
+  // A BO3 counts as one match, not as its two or three games. The series rows
+  // carry verified ends, so abandoned matches drop out of every figure below.
+  const seriesRows = useLiveQuery(() => db.series.toArray(), [])
+  const sessionSeries = groupIntoSeries(matches, seriesRows ?? [])
+  const allSeries = groupIntoSeries(allMatches, seriesRows ?? [])
+  const sessionFinal = sessionSeries.filter(s => s.finalized)
+  const allFinal = allSeries.filter(s => s.finalized)
 
-  const wins = sessionSeries.filter(s => s.result === 'win').length
-  const losses = sessionSeries.filter(s => s.result === 'loss').length
-  const ties = sessionSeries.filter(s => s.result === 'tie').length
-  const total = sessionSeries.length
-  const wr = total > 0 ? Math.round((wins / total) * 100) : 0
-  const last7 = [...sessionSeries].reverse().slice(0, 7) as { result: MatchResult }[]
+  const sessionRecord = matchRecord(sessionSeries)
+  const allRecord = matchRecord(allSeries)
+  const wins = sessionRecord.wins
+  const losses = sessionRecord.losses
+  const ties = sessionRecord.ties
+  const total = sessionRecord.n
+  const wr = Math.round((matchWinRate(sessionRecord)?.rate ?? 0) * 100)
+  const last7 = [...sessionFinal].reverse().slice(0, 7) as { result: MatchResult }[]
 
-  const allWins = allSeries.filter(s => s.result === 'win').length
-  const allLosses = allSeries.filter(s => s.result === 'loss').length
-  const allTies = allSeries.filter(s => s.result === 'tie').length
-  const allTotal = allSeries.length
-  const allWr = allTotal > 0 ? Math.round((allWins / allTotal) * 100) : 0
+  const allWins = allRecord.wins
+  const allLosses = allRecord.losses
+  const allTies = allRecord.ties
+  const allTotal = allRecord.n
+  const allWr = Math.round((matchWinRate(allRecord)?.rate ?? 0) * 100)
+  const notFinishedNote = notFinishedText(allRecord.notFinalized)
+  const sessionNotFinishedNote = notFinishedText(sessionRecord.notFinalized)
 
   // Desktop streak
   const sessionType = activeSession?.type?.replace(/_/g, ' ') ?? ''
 
-  // Compute streak text for desktop
+  // The streak counts matches, so a won BO3 extends it by one.
   const streakText = (() => {
-    if (matches.length === 0) return ''
-    const sorted = [...matches]
-    const last = sorted[0]?.result
-    if (!last) return ''
-    let count = 0
-    for (const m of sorted) {
-      if (m.result === last) count++
-      else break
-    }
-    const word = last === 'win' ? 'win' : last === 'loss' ? 'loss' : 'tie'
-    return `${count}-${word} streak`
+    const current = streak(sessionSeries)
+    if (!current) return ''
+    const word = current.result === 'win' ? 'win' : current.result === 'loss' ? 'loss' : 'tie'
+    return `${current.count}-${word} streak`
   })()
 
   async function handleEndSession() {
@@ -233,20 +291,10 @@ export default function Home() {
   if (!activeSession && isDesktop) {
     const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
 
-    const deckPerf = Object.entries(
-      allSeries.reduce<Record<string, { w: number; l: number; t: number }>>((acc, s) => {
-        const key = s.context.myDeck
-        if (!acc[key]) acc[key] = { w: 0, l: 0, t: 0 }
-        if (s.result === 'win') acc[key].w++
-        else if (s.result === 'loss') acc[key].l++
-        else acc[key].t++
-        return acc
-      }, {})
-    ).map(([name, s]) => ({ name, ...s, total: s.w + s.l + s.t, wr: Math.round((s.w / (s.w + s.l + s.t)) * 100) }))
-      .sort((a, b) => b.total - a.total).slice(0, 6)
+    const deckPerf = deckPerformance(allFinal, decks)
 
     const matchupPerf = Object.entries(
-      allSeries.reduce<Record<string, { w: number; l: number; t: number }>>((acc, s) => {
+      allFinal.reduce<Record<string, { w: number; l: number; t: number }>>((acc, s) => {
         const key = opponentGroupKey(s.context)
         if (!key) return acc
         if (!acc[key]) acc[key] = { w: 0, l: 0, t: 0 }
@@ -258,7 +306,7 @@ export default function Home() {
     ).map(([key, s]) => ({ key, ...resolveOpponentGroup(key, archetypes), ...s, total: s.w + s.l + s.t, wr: Math.round((s.w / (s.w + s.l + s.t)) * 100) }))
       .sort((a, b) => b.total - a.total).slice(0, 6)
 
-    const recentStrip = allSeries.slice(0, 30).map(s => s.result as MatchResult)
+    const recentStrip = allFinal.slice(0, 30).map(s => s.result as MatchResult)
 
     return (
       <div style={{ padding: '28px 32px 60px' }}>
@@ -306,8 +354,8 @@ export default function Home() {
                 <div style={{ fontSize: 14, fontWeight: 600, color: T.ink, marginBottom: 14 }}>Deck performance</div>
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
                   {deckPerf.map((d, i) => (
-                    <div key={d.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderTop: i > 0 ? `1px solid ${T.hairline2}` : 'none' }}>
-                      {deckPokemonByName.has(d.name) && <ArchetypeSprite icons={deckPokemonByName.get(d.name)!} name={d.name} size={22} />}
+                    <div key={d.key} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderTop: i > 0 ? `1px solid ${T.hairline2}` : 'none' }}>
+                      {d.pokemon && <ArchetypeSprite icons={d.pokemon} name={d.name} size={22} />}
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 13, fontWeight: 500, color: T.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</div>
                         <div style={{ fontSize: 11, color: T.ink3, marginTop: 1, fontFamily: T.mono }}>{d.w}–{d.l}{d.t > 0 ? `–${d.t}` : ''} · {d.total} matches</div>
@@ -347,6 +395,10 @@ export default function Home() {
               </div>
             )}
           </>
+        )}
+
+        {notFinishedNote && (
+          <p style={{ fontSize: 12, color: T.ink3, marginTop: 12 }}>{notFinishedNote}</p>
         )}
 
         <InfoDialog open={infoOpen} onOpenChange={setInfoOpen} />
@@ -433,7 +485,7 @@ export default function Home() {
   // ── Desktop: active session ────────────────────────────────────────────────
   if (isDesktop) {
     const dateLabel = `${activeSession.sessionDate} · ${activeSession.location}`
-    const last26 = [...sessionSeries].slice(0, 26).map(s => s.result as MatchResult)
+    const last26 = [...sessionFinal].slice(0, 26).map(s => s.result as MatchResult)
     const navLinks: { label: string; path: string }[] = [
       { label: 'Quick log match', path: '/quick-log' },
       { label: 'Full log match', path: '/full-log' },
@@ -570,6 +622,9 @@ export default function Home() {
                 )}
               </div>
               {last26.length > 0 && <ResultStrip results={last26} size={26} />}
+              {sessionNotFinishedNote && (
+                <p style={{ fontSize: 12, color: T.ink3, marginTop: 8 }}>{sessionNotFinishedNote}</p>
+              )}
             </div>
 
             {/* Log CTA */}
@@ -770,6 +825,9 @@ export default function Home() {
             </div>
             <ResultStrip results={last7.map(m => m.result)} />
           </div>
+        )}
+        {sessionNotFinishedNote && (
+          <p className="text-xs text-muted-foreground mt-2">{sessionNotFinishedNote}</p>
         )}
       </div>
 

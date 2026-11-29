@@ -1,13 +1,16 @@
 import { useNavigate } from 'react-router-dom'
+import { useLiveQuery } from 'dexie-react-hooks'
 import { useMatches } from '@/hooks/useMatches'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useArchetypes } from '@/hooks/useArchetypes'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { opponentGroupKey, resolveOpponentGroup } from '@/utils/opponentMerge'
 import { groupIntoSeries } from '@/utils/series'
+import { matchRecord, selfAssessments } from '@/stats/matchStats'
+import { db } from '@/db/database'
 import { winRate } from '@/utils/wilson'
 import { PRIMARY_CAUSES } from '@/constants/enums'
-import type { MatchLog, MatchResult } from '@/types'
+import type { MatchResult } from '@/types'
 
 // ── Design tokens (mirrors Home.tsx) ──────────────────────────────────────────
 const T = {
@@ -50,7 +53,7 @@ function resultStats(results: MatchResult[]) {
   return { w, l, t, total, pct: pct(w, total), ci: winRate(w, total) }
 }
 
-function wrStats(ms: MatchLog[]) {
+function wrStats(ms: { result: MatchResult }[]) {
   const w = ms.filter(m => m.result === 'win').length
   const l = ms.filter(m => m.result === 'loss').length
   const t = ms.filter(m => m.result === 'tie').length
@@ -89,18 +92,28 @@ export default function Stats() {
   const { matches } = useMatches()
   const { archetypes } = useArchetypes()
 
-  // Per-game metrics (setup, brick, first/second, causes) stay per game;
-  // matchup results are counted per match, so a BO3 is one win, not two.
-  const allSeries = groupIntoSeries(matches)
-  const total = matches.length
-  const seriesTotal = allSeries.length
-  const losses = matches.filter(m => m.result === 'loss')
+  // Per-game metrics (first/second, causes) stay per game; setup and brick are
+  // self-assessments, counted once per answer; results by matchup and session
+  // type are counted per match, so a BO3 is one win, not two. Matches that were
+  // abandoned are left out of everything and disclosed.
+  const seriesRows = useLiveQuery(() => db.series.toArray(), [])
+  const allSeries = groupIntoSeries(matches, seriesRows ?? [])
+  const finalSeries = allSeries.filter(s => s.finalized)
+  const record = matchRecord(allSeries)
+  const games = finalSeries.flatMap(s => s.games)
+  const total = games.length
+  const seriesTotal = record.n
+  const losses = games.filter(m => m.result === 'loss')
+  const notFinishedNote = record.notFinalized > 0
+    ? `${record.notFinalized} match${record.notFinalized !== 1 ? 'es' : ''} not finished, excluded`
+    : ''
 
-  if (total === 0) {
+  if (seriesTotal === 0) {
     return (
       <div style={{ padding: '40px 24px', textAlign: 'center', color: T.ink3 }}>
         <p style={{ fontSize: 15, fontWeight: 500, color: T.ink2, marginBottom: 6 }}>No matches logged yet</p>
         <p style={{ fontSize: 13 }}>Stats appear once you start logging games.</p>
+        {notFinishedNote && <p style={{ fontSize: 12, marginTop: 8 }}>{notFinishedNote}</p>}
         <button
           type="button"
           onClick={() => navigate('/')}
@@ -115,18 +128,22 @@ export default function Stats() {
   // ── Computed data ────────────────────────────────────────────────────────────
 
   // First / Second
-  const firstMs = matches.filter(m => m.firstOrSecond === 'first')
-  const secondMs = matches.filter(m => m.firstOrSecond === 'second')
+  const firstMs = games.filter(m => m.firstOrSecond === 'first')
+  const secondMs = games.filter(m => m.firstOrSecond === 'second')
 
   // Setup quality win rates
+  const assessments = selfAssessments(allSeries)
+  const assessmentUnit = assessments.every(a => a.unit === 'series')
+    ? 'series'
+    : assessments.every(a => a.unit === 'game') ? 'games' : 'games and series'
   const setupStats = ([1, 2, 3, 4, 5] as const).map(q => {
-    const qs = matches.filter(m => m.setupQuality === q)
+    const qs = assessments.filter(a => a.setupQuality === q)
     return { q, ...wrStats(qs) }
   })
 
   // Brick level win rates
   const brickStats = (['none', 'mild', 'moderate', 'heavy'] as const).map(b => {
-    const bs = matches.filter(m => m.brickLevel === b)
+    const bs = assessments.filter(a => a.brickLevel === b)
     return { level: b, label: b.charAt(0).toUpperCase() + b.slice(1), ...wrStats(bs) }
   }).filter(b => b.total > 0)
 
@@ -141,14 +158,14 @@ export default function Stats() {
   const avoidable = losses.filter(m => m.avoidableLoss === true).length
 
   // Prize impact
-  const prizeMs = matches.filter(m => m.prizeImpactLevel && m.prizeImpactLevel !== 'none')
-  const decisiveMs = matches.filter(m => m.prizeImpactLevel === 'decisive')
+  const prizeMs = games.filter(m => m.prizeImpactLevel && m.prizeImpactLevel !== 'none')
+  const decisiveMs = games.filter(m => m.prizeImpactLevel === 'decisive')
   const decisiveLoss = losses.filter(m => m.prizeImpactLevel === 'decisive').length
-  const wellPlayedMs = matches.filter(m => m.prizePlayaroundQuality === 'well_played')
+  const wellPlayedMs = games.filter(m => m.prizePlayaroundQuality === 'well_played')
 
   // Matchups (min 2 games, top 10 by volume) — grouped by archetype when linked
   const matchupMap = new Map<string, MatchResult[]>()
-  allSeries.forEach(s => {
+  finalSeries.forEach(s => {
     const k = opponentGroupKey(s.context)
     if (!k) return
     const arr = matchupMap.get(k) ?? []
@@ -161,19 +178,23 @@ export default function Stats() {
     .sort((a, b) => b.total - a.total)
     .slice(0, 12)
 
-  // Session type performance
-  const sessionTypeMap = new Map<string, MatchLog[]>()
-  matches.forEach(m => {
-    const arr = sessionTypeMap.get(m.sessionType) ?? []
-    arr.push(m)
-    sessionTypeMap.set(m.sessionType, arr)
+  // Session type performance, per match
+  const sessionTypeMap = new Map<string, MatchResult[]>()
+  finalSeries.forEach(s => {
+    const arr = sessionTypeMap.get(s.context.sessionType) ?? []
+    arr.push(s.result)
+    sessionTypeMap.set(s.context.sessionType, arr)
   })
   const sessionStats = Array.from(sessionTypeMap.entries())
-    .map(([type, ms]) => ({ type: type.replace(/_/g, ' '), ...wrStats(ms) }))
+    .map(([type, results]) => ({ type: type.replace(/_/g, ' '), ...resultStats(results) }))
     .filter(s => s.total >= 2)
     .sort((a, b) => b.total - a.total)
 
   // ── Shared sections ──────────────────────────────────────────────────────────
+
+  const unitCaption = assessmentUnit === 'games and series'
+    ? 'Counts are games, except answers logged once per best-of-three, which count as one series.'
+    : `Counts are ${assessmentUnit}.`
 
   const FirstSecond = () => (
     <Card title="Going first vs second">
@@ -212,6 +233,7 @@ export default function Stats() {
           )
         })}
       </div>
+      <p style={{ fontSize: 11, color: T.ink3, marginTop: 8 }}>{unitCaption}</p>
     </Card>
   )
 
@@ -233,6 +255,7 @@ export default function Stats() {
           )
         })}
       </div>
+      <p style={{ fontSize: 11, color: T.ink3, marginTop: 8 }}>{unitCaption}</p>
     </Card>
   ) : null
 
@@ -363,6 +386,7 @@ export default function Stats() {
             <Matchups />
           </div>
         </div>
+        {notFinishedNote && <p style={{ fontSize: 12, color: T.ink3, marginTop: 12 }}>{notFinishedNote}</p>}
       </div>
     )
   }
@@ -383,6 +407,7 @@ export default function Stats() {
       <PrizeImpact />
       <Matchups />
       <SessionTypes />
+      {notFinishedNote && <p style={{ fontSize: 12, color: T.ink3 }}>{notFinishedNote}</p>}
     </div>
   )
 }

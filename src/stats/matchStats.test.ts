@@ -141,7 +141,7 @@ describe('selfAssessments', () => {
   it('series-scoped assessments count once', () => {
     const series = build([verified('a', ['win', 'loss', 'win'], { assessmentScope: 'series' })])
     const result = selfAssessments(series)
-    expect(result).toEqual([{ unit: 'series', setupQuality: 3, brickLevel: 'none', seriesId: 'a' }])
+    expect(result).toEqual([{ unit: 'series', setupQuality: 3, brickLevel: 'none', result: 'win', seriesId: 'a' }])
   })
 
   it('game-scoped assessments count per game', () => {

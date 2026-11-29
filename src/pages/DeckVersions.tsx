@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
@@ -14,14 +15,18 @@ import { useDecks } from '@/hooks/useDecks'
 import { useActiveSession } from '@/store/useActiveSession'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useMatches } from '@/hooks/useMatches'
+import { db } from '@/db/database'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { PokemonIconsInput } from '@/components/PokemonIconsInput'
 import { HypothesisVerdict } from '@/components/HypothesisVerdict'
 import { resolveDeckListLocal } from '@/services/localResolver'
 import { parseDeckList } from '@/utils/parseDeckList'
 import { computeDeckAnalysis } from '@/utils/deckStats'
+import { groupIntoSeries } from '@/utils/series'
+import type { MatchSeries } from '@/utils/series'
+import { matchRecord, matchWinRate, selfAssessments, tieRate } from '@/stats/matchStats'
 import { CARD_ROLES } from '@/constants/enums'
-import type { CardRole, Deck, DeckCard, DeckVersion, MatchLog, HypothesisVerdict as HypothesisVerdictValue } from '@/types'
+import type { CardRole, Deck, DeckCard, DeckVersion, HypothesisVerdict as HypothesisVerdictValue } from '@/types'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -54,50 +59,75 @@ function fragColor(idx: number): string {
   return '#C2553B'
 }
 
-function DeckVersionStats({ deckCards, matchLogs }: { deckCards: DeckCard[]; matchLogs: MatchLog[] }) {
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+function DeckVersionStats({ deckCards, series }: { deckCards: DeckCard[]; series: MatchSeries[] }) {
   const a = computeDeckAnalysis(deckCards)
 
-  if (!a.hasRoles && matchLogs.length === 0) return null
+  if (!a.hasRoles && series.length === 0) return null
 
-  const wins = matchLogs.filter(m => m.result === 'win').length
-  const losses = matchLogs.filter(m => m.result === 'loss').length
-  const bricks = matchLogs.filter(m => m.brickLevel === 'heavy' || m.brickLevel === 'moderate').length
-  const avgSetup = matchLogs.length > 0
-    ? matchLogs.reduce((s, m) => s + (m.setupQuality ?? 0), 0) / matchLogs.length
+  // Win rate counts matches; setup and brick are self-assessments, each answer counted once.
+  const record = matchRecord(series)
+  const estimate = matchWinRate(record)
+  const ties = tieRate(record)
+  const assessments = selfAssessments(series)
+  const bricks = assessments.filter(m => m.brickLevel === 'heavy' || m.brickLevel === 'moderate').length
+  const avgSetup = assessments.length > 0
+    ? assessments.reduce((s, m) => s + (m.setupQuality ?? 0), 0) / assessments.length
     : null
+  const assessmentUnit = assessments.every(m => m.unit === 'series')
+    ? 'series'
+    : assessments.every(m => m.unit === 'game') ? 'games' : 'answers'
+  const notFinished = record.notFinalized > 0
+    ? `${plural(record.notFinalized, 'match', 'matches')} not finished, excluded`
+    : ''
 
   return (
     <details style={{ marginTop: 8 }}>
       <summary style={{ fontSize: 12, color: '#5A554C', cursor: 'pointer', userSelect: 'none' }}>
-        Deck stats {matchLogs.length > 0 ? `· ${matchLogs.length} games` : ''}
+        Deck stats {record.n > 0 ? `· ${plural(record.n, 'match', 'matches')}` : ''}
       </summary>
       <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 10 }}>
 
         {/* Phase 4: Observed performance */}
-        {matchLogs.length > 0 && (
-          <div style={{ background: '#FAF8F3', borderRadius: 8, padding: '10px 12px', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            <div>
-              <div style={{ fontSize: 10, color: '#8C857A', marginBottom: 2 }}>Win rate</div>
-              <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: wins / matchLogs.length >= 0.5 ? '#2F7D5C' : '#C2553B' }}>
-                {matchLogs.length === 0 ? '—' : `${Math.round((wins / matchLogs.length) * 100)}%`}
-              </div>
-              <div style={{ fontSize: 10, color: '#8C857A', fontFamily: "'JetBrains Mono',monospace" }}>{wins}–{losses}</div>
-            </div>
-            {avgSetup !== null && (
-              <div>
-                <div style={{ fontSize: 10, color: '#8C857A', marginBottom: 2 }}>Avg setup</div>
-                <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: '#1A1814' }}>{avgSetup.toFixed(1)} / 5</div>
-              </div>
-            )}
-            {bricks > 0 && (
-              <div>
-                <div style={{ fontSize: 10, color: '#8C857A', marginBottom: 2 }}>Brick rate</div>
-                <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: '#C2553B' }}>{Math.round((bricks / matchLogs.length) * 100)}%</div>
-                <div style={{ fontSize: 10, color: '#8C857A' }}>{bricks} games</div>
-              </div>
+        <div style={{ background: '#FAF8F3', borderRadius: 8, padding: '10px 12px', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+          <div>
+            <div style={{ fontSize: 10, color: '#8C857A', marginBottom: 2 }}>Win rate</div>
+            {estimate === null ? (
+              <div style={{ fontSize: 12, color: '#8C857A' }}>No data</div>
+            ) : (
+              <>
+                <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: estimate.rate >= 0.5 ? '#2F7D5C' : '#C2553B' }}>
+                  {`${Math.round(estimate.rate * 100)}%`}
+                </div>
+                <div style={{ fontSize: 10, color: '#8C857A', fontFamily: "'JetBrains Mono',monospace" }}>
+                  {record.wins}–{record.losses}{record.ties > 0 ? `–${record.ties}` : ''}
+                </div>
+                <div style={{ fontSize: 10, color: '#8C857A' }}>{plural(record.n, 'match', 'matches')}</div>
+                {ties !== null && record.ties > 0 && (
+                  <div style={{ fontSize: 10, color: '#8C857A' }}>{`${Math.round(ties * 100)}% ties`}</div>
+                )}
+              </>
             )}
           </div>
-        )}
+          {avgSetup !== null && (
+            <div>
+              <div style={{ fontSize: 10, color: '#8C857A', marginBottom: 2 }}>Avg setup</div>
+              <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: '#1A1814' }}>{avgSetup.toFixed(1)} / 5</div>
+              <div style={{ fontSize: 10, color: '#8C857A' }}>over {assessments.length} {assessmentUnit}</div>
+            </div>
+          )}
+          {bricks > 0 && (
+            <div>
+              <div style={{ fontSize: 10, color: '#8C857A', marginBottom: 2 }}>Brick rate</div>
+              <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: '#C2553B' }}>{Math.round((bricks / assessments.length) * 100)}%</div>
+              <div style={{ fontSize: 10, color: '#8C857A' }}>{bricks} {assessmentUnit}</div>
+            </div>
+          )}
+        </div>
+        {notFinished && <div style={{ fontSize: 10, color: '#8C857A' }}>{notFinished}</div>}
 
         {/* Phase 3: Theoretical stats */}
         {a.hasRoles && (
@@ -174,7 +204,7 @@ function DeckRow({
   onViewImages: _onViewImages,
   onDeleteDeck,
   onSetVerdict,
-  versionMatchMap,
+  versionSeriesMap,
 }: {
   deck: Deck
   versions: ReturnType<typeof useDecks>['versions']
@@ -183,7 +213,7 @@ function DeckRow({
   onViewImages: (versionId: string) => void
   onDeleteDeck: (deckId: string) => void
   onSetVerdict: (versionId: string, verdict: HypothesisVerdictValue | undefined) => void
-  versionMatchMap: Record<string, MatchLog[]>
+  versionSeriesMap: Record<string, MatchSeries[]>
 }) {
   const [open, setOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -249,7 +279,7 @@ function DeckRow({
                 {v.deckCards && v.deckCards.length > 0 && (
                   <DeckVersionStats
                     deckCards={v.deckCards}
-                    matchLogs={versionMatchMap[`${deck.name}::${v.versionLabel}`] ?? []}
+                    series={versionSeriesMap[v.id] ?? []}
                   />
                 )}
               </div>
@@ -287,7 +317,7 @@ function DesktopDeckRow({
   currentVersionLabel,
   onDeleteDeck,
   onSetVerdict,
-  versionMatchMap,
+  versionSeriesMap,
 }: {
   deck: Deck
   versions: ReturnType<typeof useDecks>['versions']
@@ -297,7 +327,7 @@ function DesktopDeckRow({
   currentVersionLabel: string | undefined
   onDeleteDeck: (deckId: string) => void
   onSetVerdict: (versionId: string, verdict: HypothesisVerdictValue | undefined) => void
-  versionMatchMap: Record<string, MatchLog[]>
+  versionSeriesMap: Record<string, MatchSeries[]>
 }) {
   const [open, setOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -377,7 +407,7 @@ function DesktopDeckRow({
                 {v.deckCards && v.deckCards.length > 0 && (
                   <DeckVersionStats
                     deckCards={v.deckCards}
-                    matchLogs={versionMatchMap[`${deck.name}::${v.versionLabel}`] ?? []}
+                    series={versionSeriesMap[v.id] ?? []}
                   />
                 )}
               </div>
@@ -426,10 +456,12 @@ export default function DeckVersions() {
     toast.success('Deck deleted. Your logged matches were kept.')
   }
 
-  const versionMatchMap: Record<string, MatchLog[]> = {}
-  for (const m of allMatches) {
-    const key = `${m.myDeck}::${m.myDeckVersion}`
-    ;(versionMatchMap[key] ??= []).push(m)
+  // A version is identified by its id: two decks can both have a "v1.0.0".
+  const seriesRows = useLiveQuery(() => db.series.toArray(), [])
+  const versionSeriesMap: Record<string, MatchSeries[]> = {}
+  for (const s of groupIntoSeries(allMatches, seriesRows ?? [])) {
+    const versionId = s.row?.myDeckVersionId ?? s.lead?.myDeckVersionId
+    if (versionId) (versionSeriesMap[versionId] ??= []).push(s)
   }
 
   const [showDeckDialog, setShowDeckDialog] = useState(false)
@@ -626,7 +658,7 @@ export default function DeckVersions() {
                 currentVersionLabel={currentVersion?.versionLabel}
                 onDeleteDeck={handleDeleteDeck}
                 onSetVerdict={handleSetVerdict}
-                versionMatchMap={versionMatchMap}
+                versionSeriesMap={versionSeriesMap}
               />
             )
           })}
@@ -887,7 +919,7 @@ export default function DeckVersions() {
             onViewImages={(versionId) => navigate(`/deck-view/${versionId}`)}
             onDeleteDeck={handleDeleteDeck}
                 onSetVerdict={handleSetVerdict}
-            versionMatchMap={versionMatchMap}
+            versionSeriesMap={versionSeriesMap}
           />
         ))}
       </div>
