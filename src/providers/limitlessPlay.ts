@@ -67,11 +67,13 @@ export type LimitlessPlayProvider = Required<
 
 const MAX_ISSUES_SHOWN = 3
 
+/** Invalid JSON is permanent; any other failure while reading the body (a dropped connection) is a network error. */
 async function readJson(response: Response, endpoint: SyncEndpoint): Promise<unknown> {
   try {
     return await response.json()
-  } catch {
-    throw new InvalidPayloadError(endpoint, 'response body is not valid JSON')
+  } catch (err) {
+    if (err instanceof SyntaxError) throw new InvalidPayloadError(endpoint, 'response body is not valid JSON')
+    throw new ProviderNetworkError(endpoint)
   }
 }
 

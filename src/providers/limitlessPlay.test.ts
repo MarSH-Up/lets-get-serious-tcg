@@ -145,6 +145,22 @@ describe('limitless play provider', () => {
       expect(error).toBeInstanceOf(InvalidPayloadError)
       expect(error).toMatchObject({ endpoint: 'discovery' })
     })
+
+    it('a network drop while reading the body throws ProviderNetworkError, not InvalidPayloadError', async () => {
+      const dropped = new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('[{"id":'))
+            controller.error(new TypeError('network error'))
+          },
+        }),
+        { status: 200 },
+      )
+      const { provider } = setup(() => dropped)
+      const error = await provider.getStandings(TOURNAMENT_ID).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(ProviderNetworkError)
+      expect(error).toMatchObject({ endpoint: 'standings' })
+    })
   })
 
   it('capabilities and status', () => {
