@@ -25,6 +25,19 @@ export type RunOutcome = 'idle' | 'worked' | 'waiting' | 'paused' | 'failed'
 export const SYNC_LOCK_NAME = 'lgs-meta-sync'
 /** Longest the loop sleeps, so new work and expired leases are noticed. */
 export const IDLE_WAKE_MS = 30_000
+/**
+ * Longest a job may run before it is abandoned as a retryable network failure.
+ * The provider client takes no abort signal, so a late response may still land:
+ * its writes are idempotent and the lease check ignores its completion.
+ */
+export const REQUEST_TIMEOUT_MS = 2 * LEASE_MS
+
+export class RequestTimeoutError extends Error {
+  constructor(jobId: string) {
+    super(`Sync job ${jobId} gave no response within ${REQUEST_TIMEOUT_MS / 1_000} s`)
+    this.name = 'RequestTimeoutError'
+  }
+}
 
 const PROVIDER = 'limitless-play' as const
 
@@ -59,15 +72,26 @@ async function onFailure(job: SyncJob, err: unknown, deps: RunnerDeps): Promise<
   return 'failed'
 }
 
-/** Runs the job while renewing its lease every LEASE_MS / 3. */
+/**
+ * Runs the job while renewing its lease every LEASE_MS / 3, for at most
+ * REQUEST_TIMEOUT_MS: a request that never settles must not hold the lease (or
+ * the Web Lock) forever.
+ */
 async function runLeased(job: SyncJob, deps: RunnerDeps): Promise<void> {
   const renew = setInterval(() => {
     renewLease(job.id, deps.owner, deps.clock()).catch(() => undefined)
   }, LEASE_MS / 3)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new RequestTimeoutError(job.id)), REQUEST_TIMEOUT_MS)
+  })
+  const work = runJob(job, deps)
+  work.catch(() => undefined)
   try {
-    await runJob(job, deps)
+    await Promise.race([work, timeout])
   } finally {
     clearInterval(renew)
+    clearTimeout(timer)
   }
 }
 
@@ -154,15 +178,16 @@ function lockManager(): LockManager | undefined {
 
 /**
  * Runs the loop until `signal` aborts. With Web Locks, only the tab holding
- * `lgs-meta-sync` runs it: when the lock is taken this returns at once (the
- * caller may try again later). Without Web Locks it runs anyway; leases keep
- * concurrent runners correct.
+ * `lgs-meta-sync` runs it: this waits for the lock (another tab, or a loop
+ * still winding down, may hold it) and gives up waiting when `signal` aborts.
+ * Without Web Locks it runs anyway; leases keep concurrent runners correct.
  */
 export async function startSyncLoop(deps: LoopDeps): Promise<void> {
   const locks = lockManager()
   if (!locks) return loop(deps)
-  await locks.request(SYNC_LOCK_NAME, { ifAvailable: true }, async lock => {
-    if (!lock) return
-    await loop(deps)
-  })
+  try {
+    await locks.request(SYNC_LOCK_NAME, { signal: deps.signal }, () => loop(deps))
+  } catch (err) {
+    if (!deps.signal.aborted) throw err
+  }
 }

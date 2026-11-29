@@ -35,7 +35,11 @@ export function setAutoConsent(v: boolean): void {
   }
 }
 
-/** Keeps trying for the lock (another tab may hold it, or close) until aborted. */
+/**
+ * Runs the sync loop until aborted. `startSyncLoop` waits for the Web Lock
+ * itself; it only returns early on an unexpected error, which is retried after
+ * IDLE_WAKE_MS.
+ */
 async function hostLoop(owner: string, signal: AbortSignal): Promise<void> {
   const deps = {
     provider: createLimitlessPlayProvider(),
@@ -110,7 +114,7 @@ export async function startDiscovery(windowDays: number, now: Date): Promise<boo
       added: 0,
       reachedWindowStart: false,
       error: null,
-      oldestSeen: null,
+      oldestByPage: {},
     }
     await metaDb.discoveryRuns.put(run)
     const page1: JobSpec = {

@@ -41,6 +41,44 @@ function stubFetch(gate?: Promise<void>) {
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+/** An exclusive lock manager whose waiting requests queue up and reject with AbortError when their signal aborts. */
+function installFakeLocks() {
+  let held = false
+  const queue: (() => void)[] = []
+  const aborted = () => new DOMException('The request was aborted', 'AbortError')
+  const acquire = (signal?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) return reject(aborted())
+      if (!held) {
+        held = true
+        return resolve()
+      }
+      const grant = () => {
+        signal?.removeEventListener('abort', onAbort)
+        held = true
+        resolve()
+      }
+      const onAbort = () => {
+        queue.splice(queue.indexOf(grant), 1)
+        reject(aborted())
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      queue.push(grant)
+    })
+  const request = vi.fn(async (_name: string, options: LockOptions, callback: (lock: Lock | null) => Promise<void>) => {
+    if (options.ifAvailable && held) return callback(null)
+    await acquire(options.signal)
+    try {
+      return await callback({ name: 'lgs-meta-sync', mode: 'exclusive' })
+    } finally {
+      held = false
+      queue.shift()?.()
+    }
+  })
+  Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true })
+  return { request, isHeld: () => held, waiting: () => queue.length }
+}
+
 describe('meta sync host and hooks', () => {
   beforeEach(async () => {
     await metaDb.open()
@@ -52,6 +90,7 @@ describe('meta sync host and hooks', () => {
 
   afterEach(() => {
     cleanup()
+    Reflect.deleteProperty(navigator, 'locks')
     vi.useRealTimers()
     vi.unstubAllGlobals()
   })
@@ -99,6 +138,31 @@ describe('meta sync host and hooks', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
+  it('a second host acquires the Web Lock as soon as the first releases it', async () => {
+    const locks = installFakeLocks()
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const fetchMock = vi.fn<typeof fetch>(async input => {
+      if (String(input).includes('/t1/')) await gate
+      return new Response(JSON.stringify(detailsFixture), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await enqueueJobs([spec('t1', 'details', 'manual'), spec('t2', 'details', 'manual')], Date.now())
+
+    const first = render(<MetaSyncHost />)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    render(<MetaSyncHost />)
+    await waitFor(() => expect(locks.waiting()).toBe(1))
+
+    first.unmount()
+    release()
+    await waitFor(async () => expect((await metaDb.syncJobs.get(jobId(spec('t2'))))?.status).toBe('done'), { timeout: 3_000 })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(locks.request).toHaveBeenCalledTimes(2)
+  })
+
   it('startDiscovery enqueues once and respects DISCOVERY_STALE_MS', async () => {
     expect(await startDiscovery(30, NOW)).toBe(true)
     const [job] = await discoveryJobs()
@@ -109,7 +173,7 @@ describe('meta sync host and hooks', () => {
       finishedAt: null,
       windowFrom: '2026-10-30',
       pages: 0,
-      oldestSeen: null,
+      oldestByPage: {},
     })
 
     expect(await startDiscovery(30, NOW)).toBe(false)

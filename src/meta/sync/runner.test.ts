@@ -10,7 +10,7 @@ import { BUDGET_WINDOW_MS, LEASE_MS, REQUEST_BUDGET } from '../limits'
 import type { DiscoveryRun, SyncEndpoint, SyncReason } from '../types'
 import { budgetStatus } from './budget'
 import { enqueueJobs, jobId, leaseNext, setQueuePaused, type JobSpec } from './jobs'
-import { nextWakeAt, runOnce, startSyncLoop, type RunnerDeps } from './runner'
+import { REQUEST_TIMEOUT_MS, nextWakeAt, runOnce, startSyncLoop, type RunnerDeps } from './runner'
 
 // Lets one test make the archetype sync fail after the standings were stored.
 const archetypes = vi.hoisted(() => ({ fail: false }))
@@ -81,11 +81,14 @@ const discoverySpec: JobSpec = {
 
 const getJob = (s: JobSpec) => metaDb.syncJobs.get(jobId(s))
 
-/** Polls with real timers (setInterval may be faked by the test). */
+// Captured before any test fakes timers.
+const realSetTimeout = globalThis.setTimeout
+
+/** Polls with real timers (the test may fake setTimeout and setInterval). */
 async function until(check: () => Promise<boolean> | boolean): Promise<void> {
   for (let i = 0; i < 400; i++) {
     if (await check()) return
-    await new Promise(resolve => setTimeout(resolve, 5))
+    await new Promise(resolve => realSetTimeout(resolve, 5))
   }
   throw new Error('condition not met')
 }
@@ -220,7 +223,7 @@ describe('sync runner', () => {
       added: 0,
       reachedWindowStart: false,
       error: null,
-      oldestSeen: null,
+      oldestByPage: {},
     }
     await metaDb.discoveryRuns.put(run)
     const routes: Routes = { discovery: status(503) }
@@ -286,6 +289,42 @@ describe('sync runner', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('a request that never settles is abandoned as retryable and the loop continues', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+    vi.stubGlobal('navigator', {})
+    const h = harness({ 'hung/details': () => new Promise<Response>(() => {}), 't2/details': ok(detailsFixture) })
+    await enqueueJobs([spec('hung', 'details', 'manual'), spec('t2')], T0)
+    const controller = new AbortController()
+    const loop = startSyncLoop({
+      ...h.deps(),
+      signal: controller.signal,
+      sleep: async ms => {
+        h.clock.now += Math.max(ms, 1_000)
+        if ((await getJob(spec('t2')))?.status === 'done') controller.abort()
+      },
+    })
+
+    await until(() => h.fetchMock.mock.calls.length === 1)
+    h.clock.now = T0 + REQUEST_TIMEOUT_MS
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+    await until(async () => (await getJob(spec('hung')))?.status !== 'leased')
+    expect(await getJob(spec('hung'))).toMatchObject({
+      status: 'pending',
+      attempts: 1,
+      leaseOwner: null,
+      lastError: expect.stringContaining('no response'),
+      nextAttemptAt: T0 + REQUEST_TIMEOUT_MS + 5_000,
+    })
+
+    await loop
+    expect(h.fetchedKeys()).toEqual(['hung/details', 't2/details'])
+    expect(await getJob(spec('t2'))).toMatchObject({ status: 'done' })
+    const leaseAfter = (await getJob(spec('hung')))?.leaseUntil
+    await vi.advanceTimersByTimeAsync(LEASE_MS)
+    expect((await getJob(spec('hung')))?.leaseUntil).toBe(leaseAfter)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('a user pause stops leasing', async () => {
     const h = harness({ 't1/details': ok(detailsFixture) })
     await enqueueJobs([spec('t1')], T0)
@@ -319,21 +358,44 @@ describe('sync runner', () => {
   })
 
   describe('loop', () => {
+    /** An exclusive lock manager: waiting requests queue up and reject with AbortError when their signal aborts. */
     function fakeLocks() {
       let held = false
-      const request = vi.fn(async (_name: string, _options: LockOptions, callback: (lock: Lock | null) => Promise<void>) => {
-        if (held) return callback(null)
-        held = true
+      const queue: (() => void)[] = []
+      const aborted = () => new DOMException('The request was aborted', 'AbortError')
+      const acquire = (signal?: AbortSignal) =>
+        new Promise<void>((resolve, reject) => {
+          if (signal?.aborted) return reject(aborted())
+          if (!held) {
+            held = true
+            return resolve()
+          }
+          const grant = () => {
+            signal?.removeEventListener('abort', onAbort)
+            held = true
+            resolve()
+          }
+          const onAbort = () => {
+            queue.splice(queue.indexOf(grant), 1)
+            reject(aborted())
+          }
+          signal?.addEventListener('abort', onAbort, { once: true })
+          queue.push(grant)
+        })
+      const request = vi.fn(async (_name: string, options: LockOptions, callback: (lock: Lock | null) => Promise<void>) => {
+        if (options.ifAvailable && held) return callback(null)
+        await acquire(options.signal)
         try {
           return await callback({ name: 'lgs-meta-sync', mode: 'exclusive' })
         } finally {
           held = false
+          queue.shift()?.()
         }
       })
-      return { request, isHeld: () => held }
+      return { request, isHeld: () => held, waiting: () => queue.length }
     }
 
-    it('a second loop does not run while the lock is held', async () => {
+    it('a second loop waits while the lock is held and runs as soon as it is released', async () => {
       const locks = fakeLocks()
       vi.stubGlobal('navigator', { locks: { request: locks.request } })
       const h = harness({ 't1/details': ok(detailsFixture) })
@@ -353,14 +415,36 @@ describe('sync runner', () => {
       await enqueueJobs([spec('t1')], T0)
 
       const second = new AbortController()
-      await startSyncLoop({ ...h.deps('B'), signal: second.signal, sleep: sleepUntilAbort(second.signal) })
+      const loop2 = startSyncLoop({ ...h.deps('B'), signal: second.signal, sleep: async () => second.abort() })
+      await until(() => locks.waiting() === 1)
       expect(h.fetchMock).not.toHaveBeenCalled()
-      expect(locks.request).toHaveBeenCalledTimes(2)
-      expect(locks.request.mock.calls[1].slice(0, 2)).toEqual(['lgs-meta-sync', { ifAvailable: true }])
+      expect(locks.request.mock.calls[1].slice(0, 2)).toEqual(['lgs-meta-sync', { signal: second.signal }])
 
       first.abort()
       await loop1
+      await loop2
+      expect(h.fetchedKeys()).toEqual(['t1/details'])
+      expect(await getJob(spec('t1'))).toMatchObject({ status: 'done', leaseOwner: null })
       expect(locks.isHeld()).toBe(false)
+    })
+
+    it('a loop waiting for the lock gives up when aborted', async () => {
+      const locks = fakeLocks()
+      vi.stubGlobal('navigator', { locks: { request: locks.request } })
+      const h = harness({ 't1/details': ok(detailsFixture) })
+      const first = new AbortController()
+      const loop1 = startSyncLoop({ ...h.deps('A'), signal: first.signal, sleep: sleepUntilAbort(first.signal) })
+      await until(() => locks.isHeld())
+
+      const second = new AbortController()
+      const loop2 = startSyncLoop({ ...h.deps('B'), signal: second.signal })
+      await until(() => locks.waiting() === 1)
+      second.abort()
+      await expect(loop2).resolves.toBeUndefined()
+      expect(locks.waiting()).toBe(0)
+
+      first.abort()
+      await loop1
       expect(h.fetchMock).not.toHaveBeenCalled()
     })
 
