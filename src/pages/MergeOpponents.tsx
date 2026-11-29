@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
-import { db } from '@/db/database'
+import { linkOpponentArchetype } from '@/db/seriesRepo'
 import { useMatches } from '@/hooks/useMatches'
 import { useArchetypes } from '@/hooks/useArchetypes'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
@@ -28,9 +28,7 @@ export default function MergeOpponents() {
     if (!archetype) return
     setAssigning(text)
     try {
-      const updated = await db.matchLogs
-        .filter(m => !m.opponentArchetypeId && m.opponentDeck.trim() === text)
-        .modify({ opponentArchetypeId: archetypeId })
+      const updated = await linkOpponentArchetype(text, archetypeId)
       await refresh()
       toast.success(t(
         `${updated} matches linked to ${archetype.name}`,

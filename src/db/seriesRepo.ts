@@ -423,6 +423,26 @@ export async function materializeLegacyRow(
   })
 }
 
+/**
+ * Links every unlinked game and series whose opponent text is `text` to an
+ * archetype, in one transaction, so the series context that matchup stats read
+ * agrees with its games. Returns how many games were linked.
+ */
+export async function linkOpponentArchetype(text: string, archetypeId: string): Promise<number> {
+  const unlinked = (deck: string, linkedTo?: string) => !linkedTo && deck.trim() === text
+  return db.transaction('rw', db.series, db.matchLogs, async () => {
+    const rows = await db.series.filter(r => unlinked(r.context.opponentDeck, r.context.opponentArchetypeId)).toArray()
+    await db.series.bulkPut(rows.map(r => ({
+      ...r,
+      context: { ...r.context, opponentArchetypeId: archetypeId },
+      updatedAt: now(),
+    })))
+    return db.matchLogs
+      .filter(m => unlinked(m.opponentDeck, m.opponentArchetypeId))
+      .modify({ opponentArchetypeId: archetypeId })
+  })
+}
+
 /** Restores the exact state before `m`, refusing if the series changed since. */
 export async function undo(m: Mutation): Promise<void> {
   const { seriesId } = m.after

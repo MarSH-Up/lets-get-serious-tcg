@@ -10,6 +10,7 @@ import {
   deleteGame,
   correctLegacySeries,
   materializeLegacyRow,
+  linkOpponentArchetype,
   undo,
   setIdFactory,
   resetIdFactory,
@@ -22,6 +23,7 @@ import {
 } from './seriesRepo'
 import { removeSession, restoreRemovedSession } from '../hooks/useSessions'
 import { groupIntoSeries } from '../utils/series'
+import { opponentGroupKey } from '../utils/opponentMerge'
 import type { Deck, DeckVersion, MatchLog, Session } from '../types'
 
 const DECK: Deck = { id: 'd1', name: 'Dragapult Dusknoir', archetype: 'Dragapult', createdAt: '2026-08-01T00:00:00.000Z' }
@@ -610,5 +612,49 @@ describe('session delete', () => {
     await restoreRemovedSession(removed!)
     expect(await dump()).toEqual(before)
     expect(await db.sessions.get('s1')).toEqual(storedSession)
+  })
+})
+
+describe('linking an opponent text to an archetype (Merge opponents)', () => {
+  beforeEach(async () => {
+    n = 0
+    resetIdFactory()
+    await db.open()
+    await Promise.all([db.matchLogs.clear(), db.sessions.clear(), db.series.clear()])
+    await db.sessions.add(session())
+  })
+
+  it('updates the games and the series context, so matchups group by the archetype', async () => {
+    const decided = await createSeries(input())
+    const draw = await createSeries(input({ end: 'intentional_draw', resultOverride: 'tie', games: [] }))
+    const other = await createSeries(input({
+      context: { opponentDeck: 'Charizard ex', opponentDeckConfidence: 'certain', primaryCause: '' },
+    }))
+    await db.matchLogs.put(legacyLog({ id: 'legacy', seriesId: 'legacy-1', opponentDeck: ' Gardevoir ex ' }))
+
+    const updated = await linkOpponentArchetype('Gardevoir ex', 'gardevoir')
+
+    expect(updated).toBe(4)
+    expect((await db.series.get(decided.row.id))?.context.opponentArchetypeId).toBe('gardevoir')
+    expect((await db.series.get(draw.row.id))?.context.opponentArchetypeId).toBe('gardevoir')
+    expect((await db.series.get(other.row.id))?.context.opponentArchetypeId).toBeUndefined()
+    expect((await db.matchLogs.get('legacy'))?.opponentArchetypeId).toBe('gardevoir')
+
+    const series = groupIntoSeries(await db.matchLogs.toArray(), await db.series.toArray())
+    const keys = Object.fromEntries(series.map(s => [s.seriesId, opponentGroupKey(s.context)]))
+    expect(keys[decided.row.id]).toBe('gardevoir')
+    expect(keys[draw.row.id]).toBe('gardevoir')
+    expect(keys['legacy-1']).toBe('gardevoir')
+    expect(keys[other.row.id]).toBe('legacy:Charizard ex')
+  })
+
+  it('leaves games and rows already linked to another archetype alone', async () => {
+    const linked = await createSeries(input({
+      context: { opponentDeck: 'Gardevoir ex', opponentArchetypeId: 'other', opponentDeckConfidence: 'certain', primaryCause: '' },
+    }))
+    const updated = await linkOpponentArchetype('Gardevoir ex', 'gardevoir')
+    expect(updated).toBe(0)
+    expect((await db.series.get(linked.row.id))?.context.opponentArchetypeId).toBe('other')
+    for (const g of linked.games) expect((await db.matchLogs.get(g.id))?.opponentArchetypeId).toBe('other')
   })
 })
