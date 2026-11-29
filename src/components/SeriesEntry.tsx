@@ -40,6 +40,12 @@ const ACTION_BUTTON: React.CSSProperties = {
   borderRadius: 8, padding: '0 12px', cursor: 'pointer', flexShrink: 0,
 }
 
+/** Inline confirm buttons: 40 px tall, wide enough to tell apart, never a text link. */
+const CONFIRM_BUTTON: React.CSSProperties = {
+  minHeight: 40, minWidth: 80, fontSize: 13, background: 'none',
+  borderRadius: 8, padding: '0 16px', cursor: 'pointer',
+}
+
 function Chip({ children, color, title }: { children: string; color: string; title?: string }) {
   return (
     <span title={title} style={{ color, border: `1px solid ${color}55`, borderRadius: 999, padding: '0 6px', whiteSpace: 'nowrap' }}>
@@ -48,7 +54,7 @@ function Chip({ children, color, title }: { children: string; color: string; tit
   )
 }
 
-function GameLine({ game, index, onEdit }: { game: MatchLog; index: number; onEdit: () => void }) {
+function GameLine({ game, index, compact, onEdit }: { game: MatchLog; index: number; compact: boolean; onEdit: () => void }) {
   const color = resultColor(game.result)
   return (
     <button
@@ -56,8 +62,9 @@ function GameLine({ game, index, onEdit }: { game: MatchLog; index: number; onEd
       onClick={onEdit}
       style={{
         width: '100%', textAlign: 'left', cursor: 'pointer',
-        display: 'flex', alignItems: 'center', gap: 12,
-        padding: '9px 20px 9px 68px',
+        display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 12, rowGap: 4,
+        minHeight: 40,
+        padding: compact ? '9px 16px' : '9px 20px 9px 68px',
         background: 'transparent', border: 'none',
         borderTop: `1px solid ${T.hairline2}`,
         fontFamily: T.mono, fontSize: 11, color: T.ink3, letterSpacing: '0.04em',
@@ -71,7 +78,7 @@ function GameLine({ game, index, onEdit }: { game: MatchLog; index: number; onEd
       {game.primaryCause && game.result !== 'win' && (
         <span style={{ color: T.loss }}>{game.primaryCause.replace(/_/g, ' ').toUpperCase()}</span>
       )}
-      <span style={{ marginLeft: 'auto', color: T.ink4 }}>EDIT →</span>
+      <span style={{ marginLeft: 'auto', color: T.ink4, whiteSpace: 'nowrap' }}>EDIT →</span>
     </button>
   )
 }
@@ -106,6 +113,11 @@ export function SeriesEntry({
   const canDeleteInline = !canCorrect && series.suspicious.includes('row_games_mismatch')
   const reasons = suspicionReasons(series)
   const time = new Date(series.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+  function askToDelete() {
+    setOpen(true)
+    setConfirming(true)
+  }
 
   function primaryAction() {
     if (multiGame || noGames) setOpen(o => !o)
@@ -178,10 +190,10 @@ export function SeriesEntry({
             Fix
           </button>
         )}
-        {canDeleteInline && (
+        {canDeleteInline && !confirming && (
           <button
             type="button"
-            onClick={e => { e.stopPropagation(); onDeleteSeries() }}
+            onClick={e => { e.stopPropagation(); askToDelete() }}
             style={{ ...ACTION_BUTTON, color: T.loss, border: `1px solid ${T.loss}55` }}
           >
             Delete
@@ -202,17 +214,19 @@ export function SeriesEntry({
       {open && (
         <div style={{ background: '#FAF8F3' }}>
           {series.games.map((g, i) => (
-            <GameLine key={g.id} game={g} index={i} onEdit={() => onEditGame(g.id)} />
+            <GameLine key={g.id} game={g} index={i} compact={compact} onEdit={() => onEditGame(g.id)} />
           ))}
-          <div style={{ padding: '8px 20px 10px 68px', borderTop: `1px solid ${T.hairline2}` }}>
+          <div style={{ padding: compact ? '8px 16px' : '8px 20px 10px 68px', borderTop: `1px solid ${T.hairline2}` }}>
             {confirming ? (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12, fontSize: 12, color: T.loss }}>
-                Delete {noGames ? 'this match' : series.games.length === 1 ? 'this log' : `all ${series.games.length} games`}?
-                <button type="button" onClick={() => setConfirming(false)} style={{ fontSize: 12, color: T.ink3, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>Cancel</button>
-                <button type="button" onClick={onDeleteSeries} style={{ fontSize: 12, color: T.loss, background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600, padding: 0 }}>Delete</button>
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12, fontSize: 12, color: T.loss }}>
+                <span style={{ flexBasis: '100%' }}>
+                  Delete {noGames ? 'this match' : series.games.length === 1 ? 'this log' : `all ${series.games.length} games`}?
+                </span>
+                <button type="button" onClick={() => setConfirming(false)} style={{ ...CONFIRM_BUTTON, color: T.ink2, border: `1px solid ${T.ink4}` }}>Cancel</button>
+                <button type="button" onClick={onDeleteSeries} style={{ ...CONFIRM_BUTTON, color: T.loss, border: `1px solid ${T.loss}55`, fontWeight: 600 }}>Delete</button>
+              </div>
             ) : (
-              <button type="button" onClick={() => setConfirming(true)} style={{ fontSize: 12, color: T.loss, background: 'none', border: 'none', cursor: 'pointer', padding: 0, opacity: 0.75 }}>
+              <button type="button" onClick={() => setConfirming(true)} style={{ ...CONFIRM_BUTTON, color: T.loss, border: `1px solid ${T.loss}55`, paddingLeft: 12, paddingRight: 12 }}>
                 Delete match
               </button>
             )}

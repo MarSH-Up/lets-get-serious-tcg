@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest'
 import 'fake-indexeddb/auto'
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { toast } from 'sonner'
 import MatchHistory from './MatchHistory'
@@ -226,6 +226,9 @@ describe('A match whose games no longer match its record', () => {
       it('can be deleted from the row and the delete undone', async () => {
         await renderHistory()
         fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+        expect(screen.getByText('Delete this match?')).toBeTruthy()
+        expect(await db.series.get('orphan')).toBeDefined()
+        fireEvent.click(within(screen.getByText('Delete this match?').parentElement as HTMLElement).getByRole('button', { name: 'Delete' }))
 
         await waitFor(() => expect(toast.success).toHaveBeenCalled())
         expect(await db.series.get('orphan')).toBeUndefined()
