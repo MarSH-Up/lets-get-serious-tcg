@@ -251,6 +251,32 @@ describe('Stats, bento on a phone', () => {
     expect(within(hero).getByText('3–1–0 · 4 matches')).toBeTruthy()
   })
 
+  it('colours the hero by its value: a losing record is never green', async () => {
+    await db.matchLogs.bulkAdd([
+      game({ result: 'win' }),
+      game({ result: 'loss' }),
+      game({ result: 'loss' }),
+      game({ result: 'loss' }),
+    ])
+    renderAt(<Stats />)
+    await screen.findByText('4 matches · 4 games')
+    const hero = tileOf('Win rate')
+    const value = screen.getByText('Win rate').nextElementSibling as HTMLElement
+    expect(value.textContent).toBe('25%')
+    expect(value.className).toContain('text-lgs-loss')
+    expect(value.className).not.toContain('text-lgs-win')
+    expect(hero.className).not.toContain('bg-lgs-win')
+  })
+
+  it('keeps a winning hero green in its text only, on the default tile', async () => {
+    await seedStats()
+    renderAt(<Stats />)
+    await screen.findByText('4 matches · 5 games')
+    const value = screen.getByText('Win rate').nextElementSibling as HTMLElement
+    expect(value.className).toContain('text-lgs-win')
+    expect(tileOf('Win rate').className).not.toContain('bg-lgs-win')
+  })
+
   it('shows going first and going second as two tiles with their game counts', async () => {
     await seedStats()
     renderAt(<Stats />)
