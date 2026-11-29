@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -537,6 +537,10 @@ export default function DeckVersions() {
   const [versionNotes, setVersionNotes] = useState('')
   const [importRaw, setImportRaw] = useState('')
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null)
+  // The ref blocks a second tap in the same render; the state drives the disabled button.
+  const savingRef = useRef(false)
+  const [saving, setSaving] = useState(false)
+  const busy = !!importProgress || saving
   const [roleMap, setRoleMap] = useState<Record<string, { role?: CardRole; isCritical?: boolean }>>({})
 
   function openNewDeck() {
@@ -626,40 +630,56 @@ export default function DeckVersions() {
     }
   }
 
-  async function handleSaveDeck() {
-    if (!deckName.trim()) { toast.error('Deck name required'); return }
-    const resolvedCards = importRaw.trim() ? await resolveImport() : []
-    const deck = await createDeck({
-      name: deckName.trim(),
-      archetype: deckArchetype.trim(),
-      pokemon: deckPokemon.length > 0 ? deckPokemon : undefined,
-    })
-    await createVersion({
-      deckId: deck.id,
-      versionLabel: versionLabel.trim() || 'v1.0.0',
-      deckCards: resolvedCards.length > 0 ? resolvedCards : undefined,
-      cardList: importRaw.trim() || undefined,
-      hypothesis: versionHypothesis.trim() || undefined,
-      intendedMeta: versionMeta.trim() || undefined,
-      notes: versionNotes.trim() || undefined,
-    })
-    setShowDeckDialog(false)
-    toast.success('Deck created')
+  async function runSave(save: () => Promise<void>) {
+    if (savingRef.current) return
+    savingRef.current = true
+    setSaving(true)
+    try {
+      await save()
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
   }
 
-  async function handleSaveVersion() {
-    const resolvedCards = importRaw.trim() ? await resolveImport() : []
-    await createVersion({
-      deckId: targetDeckId,
-      versionLabel: versionLabel.trim() || 'v1.0.0',
-      deckCards: resolvedCards.length > 0 ? resolvedCards : undefined,
-      cardList: importRaw.trim() || undefined,
-      hypothesis: versionHypothesis.trim() || undefined,
-      intendedMeta: versionMeta.trim() || undefined,
-      notes: versionNotes.trim() || undefined,
+  function handleSaveDeck() {
+    return runSave(async () => {
+      if (!deckName.trim()) { toast.error('Deck name required'); return }
+      const resolvedCards = importRaw.trim() ? await resolveImport() : []
+      const deck = await createDeck({
+        name: deckName.trim(),
+        archetype: deckArchetype.trim(),
+        pokemon: deckPokemon.length > 0 ? deckPokemon : undefined,
+      })
+      await createVersion({
+        deckId: deck.id,
+        versionLabel: versionLabel.trim() || 'v1.0.0',
+        deckCards: resolvedCards.length > 0 ? resolvedCards : undefined,
+        cardList: importRaw.trim() || undefined,
+        hypothesis: versionHypothesis.trim() || undefined,
+        intendedMeta: versionMeta.trim() || undefined,
+        notes: versionNotes.trim() || undefined,
+      })
+      setShowDeckDialog(false)
+      toast.success('Deck created')
     })
-    setShowVersionDialog(false)
-    toast.success(editFromLabel ? 'Saved as new version' : 'Version saved')
+  }
+
+  function handleSaveVersion() {
+    return runSave(async () => {
+      const resolvedCards = importRaw.trim() ? await resolveImport() : []
+      await createVersion({
+        deckId: targetDeckId,
+        versionLabel: versionLabel.trim() || 'v1.0.0',
+        deckCards: resolvedCards.length > 0 ? resolvedCards : undefined,
+        cardList: importRaw.trim() || undefined,
+        hypothesis: versionHypothesis.trim() || undefined,
+        intendedMeta: versionMeta.trim() || undefined,
+        notes: versionNotes.trim() || undefined,
+      })
+      setShowVersionDialog(false)
+      toast.success(editFromLabel ? 'Saved as new version' : 'Version saved')
+    })
   }
 
   const parsedCards = importRaw.trim() ? parseDeckList(importRaw) : []
@@ -824,10 +844,10 @@ export default function DeckVersions() {
               <button
                 type="button"
                 onClick={handleSaveDeck}
-                disabled={!!importProgress}
-                style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: importProgress ? 'not-allowed' : 'pointer', opacity: importProgress ? 0.6 : 1 }}
+                disabled={busy}
+                style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1 }}
               >
-                {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : 'Save Deck'}
+                {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : saving ? 'Saving…' : 'Save Deck'}
               </button>
             </div>
           </DialogContent>
@@ -923,10 +943,10 @@ export default function DeckVersions() {
               <button
                 type="button"
                 onClick={handleSaveVersion}
-                disabled={!!importProgress}
-                style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: importProgress ? 'not-allowed' : 'pointer', opacity: importProgress ? 0.6 : 1 }}
+                disabled={busy}
+                style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1 }}
               >
-                {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : editFromLabel ? 'Save as New Version' : 'Save Version'}
+                {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : saving ? 'Saving…' : editFromLabel ? 'Save as New Version' : 'Save Version'}
               </button>
             </div>
           </DialogContent>
@@ -1077,10 +1097,10 @@ export default function DeckVersions() {
             <button
               type="button"
               onClick={handleSaveDeck}
-              disabled={!!importProgress}
-              style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: importProgress ? 'not-allowed' : 'pointer', opacity: importProgress ? 0.6 : 1 }}
+              disabled={busy}
+              style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1 }}
             >
-              {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : 'Save Deck'}
+              {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : saving ? 'Saving…' : 'Save Deck'}
             </button>
           </div>
         </DialogContent>
@@ -1160,10 +1180,10 @@ export default function DeckVersions() {
             <button
               type="button"
               onClick={handleSaveVersion}
-              disabled={!!importProgress}
-              style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: importProgress ? 'not-allowed' : 'pointer', opacity: importProgress ? 0.6 : 1 }}
+              disabled={busy}
+              style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1 }}
             >
-              {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : editFromLabel ? 'Save as New Version' : 'Save Version'}
+              {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : saving ? 'Saving…' : editFromLabel ? 'Save as New Version' : 'Save Version'}
             </button>
           </div>
         </DialogContent>

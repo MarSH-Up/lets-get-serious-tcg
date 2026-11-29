@@ -178,3 +178,62 @@ describe('Deck row actions on a phone (Y6)', () => {
     await waitFor(async () => expect(await db.decks.count()).toBe(0))
   })
 })
+
+describe('Double submit while saving (regression)', () => {
+  // Holds each write open so a second tap lands while the first save is still in flight.
+  function slowWrites() {
+    const originalAdd = db.decks.add.bind(db.decks)
+    const originalVersionAdd = db.deckVersions.add.bind(db.deckVersions)
+    const wait = () => new Promise<void>((resolve) => setTimeout(resolve, 60))
+    const slowDeckAdd = async (...args: Parameters<typeof originalAdd>) => { await wait(); return originalAdd(...args) }
+    const slowVersionAdd = async (...args: Parameters<typeof originalVersionAdd>) => { await wait(); return originalVersionAdd(...args) }
+    vi.spyOn(db.decks, 'add').mockImplementation(slowDeckAdd as unknown as typeof db.decks.add)
+    vi.spyOn(db.deckVersions, 'add').mockImplementation(slowVersionAdd as unknown as typeof db.deckVersions.add)
+  }
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('creates one deck and one version when Save Deck is tapped twice with an empty list', async () => {
+    slowWrites()
+    renderDecks()
+    fireEvent.click(await screen.findByRole('button', { name: '+ New Deck' }))
+    fireEvent.change(screen.getByPlaceholderText('Name'), { target: { value: 'Gardevoir' } })
+    const save = screen.getByRole('button', { name: 'Save Deck' })
+    fireEvent.click(save)
+    fireEvent.click(save)
+    expect((await screen.findByRole('button', { name: 'Saving…' }) as HTMLButtonElement).disabled).toBe(true)
+    await waitFor(async () => expect(await db.deckVersions.count()).toBe(1))
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(await db.decks.count()).toBe(1)
+    expect(await db.deckVersions.count()).toBe(1)
+  })
+
+  it('creates one version when Save Version is tapped twice with an empty list', async () => {
+    slowWrites()
+    await openDeck()
+    fireEvent.click(screen.getByRole('button', { name: '+ New version' }))
+    const save = screen.getByRole('button', { name: 'Save Version' })
+    fireEvent.click(save)
+    fireEvent.click(save)
+    await waitFor(async () => expect(await db.deckVersions.count()).toBe(2))
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(await db.deckVersions.count()).toBe(2)
+  })
+
+  it('keeps the button disabled after the list resolved while the write is still pending', async () => {
+    slowWrites()
+    renderDecks()
+    fireEvent.click(await screen.findByRole('button', { name: '+ New Deck' }))
+    fireEvent.change(screen.getByPlaceholderText('Name'), { target: { value: 'Gardevoir' } })
+    pasteList()
+    fireEvent.click(screen.getByRole('button', { name: 'Save Deck' }))
+    await waitFor(() => expect(resolver.release).not.toBeNull())
+    resolver.release?.()
+    const saving = await screen.findByRole('button', { name: 'Saving…' }) as HTMLButtonElement
+    expect(saving.disabled).toBe(true)
+    fireEvent.click(saving)
+    await waitFor(async () => expect(await db.deckVersions.count()).toBe(1))
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(await db.decks.count()).toBe(1)
+    expect(resolver.calls).toBe(1)
+  })
+})
