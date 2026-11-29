@@ -73,3 +73,83 @@ Responses carry `access-control-allow-origin: *` but no `Access-Control-Expose-H
 3. **Web Locks on target mobile browsers.** Cross-tab coordination of the request budget depends on the Web Locks API; support and behavior on the target iOS and Android browsers and installed PWAs must be verified.
 4. **Limitless Labs access paths.** Whether any legitimate, documented way exists to obtain official event data; until then `limitless-labs` is a `not_configured` stub and official views say "Source not configured".
 5. **Browser-side confirmation of header exposure.** Re-check from real browser JavaScript (not curl) that the rate limit headers are unreadable cross-origin, and whether they differ on 429 responses.
+
+## M3 discovery results (2026-11-29)
+
+Status: scripted part done, browser part pending browser confirmation. No runtime constant has been changed on unconfirmed data. The constants in `src/meta/limits.ts` stay at the plan defaults (`REQUEST_BUDGET = 40`, `BUDGET_WINDOW_MS = 300_000`, `COMPLETED_AFTER_HOURS = 24`).
+
+### Scripted check (Node, `node scripts/limitless-probe.mjs`)
+
+The script sends `Origin: http://localhost:5173` and `Accept`, spaces requests by 1 s, caps itself at 25 requests (flags `--tournaments N`, `--max-requests N`) and prints counts only. The run below used a reduced sample (`--tournaments 3 --max-requests 10`, 9 requests). The full run (`node scripts/limitless-probe.mjs`, up to 19 requests) is still recommended once from the product owner's network to widen the age sample.
+
+| Check | Result |
+|---|---|
+| Status | 200 |
+| `access-control-allow-origin` | `*` (the only `access-control-*` header) |
+| `access-control-expose-headers` | absent, as expected |
+| `ratelimit` / `ratelimit-policy` | present (`"50-in-5min"; r=49; t=300`); `retry-after` absent on 200 |
+| `limit=5` honored | yes, 5 items on page 1 and on page 2 |
+| `page` honored | yes, page 1 and page 2 ids are disjoint |
+| `limit=100` | 100 items; the oldest was about 217 h old, so one list call spans more than 7 days of Standard events |
+
+Completion sample (counts only, no names; all three events were Standard):
+
+| Age (h) | Players | Null placings | Null placings that also dropped | Phases | Online |
+|---|---|---|---|---|---|
+| 9.9 | 10 | 0 | 0 | SWISS:4, SINGLE_ELIMINATION:2 | no |
+| 11.9 | 52 | 31 | 31 | SWISS:6 | yes |
+| 72.9 | 101 | 0 | 0 | SWISS:5 | yes |
+
+Observations:
+
+- The 11.9 h old, 52 player event is the same shape as the earlier capture: 31 null placings, and every one of those rows has a `drop` round. In this sample, null placing is explained by a drop, so "all non-dropped players have a placing" is a candidate completion signal that is stronger than a bare null count. One sample is not enough to adopt it.
+- Events 10 h and 73 h old have every placing set, consistent with the 24 h rule.
+- Rule kept for now: `completed` when `now - date >= COMPLETED_AFTER_HOURS` (24). The date is the event start, so the age check is conservative for multi-day events.
+- Not tested: an event that is still running. The sample contained none, and the age cutoff was not stressed below 9.9 h.
+
+### Browser check (pending browser confirmation)
+
+Run `yarn dev`, open `http://localhost:5173` (or the deployed origin) in Chrome, and paste this in the DevTools console. It makes one request. Do not provoke a 429.
+
+```js
+const r = await fetch('https://play.limitlesstcg.com/api/tournaments?game=PTCG&format=STANDARD&limit=1', { headers: { Accept: 'application/json' } })
+console.log(r.status, [...r.headers.keys()], r.headers.get('ratelimit'), r.headers.get('retry-after'))
+console.log('locks' in navigator, typeof navigator.locks?.request)
+```
+
+Expected: status 200, header list contains only CORS-safelisted names, `ratelimit` and `retry-after` are `null`, `locks` is `true` and `function`. For iOS Safari and Android Chrome, run only the second `console.log` line through `yarn dev --host` (Web Inspector or remote debugging), and again in the installed PWA if there is one. A device that cannot be reached is recorded as "not verified (leases cover it)".
+
+| Item | Expected | Result |
+|---|---|---|
+| Header list in desktop Chrome (cross-origin) | safelisted only | pending browser confirmation |
+| `ratelimit` / `retry-after` readable | `null` / `null` | pending browser confirmation |
+| Web Locks, desktop Chrome | `true`, `function` | pending browser confirmation |
+| Web Locks, iOS Safari | `true`, `function` | pending browser confirmation |
+| Web Locks, Android Chrome | `true`, `function` | pending browser confirmation |
+| Web Locks, installed PWA | `true`, `function` | pending browser confirmation |
+
+What would change after confirmation:
+
+- If any header such as `ratelimit` turns out readable, the client could read the remaining budget, but the local budget stays as the primary control; no constant changes, only a note.
+- If Web Locks is missing on a target browser, the runner relies on the persisted lease alone there; record the browser in the table. No constant changes.
+- `REQUEST_BUDGET`, `BUDGET_WINDOW_MS` and `DISCOVERY_QUERY` change only if the browser shows a different limit or the query parameters behave differently. Expected: they do not change.
+- `COMPLETED_AFTER_HOURS` changes only if the full script run shows finished events younger than 24 h that the rule would wrongly treat as live (it would then be reduced) or live events older than 24 h (not expected).
+
+### Partition note
+
+`pk=:<partition>:` cannot be determined from one client. A single machine only ever sees its own partition value, and the sample cannot tell IP, key, user agent or global partitioning apart. The client therefore assumes the budget may be shared, uses a margin (40 of 50 per window) and pauses the whole queue for a full window on any 429.
+
+### Labs and rotation periods (pending, requires a human read of the sites)
+
+| Item | Expected | Result |
+|---|---|---|
+| labs.limitlesstcg.com documented public API or terms allowing access | none; `limitless-labs` stays a `not_configured` stub | pending browser confirmation |
+| Official Play! Pokemon rotation announcement for the Task 6 seed dates | dates match the seed | pending browser confirmation; seed periods are not set to `verification: 'verified'` until then |
+
+### Unknowns status
+
+1. Partition semantics: not determinable from one client (see Partition note); handled by the margin and the 429 pause.
+2. Completion signal: age rule kept; "null placings all belong to dropped players" noted as a candidate.
+3. Web Locks on mobile browsers: pending browser confirmation.
+4. Limitless Labs access: pending browser confirmation.
+5. Browser-side header exposure: curl and Node agree (no `access-control-expose-headers`); the browser result is pending browser confirmation.
