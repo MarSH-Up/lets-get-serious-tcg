@@ -57,6 +57,15 @@ describe('BentoTile', () => {
     expect(screen.getByRole('link', { name: 'Log next match' })).toBeTruthy()
   })
 
+  it('runs onClick as well when a link is tapped, and can mark the current page', () => {
+    const onClick = vi.fn()
+    renderInRouter(<BentoTile size="1x1" to="/decks" onClick={onClick} current title="Decks" />)
+    const link = screen.getByRole('link', { name: 'Decks' })
+    expect(link.getAttribute('aria-current')).toBe('page')
+    fireEvent.click(link)
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
   it('is static, with a heading, when it has neither', () => {
     renderInRouter(<BentoTile size="2x1" title="Deck performance"><p>rows</p></BentoTile>)
     expect(screen.queryByRole('link')).toBeNull()

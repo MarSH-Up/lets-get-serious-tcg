@@ -116,6 +116,31 @@ describe('Mobile navigation (N1, N2, N3)', () => {
   })
 })
 
+describe('More sheet as a bento grid', () => {
+  it('shows every destination as a tappable tile with an icon and a label', () => {
+    renderNav()
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    const sheet = screen.getByRole('dialog', { name: 'More' })
+    const grid = sheet.firstElementChild as HTMLElement
+    expect(grid.className).toContain('grid-cols-2')
+    for (const [name, href] of [...MORE_DESTINATIONS, ['Full log', '/full-log']]) {
+      const tile = within(sheet).getByRole('link', { name })
+      expect(tile.getAttribute('href')).toBe(href)
+      expect(tile.getAttribute('data-size')).toBe('1x1')
+      expect(tile.querySelector('[aria-hidden] svg')).toBeTruthy()
+    }
+    expect(within(sheet).getAllByRole('link')).toHaveLength(6)
+  })
+
+  it('marks the tile for the current screen', () => {
+    renderNav('/deck-view/v1')
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    const sheet = screen.getByRole('dialog', { name: 'More' })
+    expect(within(sheet).getByRole('link', { name: 'Decks' }).getAttribute('aria-current')).toBe('page')
+    expect(within(sheet).getByRole('link', { name: 'Sessions' }).getAttribute('aria-current')).toBeNull()
+  })
+})
+
 describe('Mobile nav height variable', () => {
   type Callback = (entries: Array<{ borderBoxSize: Array<{ blockSize: number }> }>) => void
   let callback: Callback | null = null

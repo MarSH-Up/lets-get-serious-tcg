@@ -14,12 +14,14 @@ interface BentoTileBase {
   tone?: BentoTone
   /** Accessible name when the tile has no title, or when the title alone is not enough. */
   label?: string
+  /** Marks the tile as the current page (aria-current), e.g. in a navigation sheet. */
+  current?: boolean
   className?: string
   children?: ReactNode
 }
 
 type BentoTileAction =
-  | { to: string; onClick?: never }
+  | { to: string; onClick?: () => void }
   | { onClick: () => void; to?: never }
   | { to?: never; onClick?: never }
 
@@ -61,11 +63,12 @@ const TITLE = 'text-sm font-semibold tracking-tight'
 
 /**
  * One card of a bento grid: one clear fact or one clear action. With `to` the
- * whole tile is a router link, with `onClick` a button; otherwise it is static.
+ * whole tile is a router link (`onClick` then runs on tap too), with only
+ * `onClick` a button; otherwise it is static.
  * An interactive tile is named by its title (or `label`) and described by its body.
  */
 export function BentoTile(props: BentoTileProps) {
-  const { size, title, icon, tone = 'default', label, className, children } = props
+  const { size, title, icon, tone = 'default', label, current, className, children } = props
   const titleId = useId()
   const bodyId = useId()
   const interactive = props.to !== undefined || props.onClick !== undefined
@@ -90,6 +93,7 @@ export function BentoTile(props: BentoTileProps) {
     'aria-label': label,
     'aria-labelledby': !label && title ? titleId : undefined,
     'aria-describedby': !label && title && children ? bodyId : undefined,
+    'aria-current': current ? 'page' as const : undefined,
   }
   const content = (
     <>
@@ -101,7 +105,7 @@ export function BentoTile(props: BentoTileProps) {
 
   if (props.to !== undefined) {
     return (
-      <Link to={props.to} data-size={size} className={classes} {...a11y}>
+      <Link to={props.to} onClick={props.onClick} data-size={size} className={classes} {...a11y}>
         {content}
       </Link>
     )
