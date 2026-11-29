@@ -300,8 +300,8 @@ Membership is explicit and lives on the series: `SeriesRow.testingPlanId` plus `
 
 - **Session default.** `Session.testingPlanId` is the default plan for series logged in that session. Each series may override it or choose none. Starting a session from a plan's sheet creates a testing session with the plan's deck, version, today's date and the plan as default; its `bestOf` follows the plan's format (a mixed plan takes the player's choice, default BO1).
 - **Compatibility** (checked when a series is created or added, `checkPlanCompatibility`): the plan must be `active`; the series version must be known and equal `plan.deckVersionId`; the format must be accepted (`bo1` takes BO1, `bo3` takes BO3, `mixed` both). A series with an unknown version cannot join a plan.
-- **Retroactive tagging.** A compatible, already-logged series can be added to a plan explicitly (whole series, `assignSeriesToPlan`), or removed again. Undo goes through the series repository's `undo`. A series added after the plan was created is counted as **added retroactively** and disclosed in the plan (`PlanProgress.retroactive`: finalized members with `addedToPlanAt` set and a creation time before the plan's). A legacy series gets a `legacy_assumed` row when added, so it stays `legacy_assumed_finalized`.
-- **Dangling references.** A series may name a plan this device does not have (deleted on another device, or missing from a restored backup). It is kept as it is and reported (`findDanglingPlanRefs`); it is not counted in any plan.
+- **Retroactive tagging.** A compatible, already-logged series can be added to a plan explicitly (whole series, `assignSeriesToPlan`), or removed again. Undo goes through the series repository's `undo`. A series is **added retroactively** when it was explicitly added (`addedToPlanAt` set) and its match was created before the plan; a series logged straight into a plan has no `addedToPlanAt` and is never retroactive. `addedToPlanAt` is meaningful only together with `testingPlanId`. The plan discloses the count (`PlanProgress.retroactive`: finalized members that meet the rule) and History tags the same series, through one shared rule (`isRetroactive` in `planStats`). A legacy series gets a `legacy_assumed` row when added, so it stays `legacy_assumed_finalized`.
+- **Dangling references.** A series may name a plan this device does not have (deleted on another device, or missing from a restored backup). It is kept as it is and reported (`findDanglingPlanRefs`); it is not counted in any plan. History shows it with a visible **Plan missing** chip and a **Clear plan link** action (with undo) that removes the reference.
 
 ### Progress
 
@@ -314,7 +314,7 @@ progress = Σ min(completed_t, target_t) / Σ target_t
 | `completed_t` | Finalized series of this plan whose opponent matches target `t` (`matchesTarget`: exact archetype id) |
 | No compensation | A surplus against one matchup never fills the gap in another: each target is capped at its own `targetMatches` |
 | Ties count | A tie is a finished match |
-| Excluded | `abandoned` (not finalized) and inconsistent series (`row_games_mismatch`); disclosed as not finalized |
+| Excluded | `abandoned` series, disclosed as not finalized, and inconsistent series (`row_games_mismatch`), disclosed as needing attention |
 | Unknown version | A series whose version is unknown, or is not the plan's version, never counts |
 | Extras and off-plan | Matches above a target, and matches against archetypes that are not targets, appear in the stats only (off-plan has its own record) |
 | Derived | Computed on every read; nothing is stored |
@@ -331,7 +331,7 @@ Compares the plan with finalized matches of `baselineVersionId`, taken from **an
 |---|---|
 | Filters | Format (BO1 / BO3) and session date range (inclusive), applied to the baseline side |
 | Per matchup | Same archetype on both sides: record and win rate |
-| Overall, **on targets** | Baseline matches against the plan's target archetypes only (the descriptive headline) |
+| Overall, **on targets** | Baseline matches against the plan's target archetypes only (the descriptive headline), shown beside **this version on targets**: the plan's own matches against any target, so off-plan matches never enter the comparison |
 | Overall, **all** | Every baseline match, as a secondary line |
 | **Matchup-adjusted comparison** | Common weights for both versions: `weight_t = targetMatches_t / Σ targetMatches`. Uses only matchups where **both** sides have at least 3 matches; the result is the weighted mean of the win rates over those, renormalized to the covered weight |
 | When it is shown | Only when the covered matchups carry at least **50%** of the plan's weight. Otherwise it is hidden, with the matchups lacking data listed |
@@ -377,7 +377,8 @@ Mobile pages use a bento layout (`src/components/bento/`): `BentoGrid` (two colu
 | Fix | Effect |
 |---|---|
 | Creating a session ends **every** other active session | The old query looked for `isActive` equal to the number 1, which never matches a boolean (IndexedDB cannot index booleans), so earlier active sessions stayed active. It now scans for `isActive` and ends them in the same transaction that adds the new session. Plan logging relies on exactly one active session |
-| Archetype seeding moved out of the live query | The hook wrote the bundled seed inside its live query, which Dexie forbids (`ReadOnlyError`), so an empty database (first run, new device) crashed Home. The hook is read-only now and `ensureArchetypeSeed()` seeds once at startup, idempotently |
+
+The archetype seeding fix (the hook no longer writes the bundled seed inside its live query; `ensureArchetypeSeed()` seeds once at startup, idempotently) shipped at the M1 tip, before M2.
 
 ---
 

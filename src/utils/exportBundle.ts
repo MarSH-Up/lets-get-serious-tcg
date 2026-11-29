@@ -98,7 +98,7 @@ export const CODEBOOK = {
     testingPlanId:
       'Id of the testing plan this match belongs to; absent means it is in no plan. Membership is explicit: matches are never assigned to a plan automatically. A matching plan may be missing from testingPlans if it was deleted.',
     addedToPlanAt:
-      'On a series row: when the match was explicitly added to its plan. A value later than the match date marks a match added retroactively, after it was played.',
+      'On a series row: when the match was explicitly added to its plan; absent on a match logged straight into a plan. Meaningful only together with testingPlanId. A match counts as added retroactively when addedToPlanAt is set and the match was created before the plan (series createdAt earlier than the plan createdAt).',
   },
 } as const
 
