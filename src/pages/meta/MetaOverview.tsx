@@ -243,14 +243,15 @@ export function MetaOverview(): JSX.Element {
     <DownloadPrompt
       specs={defaultSpecs}
       title="Download the default meta?"
-      description="Play, last 30 days, ≥64 players. New tournaments in this scope then download on their own while the app is open."
+      description="Play, last 30 days, ≥64 players, whatever the filters show. New tournaments in this scope then download on their own while the app is open."
       confirmLabel="Start"
       waiting={consentWaiting}
       onConfirm={startDefault}
       onCancel={declineDefault}
     />
   )
-  const extraPrompt = extraSpecs.length > 0 && dismissed !== extraKey && (
+  // One prompt at a time: the filter prompt waits until the first-download question is answered.
+  const extraPrompt = consent.answered && extraSpecs.length > 0 && dismissed !== extraKey && (
     <DownloadPrompt
       specs={extraSpecs}
       title={`${plural(tournamentCount(extraSpecs), 'matching tournament')} not downloaded`}

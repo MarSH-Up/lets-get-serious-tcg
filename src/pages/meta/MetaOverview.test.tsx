@@ -131,6 +131,19 @@ function expectActionTile(name: string, kind: 'button' | 'link', size = '1x1') {
   return tile
 }
 
+/** Unanswered first-download question while the filters also reach beyond what is downloaded. */
+async function oneDownloadPromptAtATime() {
+  await metaDb.tournaments.bulkPut([playTournament(0, 3), playTournament(1, 4, { players: 40 })])
+  await metaDb.discoveryRuns.put(finishedRun())
+  renderOverview('/meta?min=32')
+  const consent = await screen.findByRole('region', { name: 'Download the default meta?' })
+  await waitFor(() => expect(within(consent).getByRole('button', { name: 'Start' }).hasAttribute('disabled')).toBe(false))
+  expect(screen.queryByRole('region', { name: /not downloaded/ })).toBeNull()
+  fireEvent.click(within(consent).getByRole('button', { name: 'Not now' }))
+  expect(await screen.findByRole('region', { name: '2 matching tournaments not downloaded' })).toBeTruthy()
+  expect(screen.queryByRole('region', { name: 'Download the default meta?' })).toBeNull()
+}
+
 let desktop = false
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
@@ -521,6 +534,10 @@ describe('Meta overview on a phone', () => {
     for (const tile of tiles) expect(tile.parentElement).toBe(grid)
   })
 
+  it('shows one download prompt at a time: the first-download question, then the filter one', async () => {
+    await oneDownloadPromptAtATime()
+  })
+
   it('rate-limit pause is shown with its resume time', async () => {
     localStorage.setItem(AUTO_SYNC_KEY, 'true')
     const until = NOW.getTime() + 4 * 60_000
@@ -541,6 +558,10 @@ describe('Meta overview on a phone', () => {
 })
 
 describe('Meta overview on desktop', () => {
+  it('desktop: one download prompt at a time', async () => {
+    desktop = true
+    await oneDownloadPromptAtATime()
+  })
   it('desktop: four equal action tiles in one four-column grid, title kept with its summary', async () => {
     desktop = true
     localStorage.setItem(AUTO_SYNC_KEY, 'true')
