@@ -1,6 +1,7 @@
 import { useMemo, useState, type JSX } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { ExternalLinkIcon } from 'lucide-react'
+import { toast } from 'sonner'
 import { BentoTile } from '@/components/bento'
 import { DownloadPrompt } from '@/components/meta/DownloadPrompt'
 import { SETTING_LABEL, STATUS_LABEL, filterSummary, playersLabel, plural, tournamentDay } from '@/components/meta/format'
@@ -226,8 +227,9 @@ export function TournamentExplorer(): JSX.Element {
     setConfirming(false)
   }
   function confirmDownload() {
-    requestDownload(specs).catch(() => undefined)
-    clearSelection()
+    requestDownload(specs)
+      .then(clearSelection)
+      .catch(() => toast.error('Could not queue the download'))
   }
 
   const row = { live, now, onToggle: toggle }

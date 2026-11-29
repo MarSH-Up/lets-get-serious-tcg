@@ -8,11 +8,16 @@ import { metaDb } from '@/meta/db'
 import { tournamentHref } from '@/meta/hooks'
 import { ensurePeriodSeed } from '@/meta/periods'
 import { enqueueJobs } from '@/meta/sync/jobs'
-import { AUTO_SYNC_KEY } from '@/meta/sync/useMetaSync'
+import { AUTO_SYNC_KEY, requestDownload } from '@/meta/sync/useMetaSync'
+import { toast } from 'sonner'
 import { NOW, held, playTournament, seedArchetypeMappings } from '@/meta/__fixtures__/metaRows'
 import { TournamentExplorer } from './TournamentExplorer'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
+vi.mock('@/meta/sync/useMetaSync', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/meta/sync/useMetaSync')>()
+  return { ...actual, requestDownload: vi.fn(actual.requestDownload) }
+})
 
 let desktop = false
 beforeAll(() => {
@@ -25,6 +30,7 @@ beforeAll(() => {
 
 beforeEach(async () => {
   desktop = false
+  vi.mocked(toast.error).mockClear()
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
   await Promise.all(metaDb.tables.map(t => t.clear()))
@@ -129,6 +135,22 @@ describe('Tournament explorer', () => {
       [`limitless-play:${B.id}:standings`, `limitless-play:${C.id}:standings`].sort(),
     )
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Download 2 selected tournaments?' })).toBeNull())
+  })
+
+  it('a failed download shows an error and keeps the selection', async () => {
+    vi.mocked(requestDownload).mockRejectedValueOnce(new Error('write failed'))
+    await metaDb.tournaments.bulkPut([A, B, C])
+    renderExplorer()
+    await screen.findByText('Fictional Cup 2')
+    fireEvent.click(within(rowOf('Fictional Cup 2')).getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Download 1 selected' }))
+    const prompt = await screen.findByRole('region', { name: 'Download 1 selected tournament?' })
+    await waitFor(() => expect(prompt.textContent).toMatch(/1 tournament · 3 requests/))
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Download' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not queue the download'))
+    expect((within(rowOf('Fictional Cup 2')).getByRole('checkbox') as HTMLInputElement).checked).toBe(true)
+    expect(await metaDb.syncJobs.count()).toBe(0)
   })
 
   it('source link targets the provider page in a new tab', async () => {
