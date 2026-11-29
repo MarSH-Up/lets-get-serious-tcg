@@ -1,5 +1,5 @@
 import { useId, useMemo, useState, type JSX, type ReactNode } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import { ExternalLinkIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
@@ -551,8 +551,8 @@ function PeriodTile(props: { data: TournamentDetailData }) {
   )
 }
 
-function LinksTile(props: { data: TournamentDetailData }) {
-  const { data } = props
+function LinksTile(props: { data: TournamentDetailData; search: string }) {
+  const { data, search } = props
   const t = data.tournament
   const byId = new Map(data.linkedTournaments.map(o => [o.id, o]))
   const other = (a: string, b: string) => byId.get(a === t.id ? b : a)
@@ -578,7 +578,7 @@ function LinksTile(props: { data: TournamentDetailData }) {
           {confirmed.map((o, i) => (
             <span key={o.id}>
               {i > 0 && ', '}
-              <Link to={tournamentHref(o.id)} className="font-medium underline underline-offset-4">
+              <Link to={`${tournamentHref(o.id)}${search}`} className="font-medium underline underline-offset-4">
                 {o.name}
               </Link>
             </span>
@@ -614,6 +614,7 @@ function DetailView({ data }: { data: TournamentDetailData }) {
   const desktop = useIsDesktop()
   const now = useNow(60_000)
   const view = useArchetypeView()
+  const { search } = useLocation()
   const [tab, setTab] = useState<TabKey>('standings')
   const [refreshed, setRefreshed] = useState(false)
   const baseId = useId()
@@ -656,7 +657,7 @@ function DetailView({ data }: { data: TournamentDetailData }) {
   return (
     <div className={cn('grid min-w-0 gap-4', desktop ? 'mx-auto max-w-6xl p-8' : 'px-4 pt-5 pb-6')}>
       <header className="grid min-w-0 gap-1">
-        <Link to="/meta/tournaments" className="inline-flex min-h-10 items-center self-start text-sm text-muted-foreground">
+        <Link to={`/meta/tournaments${search}`} className="inline-flex min-h-10 items-center self-start text-sm text-muted-foreground">
           ← Tournaments
         </Link>
         <h1 className="text-2xl font-semibold tracking-tight break-words">{t.name}</h1>
@@ -693,7 +694,7 @@ function DetailView({ data }: { data: TournamentDetailData }) {
 
       <BentoGrid className={desktop ? 'grid-cols-4' : undefined}>
         <PeriodTile data={data} />
-        <LinksTile data={data} />
+        <LinksTile data={data} search={search} />
       </BentoGrid>
 
       <div role="tablist" aria-label="Tournament data" className="flex min-w-0 gap-1 overflow-x-auto">

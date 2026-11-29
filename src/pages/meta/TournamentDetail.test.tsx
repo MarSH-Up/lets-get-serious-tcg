@@ -45,9 +45,9 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function renderDetail(id: string) {
+function renderDetail(id: string, search = '') {
   return render(
-    <MemoryRouter initialEntries={[tournamentHref(id)]}>
+    <MemoryRouter initialEntries={[`${tournamentHref(id)}${search}`]}>
       <Routes>
         <Route path="/meta/tournaments/:id" element={<TournamentDetail />} />
       </Routes>
@@ -106,6 +106,13 @@ describe('Tournament detail', () => {
     expect(tournamentHref(A.id)).not.toContain(':')
     renderDetail(A.id)
     expect(await screen.findByRole('heading', { level: 1, name: 'Fictional Cup 1' })).toBeTruthy()
+  })
+
+  it('← Tournaments keeps the filter query string', async () => {
+    await seedHeld()
+    renderDetail(A.id, '?min=128')
+    const back = await screen.findByRole('link', { name: '← Tournaments' })
+    expect(back.getAttribute('href')).toBe('/meta/tournaments?min=128')
   })
 
   it('unknown id shows Tournament not found', async () => {

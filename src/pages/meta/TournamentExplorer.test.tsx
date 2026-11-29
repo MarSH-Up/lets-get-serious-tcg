@@ -88,6 +88,14 @@ describe('Tournament explorer', () => {
     expect(within(table).getAllByRole('row')).toHaveLength(3)
   })
 
+  it('detail links keep the filter query so the way back shows the same list', async () => {
+    await metaDb.tournaments.bulkPut([A, B])
+    renderExplorer('/meta/tournaments?min=64')
+    await screen.findByText('Fictional Cup 1')
+    const link = within(rowOf('Fictional Cup 1')).getByRole('link', { name: 'Fictional Cup 1' })
+    expect(link.getAttribute('href')).toBe(`${tournamentHref(A.id)}?min=64`)
+  })
+
   it('awaiting-details group listed', async () => {
     await metaDb.tournaments.bulkPut([A, B])
     renderExplorer('/meta/tournaments?setting=online')

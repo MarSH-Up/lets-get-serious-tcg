@@ -42,6 +42,8 @@ interface RowProps {
   now: number
   selected: boolean
   onToggle: (id: string) => void
+  /** The filter query string, carried to the detail so its way back shows the same list. */
+  search: string
 }
 
 function Badges({ t, live }: Pick<RowProps, 't' | 'live'>) {
@@ -109,7 +111,7 @@ function TournamentTile(props: RowProps) {
         <div className="flex min-w-0 items-start gap-2">
           <SelectBox {...props} />
           <div className="min-w-0 flex-1">
-            <Link to={tournamentHref(t.id)} className="inline-flex min-h-10 items-center font-semibold break-words">
+            <Link to={`${tournamentHref(t.id)}${props.search}`} className="inline-flex min-h-10 items-center font-semibold break-words">
               {t.name}
             </Link>
             <p className="text-xs text-muted-foreground">
@@ -133,7 +135,7 @@ function TournamentRow(props: RowProps) {
         <SelectBox {...props} />
       </td>
       <td className="py-2 pr-3">
-        <Link to={tournamentHref(t.id)} className="font-medium underline-offset-4 hover:underline">
+        <Link to={`${tournamentHref(t.id)}${props.search}`} className="font-medium underline-offset-4 hover:underline">
           {t.name}
         </Link>
       </td>
@@ -232,7 +234,7 @@ export function TournamentExplorer(): JSX.Element {
       .catch(() => toast.error('Could not queue the download'))
   }
 
-  const row = { live, now, onToggle: toggle }
+  const row = { live, now, onToggle: toggle, search }
   const { matching, awaitingDetails } = meta.result
 
   return (
