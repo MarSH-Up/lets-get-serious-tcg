@@ -46,6 +46,11 @@ export interface MetaShareResult {
   tournamentsWithData: number
   coverage: number | null
   provisional: boolean
+  /**
+   * Entries counted in `totalEntries` but not attributed to an archetype:
+   * totalEntries = classifiedEntries + unclassified + multideck.entries.
+   */
+  exclusions: { unclassified: number; multideck: { tournaments: number; entries: number } }
 }
 
 interface RowCounts {
@@ -60,6 +65,8 @@ interface ShareCounts {
   total: number
   classified: number
   tournamentsWithData: number
+  multideckTournaments: number
+  multideckEntries: number
   byArchetype: Map<string, RowCounts>
 }
 
@@ -110,16 +117,35 @@ function addStandings(counts: ShareCounts, t: MetaTournament, rows: MetaStanding
  * Aggregate rows may leave players out: the tournament total is the larger of the row sum
  * and the declared player count, and the gap counts as unclassified. No rows → no data.
  */
-function addAggregates(counts: ShareCounts, t: MetaTournament, rows: MetaAggregateMeta[], resolve: ArchetypeResolver): void {
-  if (rows.length === 0) return
+function aggregateTotal(t: MetaTournament, rows: MetaAggregateMeta[]): number {
+  if (rows.length === 0) return 0
   const rowSum = rows.reduce((sum, a) => sum + a.entries, 0)
-  counts.total += Math.max(rowSum, t.players ?? 0)
+  return Math.max(rowSum, t.players ?? 0)
+}
+
+function addAggregates(counts: ShareCounts, t: MetaTournament, rows: MetaAggregateMeta[], resolve: ArchetypeResolver): void {
+  counts.total += aggregateTotal(t, rows)
   for (const a of rows) {
     const archetypeId = resolve(a.archetype.provider, a.archetype.externalId)
     if (archetypeId === null) continue
     counts.classified += a.entries
     rowCounts(counts, archetypeId).entries += a.entries
   }
+}
+
+/**
+ * Multideck events (players register several decks) attribute no entry to one archetype:
+ * their entries count in the total and under the multideck exclusion only, never in a
+ * share, official record or top cut. `multideck` null (unknown) or false is kept.
+ */
+function addMultideck(counts: ShareCounts, t: MetaTournament, standings: MetaStanding[], aggregates: MetaAggregateMeta[]): void {
+  let entries = 0
+  if (t.granularity.includes('standings')) entries = standings.length
+  else if (t.granularity.includes('aggregateMetagameCounts')) entries = aggregateTotal(t, aggregates)
+  if (entries === 0) return
+  counts.total += entries
+  counts.multideckEntries += entries
+  counts.multideckTournaments += 1
 }
 
 /**
@@ -136,12 +162,22 @@ export function metaShare(input: {
   const { tournaments, resolve, now } = input
   const standingsOf = groupByTournament(input.standings)
   const aggregatesOf = groupByTournament(input.aggregates)
-  const counts: ShareCounts = { total: 0, classified: 0, tournamentsWithData: 0, byArchetype: new Map() }
+  const counts: ShareCounts = {
+    total: 0,
+    classified: 0,
+    tournamentsWithData: 0,
+    multideckTournaments: 0,
+    multideckEntries: 0,
+    byArchetype: new Map(),
+  }
 
   for (const t of tournaments) {
     const before = counts.total
-    if (t.granularity.includes('standings')) addStandings(counts, t, standingsOf.get(t.id) ?? [], resolve)
-    else if (t.granularity.includes('aggregateMetagameCounts')) addAggregates(counts, t, aggregatesOf.get(t.id) ?? [], resolve)
+    const standings = standingsOf.get(t.id) ?? []
+    const aggregates = aggregatesOf.get(t.id) ?? []
+    if (t.multideck === true) addMultideck(counts, t, standings, aggregates)
+    else if (t.granularity.includes('standings')) addStandings(counts, t, standings, resolve)
+    else if (t.granularity.includes('aggregateMetagameCounts')) addAggregates(counts, t, aggregates, resolve)
     if (counts.total > before) counts.tournamentsWithData += 1
   }
 
@@ -149,7 +185,8 @@ export function metaShare(input: {
   const provisional =
     counts.tournamentsWithData < tournaments.length ||
     tournaments.some((t) => tournamentStatus(t, now) !== 'completed')
-  const exclusions = { unclassified: counts.total - counts.classified }
+  const unclassified = counts.total - counts.classified - counts.multideckEntries
+  const exclusions = { unclassified, multideck: counts.multideckEntries }
 
   const rows: MetaShareRow[] = [...counts.byArchetype.entries()].map(([archetypeId, row]) => ({
     archetypeId,
@@ -169,6 +206,10 @@ export function metaShare(input: {
     tournamentsWithData: counts.tournamentsWithData,
     coverage,
     provisional,
+    exclusions: {
+      unclassified,
+      multideck: { tournaments: counts.multideckTournaments, entries: counts.multideckEntries },
+    },
   }
 }
 

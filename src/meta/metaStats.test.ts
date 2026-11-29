@@ -178,6 +178,7 @@ describe('metaShare', () => {
     expect(result.tournaments).toBe(1)
     expect(result.tournamentsWithData).toBe(1)
     expect(result.provisional).toBe(false)
+    expect(result.exclusions).toEqual({ unclassified: 0, multideck: { tournaments: 0, entries: 0 } })
     const talonflame = result.rows.find((r) => r.archetypeId === 'talonflame-dusknoir')
     expect(talonflame?.entries).toBe(2)
     expect(talonflame?.share).toEqual({
@@ -185,7 +186,7 @@ describe('metaShare', () => {
       denominator: 10,
       coverage: 1,
       provisional: false,
-      exclusions: { unclassified: 0 },
+      exclusions: { unclassified: 0, multideck: 0 },
     })
     expect(talonflame?.officialRecord).toEqual({ wins: 6, losses: 3, ties: 1 })
     expect(talonflame?.officialRecordEntries).toBe(2)
@@ -299,6 +300,46 @@ describe('metaShare', () => {
     expect(result.totalEntries).toBe(0)
     expect(result.coverage).toBeNull()
     expect(result.tournamentsWithData).toBe(0)
+  })
+
+  it('multideck tournaments add no archetype entries or official records and are counted', () => {
+    const multi = tournament('limitless-play', 'multi', { granularity: ['standings'], multideck: true, phases: TOP_CUT_PHASES })
+    const single = tournament('limitless-play', 'single', { granularity: ['standings'], multideck: false })
+    const unknown = tournament('limitless-play', 'unknown', { granularity: ['standings'], multideck: null })
+    const multiImport = tournament('manual-import', 'fictional:multi', {
+      granularity: ['aggregateMetagameCounts'],
+      multideck: true,
+      players: 12,
+      classification: { setting: 'in_person', official: 'yes', status: 'completed' },
+    })
+    const standings = [
+      standingRow(multi.id, 'player-01', 'deck-a', 1),
+      standingRow(multi.id, 'player-02', 'deck-b', 2),
+      standingRow(multi.id, 'player-03', 'deck-a', 3),
+      standingRow(single.id, 'player-04', 'deck-a', 1),
+      standingRow(unknown.id, 'player-05', 'deck-b', 1),
+      standingRow(unknown.id, 'player-06', null, 2),
+    ]
+    const result = metaShare({
+      tournaments: [multi, single, unknown, multiImport],
+      standings,
+      aggregates: [aggregateRow(multiImport.id, 'deck-a', 10)],
+      resolve: identity,
+      now: NOW,
+    })
+    expect(result.totalEntries).toBe(18)
+    expect(result.classifiedEntries).toBe(2)
+    expect(result.coverage).toBe(2 / 18)
+    expect(result.tournamentsWithData).toBe(4)
+    expect(result.provisional).toBe(false)
+    expect(result.exclusions).toEqual({ unclassified: 1, multideck: { tournaments: 2, entries: 15 } })
+    const deckA = result.rows.find((r) => r.archetypeId === 'deck-a')
+    expect(deckA?.entries).toBe(1)
+    expect(deckA?.officialRecordEntries).toBe(1)
+    expect(deckA?.officialRecord).toEqual({ wins: 3, losses: 2, ties: 0 })
+    expect(deckA?.topCut).toEqual({ entries: 0, eligibleEntries: 0 })
+    expect(deckA?.share).toMatchObject({ numerator: 1, denominator: 2, exclusions: { unclassified: 1, multideck: 15 } })
+    expect(result.rows.find((r) => r.archetypeId === 'deck-b')?.entries).toBe(1)
   })
 
   it('prefers standings over aggregates when a tournament holds both', () => {
