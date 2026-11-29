@@ -13,10 +13,6 @@ function record(cell: MatchupCell): string {
   return recordText({ wins: cell.W, losses: cell.L, ties: cell.T })
 }
 
-function coverageText(ctx: Ctx): string {
-  return ctx.coverage === null ? 'No pairing coverage data' : `Pairing data for ${formatPct(ctx.coverage)} of the matching tournaments`
-}
-
 function Row({ label, value }: { label: string; value: string }): JSX.Element {
   return (
     <div className="flex items-baseline justify-between gap-3 border-b border-border py-2 text-sm last:border-b-0">
@@ -78,13 +74,15 @@ export function CellSheet(props: {
   b: MatrixLabel
   cells: MatchupCell[]
   ctx: Ctx
+  /** The page's coverage line (`basedOn(...)`), repeated so a cell carries its denominator. */
+  coverageLine?: string
 }): JSX.Element {
-  const { open, onOpenChange, a, b, cells, ctx } = props
+  const { open, onOpenChange, a, b, cells, ctx, coverageLine } = props
   const cell = findCell(cells, a.id, b.id)
   const mirror = a.id === b.id
   const stat = cellStat(cell, ctx)
   return (
-    <MetaSheet open={open} onOpenChange={onOpenChange} title={mirror ? `${a.name} mirror` : `${a.name} vs ${b.name}`} description={coverageText(ctx)}>
+    <MetaSheet open={open} onOpenChange={onOpenChange} title={mirror ? `${a.name} mirror` : `${a.name} vs ${b.name}`} description={coverageLine}>
       <div className="grid min-w-0 gap-3">
         {ctx.provisional && <Badge variant="secondary">Provisional</Badge>}
         {cell.n === 0 ? (

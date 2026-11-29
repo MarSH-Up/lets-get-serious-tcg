@@ -20,6 +20,7 @@ import { archetypeOverall, cellStat, findCell, snapshotCellContext } from '@/met
 import { useMetaDataset } from '@/meta/dataset'
 import { useCompetitivePeriods } from '@/meta/periods'
 import { META_PATHS, archetypeHref } from '@/meta/paths'
+import { matrixExclusionsFromSnapshot } from '@/meta/snapshotExclusions'
 import { useMetaSnapshot } from '@/meta/snapshotQueries'
 import type { MetaTournament } from '@/meta/types'
 import type { MatchupCell } from '@/types'
@@ -70,7 +71,8 @@ interface MatrixView {
   coverageLine: string
   validPairings: number
   totalPairings: number
-  aggregateMatches: number
+  /** Undefined when a snapshot did not store it: the line is hidden. */
+  aggregateMatches: number | undefined
   exclusions: Record<string, number>
 }
 
@@ -81,7 +83,7 @@ function ValidRecordBody({ view }: { view: MatrixView }): JSX.Element {
     <>
       <span className="text-sm">{view.coverageLine}</span>
       <span className="text-sm tabular-nums">{`${view.validPairings} valid of ${view.totalPairings} pairings`}</span>
-      {view.aggregateMatches > 0 && <span className="text-xs text-muted-foreground tabular-nums">{`+ ${view.aggregateMatches} aggregate matches`}</span>}
+      {view.aggregateMatches !== undefined && view.aggregateMatches > 0 && <span className="text-xs text-muted-foreground tabular-nums">{`+ ${view.aggregateMatches} aggregate matches`}</span>}
       {view.ctx.provisional && (
         <Badge variant="secondary" className="mt-1.5 self-start">
           Provisional
@@ -135,7 +137,8 @@ function RowPicker(props: { view: MatrixView; value: string; onChange: (id: stri
 }
 
 function MatchupsList({ view, rowId }: { view: MatrixView; rowId: string }): JSX.Element {
-  const opponents = view.ids.filter(id => findCell(view.cells, rowId, id).n > 0)
+  const withData = view.ids.filter(id => findCell(view.cells, rowId, id).n > 0)
+  const opponents = [...withData, ...view.ids.filter(id => !withData.includes(id))]
   if (opponents.length === 0) return <p className="text-sm text-muted-foreground">No data</p>
   return (
     <ul className="grid min-w-0 gap-1">
@@ -149,13 +152,13 @@ function MatchupsList({ view, rowId }: { view: MatrixView; rowId: string }): JSX
             <ArchetypeSprite icons={label.icons} name={label.name} size={28} />
             <div className="grid min-w-0 flex-1">
               {mirror ? (
-                <span className="text-sm font-medium">{`Mirror · ${cell.n} matches · no interval`}</span>
+                <span className="text-sm font-medium">{cell.n === 0 ? 'Mirror · No data' : `Mirror · ${cell.n} matches · no interval`}</span>
               ) : (
                 <Link to={archetypeHref(id)} className="inline-flex min-h-10 items-center truncate text-sm font-medium underline-offset-4 hover:underline">
                   {label.name}
                 </Link>
               )}
-              {!mirror && (
+              {!mirror && cell.n > 0 && (
                 <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground tabular-nums">
                   <span>{recordText({ wins: cell.W, losses: cell.L, ties: cell.T })}</span>
                   <span>{`n = ${cell.n}`}</span>
@@ -163,7 +166,7 @@ function MatchupsList({ view, rowId }: { view: MatrixView; rowId: string }): JSX
                   {stat.small && <span className="font-medium">Small sample</span>}
                 </span>
               )}
-              {mirror && stat.small && <span className="text-xs font-medium text-muted-foreground">Small sample</span>}
+              {mirror && cell.n > 0 && stat.small && <span className="text-xs font-medium text-muted-foreground">Small sample</span>}
             </div>
             <span className="font-mono text-base font-semibold tabular-nums">{rateText(stat.rate)}</span>
           </li>
@@ -177,12 +180,15 @@ function OverallBody(props: { view: MatrixView; rowId: string; includeMirrors: b
   const { view, rowId, includeMirrors, onToggle } = props
   const overall = archetypeOverall(view.cells, rowId, includeMirrors)
   const { nonMirror, interval } = overall
+  const withMirror = includeMirrors ? overall.mirror : null
   return (
     <>
       <span className="text-xs font-medium text-muted-foreground">{view.labels.get(rowId)?.name ?? rowId}</span>
       <span className="mt-1 font-mono text-[26px] leading-none font-semibold tracking-tight tabular-nums">{rateText(overall.rate)}</span>
       <span className="mt-1.5 text-xs text-muted-foreground tabular-nums">
-        {`${recordText({ wins: nonMirror.W, losses: nonMirror.L, ties: nonMirror.T })} · n = ${nonMirror.n}`}
+        {withMirror
+          ? `${recordText({ wins: nonMirror.W, losses: nonMirror.L, ties: nonMirror.T })} + mirror ${recordText({ wins: withMirror.W, losses: withMirror.L, ties: withMirror.T })} · n = ${nonMirror.n + withMirror.n}`
+          : `${recordText({ wins: nonMirror.W, losses: nonMirror.L, ties: nonMirror.T })} · n = ${nonMirror.n}`}
       </span>
       {interval && (
         <span className="text-xs text-muted-foreground tabular-nums">
@@ -240,7 +246,7 @@ function MatrixLayout({ view, header, desktopBar, mobileTools, notice, sheets }:
   const [exclusions, setExclusions] = useState(false)
 
   const rowId = picked !== null && view.ids.includes(picked) ? picked : view.ids[0]
-  const gridIds = useMemo(() => (isDesktop || topN === 'all' ? view.ids : view.ids.slice(0, Number(topN))), [isDesktop, topN, view.ids])
+  const gridIds = useMemo(() => (topN === 'all' ? view.ids : view.ids.slice(0, Number(topN))), [topN, view.ids])
   const empty = view.cells.length === 0
 
   function chooseTopN(next: TopN) {
@@ -261,7 +267,18 @@ function MatrixLayout({ view, header, desktopBar, mobileTools, notice, sheets }:
   const grid = empty ? (
     <NoData view={view} />
   ) : (
-    <MatrixGrid ids={gridIds} labels={view.labels} cells={view.cells} ctx={view.ctx} onCell={(a, b) => setCell({ a, b })} />
+    <>
+      <div className="mb-2">
+        <ChipGroup label="Archetypes in grid" hideLabel>
+          {TOP_N.map(([value, text]) => (
+            <Chip key={value} pressed={topN === value} onClick={() => chooseTopN(value)}>
+              {text}
+            </Chip>
+          ))}
+        </ChipGroup>
+      </div>
+      <MatrixGrid ids={gridIds} labels={view.labels} cells={view.cells} ctx={view.ctx} onCell={(a, b) => setCell({ a, b })} />
+    </>
   )
   const rowTiles =
     rowId === undefined ? null : (
@@ -287,6 +304,7 @@ function MatrixLayout({ view, header, desktopBar, mobileTools, notice, sheets }:
           b={label(cell.b)}
           cells={view.cells}
           ctx={view.ctx}
+          coverageLine={view.coverageLine}
         />
       )}
       {sheets}
@@ -336,17 +354,6 @@ function MatrixLayout({ view, header, desktopBar, mobileTools, notice, sheets }:
         )}
         {rowTiles}
         <BentoTile size="2x2" title="Matchup grid">
-          {!empty && (
-            <div className="mb-2">
-              <ChipGroup label="Archetypes in grid" hideLabel>
-                {TOP_N.map(([value, text]) => (
-                  <Chip key={value} pressed={topN === value} onClick={() => chooseTopN(value)}>
-                    {text}
-                  </Chip>
-                ))}
-              </ChipGroup>
-            </div>
-          )}
           {grid}
         </BentoTile>
       </BentoGrid>
@@ -431,12 +438,28 @@ function LiveMatchups(): JSX.Element {
   if (!dataset || !view) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>
   const { matrix, meta } = dataset
   const missing = matrix.tournaments - matrix.tournamentsWithData
-  const notice =
-    matrix.tournaments === 0 || matrix.cells.length === 0 ? (
-      <MissingDataNotice text={matrix.tournaments === 0 ? 'There is no pairing data yet for these filters.' : `${missing} of ${matrix.tournaments} matching tournaments have no pairing data yet.`} />
-    ) : missing > 0 ? (
-      <MissingDataNotice text={`${missing} of ${matrix.tournaments} matching tournaments have no pairing data yet.`} />
-    ) : undefined
+  const noPairingData = missing > 0 || matrix.tournaments === 0
+  const allExcluded = !noPairingData && matrix.cells.length === 0
+  const unclassified = matrix.exclusions.unclassified > 0
+  const notice = noPairingData ? (
+    <MissingDataNotice
+      text={
+        matrix.tournaments === 0
+          ? 'There is no pairing data yet for these filters.'
+          : `${missing} of ${matrix.tournaments} matching tournaments have no pairing data yet.`
+      }
+    />
+  ) : allExcluded ? (
+    <p className="text-sm">
+      {unclassified
+        ? `Every pairing was left out: ${matrix.exclusions.unclassified} of ${matrix.totalPairings} have players who are not classified. Open a tournament in `
+        : 'Every pairing was left out by the filters or the outcome. The Valid pairing record tile lists why. Browse '}
+      <Link to="/meta/tournaments" className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
+        Tournaments
+      </Link>
+      {unclassified ? ' to map their archetypes.' : '.'}
+    </p>
+  ) : undefined
 
   return (
     <MatrixLayout
@@ -489,8 +512,8 @@ function SnapshotMatchups({ id }: { id: string }): JSX.Element {
       coverageLine: basedOn(coverage.pairingTournamentsWithData, coverage.tournaments),
       validPairings: coverage.validPairings,
       totalPairings: coverage.totalPairings,
-      aggregateMatches: 0,
-      exclusions: coverage.exclusions,
+      aggregateMatches: coverage.aggregateMatches,
+      exclusions: matrixExclusionsFromSnapshot(coverage.exclusions),
     }
   }, [snapshot])
 
@@ -508,7 +531,10 @@ function SnapshotMatchups({ id }: { id: string }): JSX.Element {
   const sub = (
     <>
       <span className="block">{`Snapshot · ${snapshot.name} · saved ${snapshot.createdAt.slice(0, 10)}`}</span>
-      <span className="block">{filterSummary(snapshot.filters, snapshot.dataRange)}</span>
+      <span className="block">{filterSummary({ ...snapshot.filters, datePreset: 'custom' }, snapshot.dataRange)}</span>
+      {snapshot.dataRange.firstEvent && snapshot.dataRange.lastEvent && (
+        <span className="block">{`First event ${snapshot.dataRange.firstEvent.slice(0, 10)} · last event ${snapshot.dataRange.lastEvent.slice(0, 10)}`}</span>
+      )}
     </>
   )
   return <MatrixLayout view={view} header={<PageHeader sub={sub} />} />

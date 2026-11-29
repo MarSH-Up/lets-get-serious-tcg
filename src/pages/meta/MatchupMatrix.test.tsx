@@ -218,6 +218,7 @@ describe('MatchupMatrix (mobile)', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     expect(overall.textContent).toContain('50%')
     expect(overall.textContent).toContain('Includes 4 mirror matches; the interval uses non-mirror matches only')
+    expect(overall.textContent).toContain('4-1-1 + mirror 3-3-2 · n = 10')
     expect(localStorage.getItem(MATRIX_MIRRORS_KEY)).toBe('true')
 
     view.unmount()
@@ -237,7 +238,7 @@ describe('MatchupMatrix (mobile)', () => {
     const list = tileOf('Matchups of Gamma Toolbox')
     const zeta = within(list).getByRole('link', { name: 'Zeta Box' }).closest('li') as HTMLElement
     for (const text of ['1-3-1', 'n = 5', '20%']) expect(zeta.textContent).toContain(text)
-    expect(within(list).queryByText(/Mirror/)).toBeNull()
+    expect(within(list).getByText('Mirror · No data')).toBeTruthy()
   })
 
   describe('top N chips', () => {
@@ -313,6 +314,74 @@ describe('MatchupMatrix (mobile)', () => {
     expect(await metaDb.syncJobs.count()).toBe(0)
   })
 
+  it('the matchups list ends with the opponents that have no data', async () => {
+    await seedMatrix()
+    renderMatrix()
+    await findGrid()
+    const list = tileOf('Matchups of Zeta Box')
+    const items = within(list).getAllByRole('listitem')
+    expect(items.map(li => li.textContent)).toHaveLength(3)
+    fireEvent.click(within(screen.getByRole('group', { name: 'Archetype' })).getByRole('button', { name: 'Alpha Control' }))
+    const alpha = tileOf('Matchups of Alpha Control')
+    const gamma = within(alpha).getByRole('link', { name: 'Gamma Toolbox' }).closest('li') as HTMLElement
+    expect(gamma.textContent).toContain('No data')
+    expect(gamma.textContent).not.toContain('0%')
+    const rows = within(alpha).getAllByRole('listitem')
+    expect(rows[0].textContent).toContain('Zeta Box')
+    expect(rows.slice(1)).toContain(gamma)
+    expect(within(alpha).getByText('Mirror · No data')).toBeTruthy()
+  })
+
+  it('the grid scrolls both ways with sticky headers, on both layouts', async () => {
+    await seedMatrix()
+    const view = renderMatrix()
+    const check = async () => {
+      const grid = await findGrid()
+      expect(grid.className).toContain('max-h-[70vh]')
+      expect(grid.className).toContain('overflow-auto')
+      const [corner, ...columns] = within(grid).getAllByRole('columnheader')
+      expect(corner.className).toMatch(/sticky/)
+      expect(corner.className).toContain('top-0')
+      expect(corner.className).toContain('left-0')
+      expect(corner.className).toContain('bg-card')
+      for (const col of columns) {
+        expect(col.className).toContain('sticky')
+        expect(col.className).toContain('top-0')
+        expect(col.className).toContain('bg-card')
+      }
+      for (const row of within(grid).getAllByRole('rowheader')) {
+        expect(row.className).toContain('sticky')
+        expect(row.className).toContain('left-0')
+      }
+    }
+    await check()
+    view.unmount()
+    desktop = true
+    renderMatrix()
+    await check()
+  })
+
+  it('the cell sheet states its coverage with the same wording as the tile', async () => {
+    await seedMatrix()
+    renderMatrix()
+    const grid = await findGrid()
+    fireEvent.click(within(grid).getByRole('button', { name: 'Zeta Box vs Gamma Toolbox: 60%, n = 5' }))
+    const sheet = await screen.findByRole('dialog')
+    expect(sheet.textContent).toContain('Based on 2 of 2 matching tournaments')
+    expect(sheet.textContent).not.toContain('Pairing data for')
+  })
+
+  it('pairings with nobody classified say so instead of asking for downloads', async () => {
+    await metaDb.tournaments.bulkPut([T1])
+    await metaDb.standings.bulkPut(tenStandings(T1).map(s => ({ ...s, archetype: null })))
+    await metaDb.pairings.bulkPut([pairing(T1, 1, 1, 6, 'player1Win'), pairing(T1, 1, 2, 7, 'player1Win')])
+    renderMatrix()
+    const notice = await screen.findByText(/not classified/i)
+    expect(notice.textContent).not.toMatch(/download/i)
+    expect(notice.textContent).not.toMatch(/no pairing data yet/i)
+    expect(within(notice.closest('p') as HTMLElement).getByRole('link').getAttribute('href')).toBe('/meta/tournaments')
+  })
+
   describe('snapshot mode', () => {
     it('renders frozen names and ignores live data', async () => {
       await db.metaSnapshots.put(sampleSnapshot())
@@ -321,6 +390,10 @@ describe('MatchupMatrix (mobile)', () => {
       renderMatrix('/meta/matchups?snapshot=snap-1')
       const grid = await findGrid()
       expect(screen.getByText('Snapshot · Sample snapshot · saved 2026-11-29')).toBeTruthy()
+      const { dataRange } = sampleSnapshot()
+      expect(document.body.textContent).toContain(`${dataRange.from} to ${dataRange.to}`)
+      expect(document.body.textContent).toContain(`First event ${dataRange.firstEvent?.slice(0, 10)}`)
+      expect(document.body.textContent).not.toContain('Last 30 days')
       expect(within(grid).getByRole('button', { name: 'Dragapult ex vs Gardevoir ex: 60%, n = 20' })).toBeTruthy()
       expect(document.body.textContent).not.toContain('Renamed Live')
       expect(document.body.textContent).not.toContain('Zeta Box')
@@ -333,6 +406,38 @@ describe('MatchupMatrix (mobile)', () => {
       const sheet = await screen.findByRole('dialog')
       expect(within(sheet).getByText('Byes').closest('li')?.textContent).toBe('Byes2')
       expect(within(sheet).getByText('Unclassified archetype').closest('li')?.textContent).toBe('Unclassified archetype3')
+    })
+
+    it('reads the prefixed exclusion keys and the stored aggregate matches of a saved snapshot', async () => {
+      const base = sampleSnapshot()
+      await db.metaSnapshots.put(
+        sampleSnapshot({
+          coverage: {
+            ...base.coverage,
+            aggregateMatches: 14,
+            exclusions: { 'pairing.bye': 2, 'pairing.doubleLoss': 5, 'aggregate.mirror': 7, 'aggregate.phaseUnknown': 1, 'share.unclassified': 9 },
+          },
+        }),
+      )
+      renderMatrix('/meta/matchups?snapshot=snap-1')
+      await findGrid()
+      const tile = screen.getByRole('button', { name: 'Valid pairing record' })
+      expect(tile.textContent).toContain('+ 14 aggregate matches')
+      fireEvent.click(tile)
+      const sheet = await screen.findByRole('dialog')
+      const count = (label: string) => within(sheet).getByText(label).closest('li')?.textContent
+      expect(count('Byes')).toBe('Byes2')
+      expect(count('Double losses')).toBe('Double losses5')
+      expect(count('Aggregate mirrors')).toBe('Aggregate mirrors7')
+      expect(count('Aggregate rows without phase')).toBe('Aggregate rows without phase1')
+      expect(count('Unclassified archetype')).toBe('Unclassified archetype0')
+    })
+
+    it('hides the aggregate line when the snapshot did not store it', async () => {
+      await db.metaSnapshots.put(sampleSnapshot())
+      renderMatrix('/meta/matchups?snapshot=snap-1')
+      await findGrid()
+      expect(screen.getByRole('button', { name: 'Valid pairing record' }).textContent).not.toContain('aggregate matches')
     })
 
     it('an unknown snapshot id says so', async () => {
@@ -354,7 +459,7 @@ describe('MatchupMatrix (desktop)', () => {
     const cell = within(grid).getByRole('button', { name: 'Zeta Box vs Gamma Toolbox: 60%, n = 5' })
     expect(cell.textContent).toContain('60%')
     expect(cell.textContent).toContain('n = 5')
-    expect(screen.queryByRole('group', { name: 'Archetypes in grid' })).toBeNull()
+    expect(within(screen.getByRole('group', { name: 'Archetypes in grid' })).getByRole('button', { name: 'All' })).toBeTruthy()
     expect(within(tileOf('Overall')).getByRole('switch', { name: 'Include mirrors' })).toBeTruthy()
     expect(tileOf('Overall').textContent).toContain('67%')
     expect(screen.getByRole('button', { name: 'Valid pairing record' }).textContent).toContain('10 valid of 12 pairings')
