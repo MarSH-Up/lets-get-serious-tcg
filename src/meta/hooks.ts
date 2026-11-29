@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import type { CompetitivePeriod } from '../types'
+import type { CompetitivePeriod, TournamentPeriodOverride } from '../types'
 import { useArchetypeMappings } from './archetypeSync'
 import { clearProviderCache, metaDb } from './db'
-import { applyFilters, filterWindow, type FilterResult, type MetaFilters } from './filters'
+import { DEFAULT_FILTERS, applyFilters, filterWindow, type FilterResult, type MetaFilters } from './filters'
 import { AUTO_SCOPE } from './limits'
 import { dedupeLinked, metaShare, type MetaShareResult } from './metaStats'
 import { currentPeriod, resolvePeriod, useCompetitivePeriods } from './periods'
@@ -157,6 +157,31 @@ export function autoConsentAnswered(): boolean {
 export function defaultDownloadSpecs(ts: MetaTournament[], jobIds: Set<string>, now: Date): JobSpec[] {
   const missing = new Set(planSelection(ts, 'window').map(s => jobId(s)))
   return planAutomatic(ts, jobIds, now).filter(s => missing.has(jobId(s)))
+}
+
+/**
+ * How many of the default-download tournaments the default meta view does not count yet: the automatic scope
+ * takes live events and the whole last AUTO_SCOPE.days, while the default filters show completed events of the
+ * current period inside the 30-day window.
+ */
+export function outsideDefaultView(
+  specs: JobSpec[],
+  ts: MetaTournament[],
+  periods: CompetitivePeriod[],
+  overrides: TournamentPeriodOverride[],
+  now: Date,
+): number {
+  const ids = new Set(specs.flatMap(s => (s.tournamentId ? [s.tournamentId] : [])))
+  const scope = ts.filter(t => ids.has(t.id))
+  const today = utcToday(now.getTime())
+  const period = currentPeriod(periods, today)
+  const { matching, awaitingDetails } = applyFilters(scope, DEFAULT_FILTERS, {
+    now,
+    window: filterWindow(DEFAULT_FILTERS, today, period),
+    currentPeriodId: period?.id ?? null,
+    periodOf: t => resolvePeriod({ id: t.id, date: t.date, setting: t.classification.setting }, periods, overrides),
+  })
+  return scope.length - matching.length - awaitingDetails.length
 }
 
 /** True when the tournament falls inside the automatic (consented) scope. */

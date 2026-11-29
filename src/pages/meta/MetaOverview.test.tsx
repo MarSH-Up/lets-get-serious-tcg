@@ -538,6 +538,17 @@ describe('Meta overview on a phone', () => {
     await oneDownloadPromptAtATime()
   })
 
+  it('the first-download count says how many of its tournaments the meta figures do not count yet', async () => {
+    const live = playTournament(1, 0, { date: new Date(NOW.getTime() - 2 * 3_600_000).toISOString() })
+    await metaDb.tournaments.bulkPut([playTournament(0, 3), live])
+    await metaDb.discoveryRuns.put(finishedRun())
+    renderOverview()
+    const prompt = await screen.findByRole('region', { name: 'Download the default meta?' })
+    await waitFor(() => expect(prompt.textContent).toMatch(/2 tournaments · 6 requests/))
+    expect(prompt.textContent).toContain('Includes 1 tournament the meta figures do not count yet (still live, or outside the current period or the 30-day window).')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Coverage' }).textContent).toContain('Based on 0 of 1 matching tournament'))
+  })
+
   it('rate-limit pause is shown with its resume time', async () => {
     localStorage.setItem(AUTO_SYNC_KEY, 'true')
     const until = NOW.getTime() + 4 * 60_000

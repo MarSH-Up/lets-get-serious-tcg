@@ -20,6 +20,7 @@ import {
   defaultDownloadSpecs,
   discoveryDays,
   inAutoScope,
+  outsideDefaultView,
   useFilteredMeta,
   useMetaTournaments,
   useNow,
@@ -176,7 +177,7 @@ export function MetaOverview(): JSX.Element {
   const status = useMetaSyncStatus()
   const jobIds = useSyncJobIds()
   const queued = useQueuedJobIds()
-  const { periods } = useCompetitivePeriods()
+  const { periods, overrides } = useCompetitivePeriods()
   const now = useNow(30_000)
   const [sheet, setSheet] = useState<Sheet | null>(null)
   const [consent, setConsent] = useState<Consent>(() => ({ answered: autoConsentAnswered(), granted: getAutoConsent() }))
@@ -187,6 +188,10 @@ export function MetaOverview(): JSX.Element {
   const defaultSpecs = useMemo(
     () => (tournaments && jobIds ? defaultDownloadSpecs(tournaments, jobIds, new Date(now)) : []),
     [tournaments, jobIds, now],
+  )
+  const notCounted = useMemo(
+    () => (tournaments ? outsideDefaultView(defaultSpecs, tournaments, periods, overrides, new Date(now)) : 0),
+    [defaultSpecs, tournaments, periods, overrides, now],
   )
   const extraSpecs = useMemo(() => {
     if (!meta || !queued) return []
@@ -243,7 +248,11 @@ export function MetaOverview(): JSX.Element {
     <DownloadPrompt
       specs={defaultSpecs}
       title="Download the default meta?"
-      description="Play, last 30 days, ≥64 players, whatever the filters show. New tournaments in this scope then download on their own while the app is open."
+      description={`Play, last 30 days, ≥64 players, whatever the filters show. New tournaments in this scope then download on their own while the app is open.${
+        notCounted > 0
+          ? ` Includes ${plural(notCounted, 'tournament')} the meta figures do not count yet (still live, or outside the current period or the 30-day window).`
+          : ''
+      }`}
       confirmLabel="Start"
       waiting={consentWaiting}
       onConfirm={startDefault}
