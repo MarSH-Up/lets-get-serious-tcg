@@ -46,6 +46,56 @@ function failedStandings(t: MetaTournament, lastError = INVALID_DECK): SyncJob {
   }
 }
 
+/** Standings downloaded, details not yet: the setting, best of and phases are unknown. */
+function standingsOnly(index: number): MetaTournament {
+  return playTournament(index, 3 + index, { granularity: ['tournamentMetadata', 'standings'] })
+}
+
+/** The details job the automatic plan leaves at the back of the queue (window band). */
+function queuedDetails(t: MetaTournament): SyncJob {
+  return {
+    id: `limitless-play:${t.id}:details`, provider: 'limitless-play', endpoint: 'details', tournamentId: t.id,
+    page: null, windowFrom: null, runId: null, status: 'pending', priority: 401, reason: 'window', attempts: 0,
+    leaseOwner: null, leaseUntil: null, nextAttemptAt: NOW.getTime(), lastError: null, fetchedAt: null,
+    createdAt: NOW.getTime(), updatedAt: NOW.getTime(),
+  }
+}
+
+async function awaitingDetailsCase() {
+  localStorage.setItem(AUTO_SYNC_KEY, 'true')
+  const [S1, S2] = [standingsOnly(0), standingsOnly(1)]
+  await metaDb.tournaments.bulkPut([S1, S2])
+  await metaDb.standings.bulkPut([...tenStandings(S1), ...tenStandings(S2)])
+  await metaDb.syncJobs.put(queuedDetails(S1))
+  await metaDb.discoveryRuns.put(finishedRun())
+  renderOverview('/meta?setting=in_person')
+  return [S1, S2]
+}
+
+async function downloadDetailsNow([S1, S2]: MetaTournament[]) {
+  await screen.findByRole('heading', { name: 'Top archetypes' })
+  const top = tileOf('Top archetypes')
+  await waitFor(() => expect(top.textContent).toContain('2 tournaments waiting for details'))
+  expect(top.textContent).toContain('No data')
+  await waitFor(() => expect(top.textContent).toContain('1 of 2 queued'))
+  expect(top.textContent).toMatch(/details in (under 1 min|~\d+ min)/)
+
+  const now = within(top).getByRole('button', { name: 'Download details now' })
+  expect(now.className).toMatch(/min-h-1[01]/)
+  fireEvent.click(now)
+  const prompt = await within(top).findByRole('region', { name: 'Download details for 2 tournaments?' })
+  await waitFor(() => expect(prompt.textContent).toMatch(/2 tournaments · 2 requests · ETA/))
+  fireEvent.click(within(prompt).getByRole('button', { name: 'Download' }))
+  await waitFor(async () => {
+    const jobs = await metaDb.syncJobs.filter(j => j.endpoint === 'details').toArray()
+    expect(jobs.map(j => [j.tournamentId, j.reason, j.priority]).sort()).toEqual([[S1.id, 'manual', 1], [S2.id, 'manual', 1]].sort())
+  })
+  await waitFor(() => expect(top.textContent).toContain('2 of 2 queued'))
+
+  fireEvent.click(within(top).getByRole('button', { name: 'Reset filters' }))
+  await waitFor(() => expect(screen.getByTestId('search').textContent).toBe(''))
+}
+
 let desktop = false
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
@@ -367,6 +417,23 @@ describe('Meta overview on a phone', () => {
     expect((await metaDb.syncJobs.get(failedStandings(B).id))?.attempts).toBe(0)
   })
 
+  it('filters waiting on details say why there is no data and can download the details now', async () => {
+    const ts = await awaitingDetailsCase()
+    await downloadDetailsNow(ts)
+  })
+
+  it('filters that match no tournament say so and offer Reset filters', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await seedTwo()
+    renderOverview('/meta?min=1000')
+    await screen.findByRole('heading', { name: 'Top archetypes' })
+    const top = tileOf('Top archetypes')
+    await waitFor(() => expect(top.textContent).toContain('No tournaments match these filters'))
+    expect(top.textContent).not.toContain('waiting for details')
+    fireEvent.click(within(top).getByRole('button', { name: 'Reset filters' }))
+    await waitFor(() => expect(screen.getByTestId('search').textContent).toBe(''))
+  })
+
   it('rate-limit pause is shown with its resume time', async () => {
     localStorage.setItem(AUTO_SYNC_KEY, 'true')
     const until = NOW.getTime() + 4 * 60_000
@@ -387,6 +454,11 @@ describe('Meta overview on a phone', () => {
 })
 
 describe('Meta overview on desktop', () => {
+  it('desktop: filters waiting on details explain the empty result and download the details now', async () => {
+    desktop = true
+    const ts = await awaitingDetailsCase()
+    await downloadDetailsNow(ts)
+  })
   it('desktop: the Sync tile leads to the failure reason and Retry re-queues it', async () => {
     desktop = true
     localStorage.setItem(AUTO_SYNC_KEY, 'true')

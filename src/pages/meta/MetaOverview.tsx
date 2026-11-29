@@ -4,6 +4,7 @@ import { BentoGrid, BentoTile, StatTile } from '@/components/bento'
 import { ArchetypeShareList } from '@/components/meta/ArchetypeShareList'
 import { CoveragePanel } from '@/components/meta/CoveragePanel'
 import { DownloadPrompt } from '@/components/meta/DownloadPrompt'
+import { EmptyResultNotice } from '@/components/meta/EmptyResultNotice'
 import { FilterBar } from '@/components/meta/FilterBar'
 import { FilterSheet } from '@/components/meta/FilterSheet'
 import { MetaSheet } from '@/components/meta/MetaSheet'
@@ -232,6 +233,7 @@ export function MetaOverview(): JSX.Element {
     <>
       {isProvisional(meta) && <span className="mb-1 text-xs font-medium text-muted-foreground">Provisional</span>}
       <ArchetypeShareList share={meta.share} limit={TOP_ARCHETYPES} variant={variant} />
+      <EmptyResultNotice meta={meta} onReset={reset} />
       {meta.share.classifiedEntries > 0 && (
         <>
           <p className="mt-2 text-xs text-muted-foreground">

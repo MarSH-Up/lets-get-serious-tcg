@@ -170,7 +170,8 @@ export async function enqueueJobs(
   })
 }
 
-function byLeaseOrder(a: SyncJob, b: SyncJob): number {
+/** The order jobs are leased in: lowest priority first, then oldest. */
+export function byLeaseOrder(a: SyncJob, b: SyncJob): number {
   return a.priority - b.priority || a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 }
 
