@@ -1,0 +1,15 @@
+{
+  "category": "Trainer",
+  "id": "sv08-178",
+  "illustrator": "Fixture Artist",
+  "image": "https://assets.tcgdex.net/en/sv/sv08/178",
+  "localId": "178",
+  "name": "Jasmine's Gaze",
+  "rarity": "Uncommon",
+  "set": { "cardCount": { "official": 191, "total": 252 }, "id": "sv08", "name": "Surging Sparks" },
+  "effect": "During your opponent's next turn, all of your Pokémon take 30 less damage from attacks from your opponent's Pokémon (after applying Weakness and Resistance).",
+  "trainerType": "Supporter",
+  "regulationMark": "H",
+  "legal": { "standard": true, "expanded": true },
+  "updated": "2026-02-14T10:00:00+00:00"
+}

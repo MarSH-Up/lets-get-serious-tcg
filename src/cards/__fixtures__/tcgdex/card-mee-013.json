@@ -1,0 +1,11 @@
+{
+  "category": "Energy",
+  "id": "mee-013",
+  "image": "https://assets.tcgdex.net/en/me/mee/013",
+  "localId": "013",
+  "name": "Basic Psychic Energy",
+  "set": { "cardCount": { "official": 16, "total": 16 }, "id": "mee", "name": "Mega Evolution Energy" },
+  "energyType": "Normal",
+  "legal": { "standard": true, "expanded": true },
+  "updated": "2026-01-10T10:00:00+00:00"
+}

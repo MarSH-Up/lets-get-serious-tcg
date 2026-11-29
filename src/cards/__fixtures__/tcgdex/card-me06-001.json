@@ -1,0 +1,25 @@
+{
+  "category": "Pokemon",
+  "id": "me06-001",
+  "illustrator": "Fixture Artist",
+  "image": "https://assets.tcgdex.net/en/me/me06/001",
+  "localId": "001",
+  "name": "Heracross",
+  "rarity": "Common",
+  "set": { "cardCount": { "official": 90, "total": 120 }, "id": "me06", "name": "Fixture Set Six" },
+  "hp": 120,
+  "types": ["Grass"],
+  "stage": "Basic",
+  "attacks": [
+    {
+      "cost": ["Grass", "Colorless"],
+      "name": "Horn Charge",
+      "effect": "This attack does 30 more damage for each Energy attached to your opponent's Active Pokémon.",
+      "damage": "30+"
+    }
+  ],
+  "weaknesses": [{ "type": "Fire", "value": "×2" }],
+  "retreat": 2,
+  "legal": { "standard": false, "expanded": true },
+  "updated": "2026-11-20T10:00:00+00:00"
+}
