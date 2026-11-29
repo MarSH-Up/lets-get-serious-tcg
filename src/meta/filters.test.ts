@@ -36,6 +36,7 @@ function tournament(overrides: Partial<MetaTournament> = {}): MetaTournament {
     pinned: false,
     provenance: { provider: 'limitless-play', fetchedAt: '2026-11-21T00:00:00.000Z' } as MetaTournament['provenance'],
     discoveredAt: '2026-11-21T00:00:00.000Z',
+    multideck: null,
     updatedAt: '2026-11-21T00:00:00.000Z',
     ...overrides,
   }
