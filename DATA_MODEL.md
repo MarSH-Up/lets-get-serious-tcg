@@ -1,21 +1,24 @@
 # Let's Get Serious — Data Model & Stats Reference
 
 > Working document for probability analysis and future stats features.
-> Generated from codebase audit — May 2026.
+> Generated from codebase audit, May 2026. Updated for M1 (Data Integrity), v1.5.0.
 
 ---
 
 ## Storage
 
-All data lives in **IndexedDB** via Dexie (`pokemon-tracker` database). No backend. Full offline access.
+Local-first: all data lives in **IndexedDB** via Dexie (`pokemon-tracker` database) and works fully offline. Optional Dexie Cloud sync (see `ENVIRONMENT.md`). The current schema is **v4** (`src/db/schema.ts`).
 
 | Table | Key | Indexes |
 |---|---|---|
 | `sessions` | `id` | `isActive`, `createdAt` |
 | `decks` | `id` | `name`, `createdAt` |
 | `deckVersions` | `id` | `deckId`, `createdAt` |
-| `matchLogs` | `id` | `sessionId`, `createdAt`, `result`, `seriesId` (DB v3) |
-| `archetypes` | `id` | `name`, `source` (DB v2) |
+| `matchLogs` | `id` | `sessionId`, `createdAt`, `result`, `seriesId` (v3), `myDeckVersionId` (v4) |
+| `archetypes` | `id` | `name`, `source` (v2) |
+| `series` | `id` | `sessionId`, `myDeckVersionId`, `createdAt` (v4) |
+
+Schema versions: v3 backfills `seriesId` in an `upgrade()`. **v4 only declares the new index and table; it has no `upgrade()` transform.** With Dexie Cloud, rows must not be rewritten during a schema upgrade, so missing links are filled afterwards by the idempotent reconciliation (see MatchLog, below).
 
 ### Archetype (v2)
 
@@ -78,7 +81,7 @@ One session = one event day (league, regional, testing, etc.).
 
 ## MatchLog — Full Schema
 
-Every row in `matchLogs` is one **game**. In BO3 the two or three games of a match are separate rows sharing a `seriesId`; the UI and every win-rate figure collapse them into a single match, so a 2-1 counts as one win. Per-game fields (`firstOrSecond`, `setupQuality`, `brickLevel`) stay per game, which is where they carry signal.
+Every row in `matchLogs` is one **game**. In BO3 the two or three games of a match are separate rows sharing a `seriesId`; the UI and every win-rate figure collapse them into a single match, so a 2-1 counts as one win. Per-game fields (`firstOrSecond`, `setupQuality`, `brickLevel`) stay per game, which is where they carry signal, except where a series-scoped assessment applies (see "Series").
 
 ### Context (always present)
 
@@ -90,10 +93,26 @@ Every row in `matchLogs` is one **game**. In BO3 the two or three games of a mat
 | `sessionDate` | string | Copied from session at log time |
 | `sessionType` | SessionType | Copied from session |
 | `location` | string | Copied from session |
-| `myDeck` | string | Deck name at log time |
-| `myDeckVersion` | string | Version label at log time |
+| `myDeck` | string | Deck name at log time (display snapshot only) |
+| `myDeckVersion` | string | Version label at log time (display snapshot only) |
+| `myDeckId` | string? | FK → decks. Identity of the deck played. Added in v4 |
+| `myDeckVersionId` | string? | FK → deckVersions, indexed. Identity of the version played. Added in v4 |
 | `bestOf` | 1 \| 3 \| undefined | |
 | `createdAt` | ISO string | Exact timestamp |
+
+**Identity rule.** Statistics and relations use `myDeckId` / `myDeckVersionId`. The `myDeck` / `myDeckVersion` snapshots are labels for display and are never used to resolve a deck or version (two decks can both have a `v1.0.0`).
+
+### Reconciliation of deck and version links
+
+Logs written before v4 have no `myDeckId` / `myDeckVersionId`. `reconcileLegacyLinks()` (`src/db/reconcile.ts`) fills them:
+
+- **From the session only.** A log whose `sessionId` resolves to a session gets that session's `myDeckId` and `myDeckVersionId`. It never matches by deck name or version label.
+- **Unknown otherwise.** A log whose session does not exist (yet) keeps `myDeckVersionId` undefined = *unknown version*. A later pass fills it if the session arrives by sync.
+- **Writes only undefined fields**, never overwrites a value, in batches of 200 inside transactions, as normal Dexie updates (so they sync). The value is deterministic, so two devices writing it converge. It also fills a missing `seriesId` with the same rule as the v3 backfill.
+- **When it runs:** on app start; after every Dexie Cloud sync that reaches `in-sync` (debounced 1 s; only when cloud is enabled); after a backup restore. Idempotent, best effort (a failure is retried on the next trigger).
+- **No `upgrade()` transforms** in schema v4; reconciliation is the only mechanism.
+
+Logs with an unknown version still appear in History and in global stats; they cannot appear under any deck version.
 
 ### Match context
 
@@ -168,15 +187,78 @@ Present only on matches created through **Import PTCG Live log** (`/import-log`)
 
 ---
 
+## Series
+
+One row per match in `series` (`src/db/seriesRepo.ts`, types in `src/types/index.ts`). A series can exist with **zero games** (an intentional draw, a concession before play), which a per-game field cannot represent. All new matches are written through the series repository, which creates the row and its games in **one transaction**. Matches logged before v4 have no row (see Legacy series).
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | Equals the `seriesId` of its games |
+| `sessionId` | string | FK → sessions |
+| `myDeckId`, `myDeckVersionId` | string? | Identity of the deck and version played |
+| `bestOf` | 1 \| 3 \| undefined | |
+| `verification` | `verified` \| `legacy_assumed` | Separate from `end`. A `verified` row always has `end`; a `legacy_assumed` row never does |
+| `end` | SeriesEnd? | How the match ended, see below |
+| `resultOverride` | MatchResult? | Explicit result for ends that carry one |
+| `assessmentScope` | `game` \| `series`? | `series` = setup/brick asked once for the whole match (QuickLog and FullLog BO3) |
+| `testingPlanId`, `addedToPlanAt` | string? | Reserved for the testing plans milestone |
+| `context` | SeriesContext | Series-level facts (session, deck labels, opponent, round, causes, familiarity), so a series with no games still has context |
+| `note` | string? | |
+| `createdAt`, `updatedAt` | ISO string | |
+
+### How a match ends
+
+| `end` | Result comes from | `resultOverride` | Counted as a match |
+|---|---|---|---|
+| `decided` | The games | Not allowed | Yes. Needs a decided winner (below) |
+| `time` | The games (1-0 = win; 1-1 = tie) | Not allowed | Yes. At least one game |
+| `concession` | `resultOverride` | Required: `win` or `loss` | Yes. Games already played stay; none are added |
+| `administrative` | `resultOverride` | Required: `win`, `loss` or `tie` | Yes |
+| `intentional_draw` | `resultOverride` | Required: `tie` | Yes. May have zero games |
+| `abandoned` | Games, but not a result | Not allowed | **No.** Status `not_finalized`, excluded from match stats |
+
+Validation also refuses more games than the best-of allows and an unknown `end`.
+
+**The single "decided" definition** (`gamesDecideMatch`): a BO1 is decided by **exactly one game, whatever its result, including a tie**; a BO3 is decided when **someone has 2 wins**. Every check (new match, edit, delete, undo guard) uses this one function.
+
+### Legacy series
+
+A series with no row, or a row with `verification: 'legacy_assumed'`, is counted as finished with its result taken from its games and carries the derived status **`legacy_assumed_finalized`**. How it ended was never recorded and is not invented. It is shown in History and flagged in analysis footnotes, and it is included in statistics. Reconciliation never creates rows for legacy series. A row is only created when a legacy series is explicitly given one (`materializeLegacyRow`, status stays `legacy_assumed_finalized`; undo deletes it again).
+
+**Suspicions** (flagged, never auto-fixed): `bo3_undecided` (BO3 with no 2-win side), `game_number_gap`, `game_number_duplicate`, `mixed_context` (games disagree on session, opponent or version label), and `row_games_mismatch` (more games than the best-of, or a verified `decided`/`time` row with no games; this is also what an in-flight sync looks like when a row and its games arrive separately, and it clears once both are present).
+
+**Manual correction** (`correctLegacySeries`): from History the user picks an `end`, the optional `resultOverride`, and may delete stray games. The result is a `verified` row. Only legacy series can be corrected.
+
+### Which fields can be edited
+
+| Level | Fields | Rule |
+|---|---|---|
+| Game | `result`, `firstOrSecond`, `gameNumber`, `setupQuality`, `brickLevel`, `pilotScore`, `prizeImpactLevel`, `prizeIssueType`, `prizePlayaroundQuality`, `keyPrizedCards`, `turningPoint`, `keyDecision`, `deadCard`, `standoutCard`, `notes` | Edited per game. `setupQuality` / `brickLevel` are refused per game when `assessmentScope` is `series` |
+| Series | `opponentDeck`, `opponentArchetypeId`, `opponentDeckConfidence`, `roundNumber`, `format`, `primaryCause`, `secondaryCause`, `avoidableLoss`, `matchupFamiliarity` | Edited once; written to `series.context` (when a row exists) and to the copy on every game in one transaction |
+| Series assessment | `setupQuality`, `brickLevel` | Edited once for the whole series (`updateSeriesAssessment`), written to every game |
+| Protected | `id`, `seriesId`, `createdAt`, session fields, `myDeck`, `myDeckVersion`, `myDeckId`, `myDeckVersionId`, `bestOf`, imported-log fields | Never editable after creation. Allowlists are enforced at runtime; any other key is rejected |
+
+### Refusals
+
+- **Deleting or editing a game** (result or other change) that would leave a **verified `decided`** match undecided is refused, with a message to change how it ended first (or delete the whole match). A series that was already undecided stays editable.
+- Giving a game a `gameNumber` already used in the same series is refused.
+- Deleting the last game removes the row too, except for ends whose result stands without games (`concession`, `administrative`, `intentional_draw`).
+
+### Exact undo
+
+Every repository mutation returns `{ before, after }` snapshots (`row` or `null`, plus the games). `undo` restores exactly the `before` state, including deleting a row that did not exist before and re-adding deleted games. Undo is **refused** (`UndoConflictError`) if the series no longer equals the `after` snapshot, for example because another edit or a sync changed it in between.
+
+---
+
 ## What the App Currently Computes
 
 ### Dashboard (Home, desktop)
 
 - Total matches across all sessions
-- Global win rate `wins / total * 100`
+- Global match win rate (see Statistics definitions)
 - Global record `W–L–T`
 - Total session count
-- **Per-deck performance** — grouped by `myDeck`: W, L, T, total, win rate %
+- **Per-deck performance**: grouped by deck id (`myDeckId`): W, L, T, total, win rate %; logs without a resolvable deck id are grouped by name and labeled `(unlinked)`
 - **Top matchups** — grouped by `opponentDeck`: W, L, T, total, win rate %
 - Recent form strip — last 30 results in order
 
@@ -190,6 +272,41 @@ Present only on matches created through **Import PTCG Live log** (`/import-log`)
 ### All-time panel (shown in right column during active session)
 
 - Total, win rate, wins, losses (all time, across all sessions)
+
+---
+
+## Statistics definitions
+
+One implementation in `src/stats/matchStats.ts`. The unit is the **match** (a finalized series), never the game.
+
+| Metric | Definition |
+|---|---|
+| Match | A finalized series. `abandoned` is excluded (counted separately as not finalized); legacy-assumed series are included and flagged |
+| **Match win rate** | `W / (W + L + T)` |
+| Tie rate | `T / (W + L + T)` |
+| Win rate excl. ties | `W / (W + L)`; only where explicitly labeled, never compared with match win rate |
+| n = 0 | **No data**. Never shown as 0% or 50% (`matchWinRate` returns null) |
+| Interval | Wilson 95% on `W` of `W + L + T`. **Descriptive** under a binomial assumption; it does not correct for dependence between matches of the same player, session or tournament |
+| Small sample | `small` when n < 10 |
+| Aggregation | Sum counts, then compute; never average percentages |
+| Streak | Current run of equal match results, newest first; counts matches |
+| Setup / brick | Per game, except where the answer is series-scoped; denominators say "games" or "series" |
+
+Ties count as non-wins, so a win rate and the rate of the opposite side sum to `1 - tie rate`.
+
+## Intentional number changes in v1.5.0
+
+These figures moved on purpose; everything else computes as before.
+
+| Where | Before | Now |
+|---|---|---|
+| DeckVersions match win rate | Grouped by `name::label` | Match win rate selected by version **id** |
+| Stats, session-type performance | Per game | Per match |
+| Home, deck performance | Grouped by deck name | Grouped by deck **id**; logs without a deck id fall back to the name and show `(unlinked)` |
+| Streak | Counted games | Counts matches |
+| Setup / brick | Counted per game | Counted **once per series** for series-scoped assessments (QuickLog and FullLog BO3), and for legacy BO3 series whose games carry identical values; otherwise per game |
+| History counts | Included every series | Exclude unfinished (abandoned) matches |
+| BO1 tie | Asked how the match ended | Counts as a decided match (one game, any result); no longer asks |
 
 ---
 
@@ -273,7 +390,7 @@ Self-reported quality. Weak signal on its own (self-report bias) but useful when
 
 ### 9. BO3 game-level analysis (when `bestOf = 3`)
 
-Each game is a separate row. Group by `sessionId + roundNumber` to reconstruct series. 
+Each game is a separate row. Group by `seriesId` to reconstruct series (legacy logs were backfilled; see Data Quality Notes). 
 
 Possible:
 - Win rate in G1 vs G2 vs G3 (`gameNumber`)
@@ -285,7 +402,7 @@ Possible:
 ```
 P(win | sessionType = X)
 ```
-Fields: `result*`, `sessionType*`
+Fields: `result*`, `sessionType*`. Computed per match since v1.5.0.
 
 Do results in testing translate to events? Is performance at regionals vs. league different?
 
@@ -294,7 +411,7 @@ Do results in testing translate to events? Is performance at regionals vs. leagu
 ```
 P(win | deckVersion = V)  over time
 ```
-Fields: `result*`, `myDeckVersion*`, `sessionDate*`
+Fields: `result*`, `myDeckVersionId`, `sessionDate*`. Select by `myDeckVersionId` (since v1.5.0), never by label; logs with an unknown version are excluded.
 
 Each version is a discrete list change. Win rate delta between versions is the clearest signal of whether a list change was an improvement.
 
@@ -316,7 +433,9 @@ Useful for prep: which decks show up at a given store or event?
 - BO3: games are linked by `seriesId` (see `src/utils/series.ts`). Logs written before v3 were backfilled by grouping on session + round + opponent, splitting whenever the game number restarts
 - `prizeImpactLevel`, `prizePlayaroundQuality`, `keyPrizedCards` are only prompted when prize impact ≠ none/undefined
 - `gameNumber` for BO1 is optional; for BO3 it's set automatically (1, 2, 3 in order logged)
-- Deck name in `myDeck` is a snapshot at log time — if the deck is renamed later, historical logs keep the old name
+- `myDeck` / `myDeckVersion` are display snapshots at log time: if the deck is renamed later, historical logs keep the old name. Identity is `myDeckId` / `myDeckVersionId`, undefined (unknown) on logs whose session could not be resolved
+- `primaryCause` / `opponentDeck` and the other series-level fields are repeated on every game of a series; the series edit path keeps the copies in agreement
+- Matches logged before v4 are `legacy_assumed_finalized`: counted, flagged, `end` never recorded
 
 ---
 
@@ -324,14 +443,29 @@ Useful for prep: which decks show up at a given store or event?
 
 ### Full export (JSON bundle) — `/export`
 
-`buildExportBundle` (`src/utils/exportBundle.ts`) writes a single self-describing file: matches grouped by series with their games inside, decks with every version's decklist, roles, card count and a **diff against the previous version**, sessions, archetypes, and a `summary` whose win rate carries a Wilson 95% interval.
+`buildExportBundle` (`src/utils/exportBundle.ts`) writes a single self-describing file, **bundle version 2**: matches grouped by series with their games inside, `seriesRows` (the raw `series` table, so zero-game series survive), decks with every version's decklist, roles, card count and a **diff against the previous version**, sessions, archetypes, and a `summary`.
 
-It ships a **codebook** defining every field and stating the caveats an analysis would otherwise get wrong: which numbers are self-reported, that `primaryCause` describes the match and is empty on wins, and that `unseenCards` means prized *or* still in the deck. Raw game logs are optional to keep the file small.
+| Part | Content |
+|---|---|
+| Each `matches[]` entry | `seriesId`, `result`, `gamesWon`, `gamesLost`, `date`, opponent, my deck labels, plus `end`, `status` (`verified` \| `legacy_assumed_finalized` \| `not_finalized`) and `resultOverride`; `games` is empty for a series recorded with no games |
+| `summary` | Counts of matches, games, sessions, decks, `notFinalizedMatches`, `legacyAssumedMatches`; `overallWinRate` = match win rate with a Wilson 95% interval, **`null` when there are no matches** |
+| `codebook` | Defines every field and states the caveats an analysis would otherwise get wrong: which numbers are self-reported, that `primaryCause` describes the match and is empty on wins, that `unseenCards` means prized *or* still in the deck. Entries added in v2: `myDeckVersionId`, `end`, `status`, `legacy_assumed_finalized`, `resultOverride` |
 
-`parseExportBundle` reads it back and refuses anything that is not one of our exports. Restore merges by id, so re-importing the same backup is a no-op and nothing is deleted. This is the only complete backup of the app.
+Raw game logs are optional to keep the file small.
+
+`parseExportBundle` reads it back and refuses anything that is not one of our exports (wrong format, a newer bundle version, missing matches or decks). **`seriesRows` are validated on restore**: each must have string `id`, `sessionId`, `createdAt`, `updatedAt`, an object `context` and a valid `verification`; otherwise the whole restore is refused as malformed. A v1 bundle without `seriesRows` restores as before.
+
+### Restore merge rule
+
+`restoreBundle` (`src/db/restore.ts`) runs in one transaction and merges **per row** as `{ ...local, ...backup }`: backup fields win, fields the backup does not carry stay as they are locally, missing rows are added, **nothing is deleted**. Re-importing the same backup is a no-op.
+
+- For `series` rows, `verification`, `end` and `resultOverride` travel **as a unit**: when the backup states a verification, its `end` and `resultOverride` replace the local ones (a `legacy_assumed` backup row drops a local `end`), so a row never ends up verified without an `end` or the reverse.
+- After the merge, `reconcileLegacyLinks()` runs to link deck versions and series ids.
+
+This is the only complete backup of the app.
 
 ### CSV
 
-All fields are exported to CSV via **Export** page. Column order matches the schema above. Empty optional fields export as empty strings.
+All game fields are exported to CSV via **Export** page, one row per game (a series with zero games has no row). Empty optional fields export as empty strings. `series_end` comes from the series row and is empty for legacy matches; `my_deck_version_id` is empty for an unknown version.
 
-CSV headers: `id, series_id, session_id, session_date, session_type, location, my_deck, my_deck_version, best_of, opponent_deck, opponent_archetype_id, opponent_deck_confidence, format, round_number, game_number, result, first_or_second, setup_quality, brick_level, primary_cause, secondary_cause, avoidable_loss, pilot_score, matchup_familiarity, prize_impact_level, prize_issue_type, prize_playaround_quality, key_prized_cards, turning_point, key_decision, dead_card, standout_card, notes, created_at`
+CSV headers: `id, series_id, series_end, session_id, session_date, session_type, location, my_deck, my_deck_version, my_deck_version_id, best_of, opponent_deck, opponent_archetype_id, opponent_deck_confidence, format, round_number, game_number, result, first_or_second, setup_quality, brick_level, primary_cause, secondary_cause, avoidable_loss, pilot_score, matchup_familiarity, prize_impact_level, prize_issue_type, prize_playaround_quality, key_prized_cards, turning_point, key_decision, dead_card, standout_card, notes, created_at`
