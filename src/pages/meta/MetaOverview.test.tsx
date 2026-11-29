@@ -1,0 +1,263 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import 'fake-indexeddb/auto'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { db } from '@/db/database'
+import { metaDb } from '@/meta/db'
+import { ensurePeriodSeed } from '@/meta/periods'
+import { AUTO_SYNC_KEY } from '@/meta/sync/useMetaSync'
+import { NOW, held, playTournament, seedArchetypeMappings, tenStandings } from '@/meta/__fixtures__/metaRows'
+import { MetaOverview } from './MetaOverview'
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
+
+let desktop = false
+beforeAll(() => {
+  window.matchMedia = ((query: string) => ({
+    matches: desktop, media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {},
+    addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+})
+
+beforeEach(async () => {
+  desktop = false
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+  await Promise.all(metaDb.tables.map(t => t.clear()))
+  await Promise.all([db.archetypes.clear(), db.archetypeMappings.clear(), db.competitivePeriods.clear()])
+  await ensurePeriodSeed()
+  await seedArchetypeMappings()
+  localStorage.clear()
+})
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
+
+function Where() {
+  const { search } = useLocation()
+  return <output data-testid="search">{search}</output>
+}
+
+function renderOverview(path = '/meta') {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/meta" element={<><MetaOverview /><Where /></>} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+const A = held(playTournament(0, 3))
+const B = playTournament(1, 4)
+
+async function seedTwo() {
+  await metaDb.tournaments.bulkPut([A, B])
+  await metaDb.standings.bulkPut(tenStandings(A))
+}
+
+const nonDiscoveryJobs = () => metaDb.syncJobs.filter(j => j.endpoint !== 'discovery').toArray()
+const tileOf = (heading: string) => screen.getByRole('heading', { name: heading }).closest('[data-size]') as HTMLElement
+
+describe('Meta overview on a phone', () => {
+  it('top archetypes show share with denominators', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await seedTwo()
+    renderOverview()
+    await screen.findByText('Alpha Control')
+    const top = tileOf('Top archetypes')
+    expect(top.getAttribute('data-size')).toBe('2x2')
+    const alpha = within(top).getByText('Alpha Control').closest('li') as HTMLElement
+    expect(within(alpha).getByText('20%')).toBeTruthy()
+    expect(within(alpha).getByText('2 of 10 entries')).toBeTruthy()
+    expect(within(top).getByText('50%')).toBeTruthy()
+    expect(screen.queryByRole('table')).toBeNull()
+
+    fireEvent.click(within(top).getByRole('button', { name: 'All archetypes' }))
+    const all = await screen.findByRole('dialog', { name: 'All archetypes' })
+    expect(await within(all).findByText('Gamma Toolbox')).toBeTruthy()
+  })
+
+  it('n = 0 shows No data, never 0%', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await metaDb.tournaments.bulkPut([B])
+    renderOverview()
+    await screen.findByText(/Based on 0 of 1 matching tournament/)
+    expect(within(tileOf('Top archetypes')).getByText('No data')).toBeTruthy()
+    expect(screen.queryByText(/(^|\D)0%/)).toBeNull()
+  })
+
+  it('coverage tile says Based on 1 of 2 matching tournaments · 1 pending', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await seedTwo()
+    renderOverview()
+    const tile = await screen.findByRole('button', { name: 'Coverage' })
+    await waitFor(() => expect(tile.textContent).toContain('Based on 1 of 2 matching tournaments · 1 pending'))
+    expect(tile.textContent).toContain('Provisional')
+    expect(tile.getAttribute('data-size')).toBe('2x1')
+
+    fireEvent.click(tile)
+    expect(await screen.findByRole('dialog', { name: 'Coverage' })).toBeTruthy()
+  })
+
+  it('first visit asks before the default download', async () => {
+    await metaDb.tournaments.bulkPut([playTournament(0, 3), playTournament(1, 4)])
+    renderOverview()
+    const prompt = await screen.findByRole('region', { name: 'Download the default meta?' })
+    expect(prompt.textContent).toContain('Play, last 30 days, ≥64 players')
+    await waitFor(() => expect(prompt.textContent).toMatch(/2 tournaments · 6 requests · ETA under 1 min/))
+    await waitFor(async () => expect(await metaDb.syncJobs.count()).toBe(1))
+    expect((await metaDb.syncJobs.toArray())[0].endpoint).toBe('discovery')
+
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Start' }))
+    await waitFor(async () => expect(await nonDiscoveryJobs()).toHaveLength(6))
+    expect(localStorage.getItem(AUTO_SYNC_KEY)).toBe('true')
+    expect(new Set((await nonDiscoveryJobs()).map(j => j.endpoint))).toEqual(new Set(['standings', 'details', 'pairings']))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Download the default meta?' })).toBeNull())
+  })
+
+  it('declining the first download keeps asking nothing and downloads nothing', async () => {
+    await metaDb.tournaments.bulkPut([playTournament(0, 3)])
+    renderOverview()
+    const prompt = await screen.findByRole('region', { name: 'Download the default meta?' })
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Not now' }))
+    expect(localStorage.getItem(AUTO_SYNC_KEY)).toBe('false')
+    await screen.findByRole('region', { name: '1 matching tournament not downloaded' })
+    expect(screen.queryByRole('region', { name: 'Download the default meta?' })).toBeNull()
+    expect(await nonDiscoveryJobs()).toHaveLength(0)
+  })
+
+  it('widening filters asks before downloading; narrowing deletes nothing', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    const C = playTournament(2, 5, { players: 40 })
+    const D = playTournament(3, 60)
+    await metaDb.tournaments.bulkPut([A, held(B), C, D])
+    await metaDb.standings.bulkPut([...tenStandings(A), ...tenStandings(held(B))])
+    renderOverview()
+    const coverage = await screen.findByRole('button', { name: 'Coverage' })
+    await waitFor(() => expect(coverage.textContent).toContain('Based on 2 of 2 matching tournaments'))
+    const before = { tournaments: await metaDb.tournaments.count(), standings: await metaDb.standings.count() }
+    expect(screen.queryByRole('region', { name: /not downloaded/ })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Filters' })
+    fireEvent.click(within(within(sheet).getByRole('group', { name: 'Minimum players' })).getByRole('button', { name: '32' }))
+    fireEvent.click(within(within(sheet).getByRole('group', { name: 'Date' })).getByRole('button', { name: '90 days' }))
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Done' }))
+
+    const prompt = await screen.findByRole('region', { name: '2 matching tournaments not downloaded' })
+    await waitFor(() => expect(prompt.textContent).toMatch(/2 tournaments · 6 requests · ETA/))
+    expect(await nonDiscoveryJobs()).toHaveLength(0)
+
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Download' }))
+    await waitFor(async () => expect(await nonDiscoveryJobs()).toHaveLength(6))
+    const ids = new Set((await nonDiscoveryJobs()).map(j => j.tournamentId))
+    expect(ids).toEqual(new Set([C.id, D.id]))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Filters' })).getByRole('button', { name: 'Reset' }))
+    await waitFor(() => expect(screen.getByTestId('search').textContent).toBe(''))
+    expect({ tournaments: await metaDb.tournaments.count(), standings: await metaDb.standings.count() }).toEqual(before)
+    expect(await nonDiscoveryJobs()).toHaveLength(6)
+  })
+
+  it('official without imports shows Source not configured with an import action', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await seedTwo()
+    renderOverview('/meta?src=official')
+    await screen.findByRole('heading', { name: 'Source not configured' })
+    const tile = tileOf('Source not configured')
+    expect(tile.getAttribute('data-size')).toBe('2x2')
+    expect(tile.textContent).toContain('Limitless Labs has no public API. Import an official dataset.')
+    expect(screen.queryByRole('heading', { name: 'Top archetypes' })).toBeNull()
+    expect(screen.queryByText(/Based on/)).toBeNull()
+
+    fireEvent.click(within(tile).getByRole('button', { name: 'Import official dataset' }))
+    expect(await screen.findByRole('dialog', { name: 'Import official results' })).toBeTruthy()
+  })
+
+  it('filter sheet writes URL params', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    renderOverview()
+    const search = () => screen.getByTestId('search').textContent ?? ''
+    fireEvent.click(await screen.findByRole('button', { name: 'Filters' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Filters' })
+    for (const button of within(sheet).getAllByRole('button')) {
+      if (button.textContent === 'Close') continue
+      expect(button.className).toMatch(/min-h-1[01]/)
+    }
+    const min = within(sheet).getByRole('group', { name: 'Minimum players' })
+    fireEvent.click(within(min).getByRole('button', { name: '128' }))
+    await waitFor(() => expect(search()).toContain('min=128'))
+    expect(within(min).getByRole('button', { name: '128' }).getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(within(min).getByRole('button', { name: 'Custom' }))
+    fireEvent.change(within(sheet).getByLabelText('Custom minimum players'), { target: { value: '200' } })
+    await waitFor(() => expect(search()).toContain('min=200'))
+
+    const date = within(sheet).getByRole('group', { name: 'Date' })
+    fireEvent.click(within(date).getByRole('button', { name: 'Current season' }))
+    await waitFor(() => expect(search()).toContain('date=season'))
+
+    fireEvent.click(within(date).getByRole('button', { name: 'Custom' }))
+    fireEvent.change(within(sheet).getByLabelText('From'), { target: { value: '2026-11-01' } })
+    fireEvent.change(within(sheet).getByLabelText('To'), { target: { value: '2026-11-20' } })
+    await waitFor(() => expect(search()).toContain('date=custom'))
+    expect(search()).toContain('from=2026-11-01')
+    expect(search()).toContain('to=2026-11-20')
+
+    fireEvent.click(within(within(sheet).getByRole('group', { name: 'Source' })).getByRole('button', { name: 'All' }))
+    await waitFor(() => expect(search()).toContain('src=all'))
+    fireEvent.click(within(within(sheet).getByRole('group', { name: 'Setting' })).getByRole('button', { name: 'Online' }))
+    await waitFor(() => expect(search()).toContain('setting=online'))
+    fireEvent.click(within(within(sheet).getByRole('group', { name: 'Best of' })).getByRole('button', { name: 'BO3' }))
+    await waitFor(() => expect(search()).toContain('bo=bo3'))
+    fireEvent.click(within(within(sheet).getByRole('group', { name: 'Phase' })).getByRole('button', { name: 'Top cut' }))
+    await waitFor(() => expect(search()).toContain('phase=top_cut'))
+    fireEvent.click(within(within(sheet).getByRole('group', { name: 'Status' })).getByRole('button', { name: 'Live' }))
+    await waitFor(() => expect(search()).toMatch(/status=(completed%2Clive|live%2Ccompleted)/))
+    fireEvent.click(within(within(sheet).getByRole('group', { name: 'Period' })).getByRole('button', { name: 'Any' }))
+    await waitFor(() => expect(search()).toContain('period=any'))
+  })
+
+  it('rate-limit pause is shown with its resume time', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    const until = NOW.getTime() + 4 * 60_000
+    await metaDb.rateBudget.put({ id: 'limitless-play', requests: [], pausedUntil: until, lastSuccessAt: null, last429At: NOW.getTime() })
+    await metaDb.tournaments.bulkPut([B])
+    await metaDb.syncJobs.put({
+      id: `limitless-play:${B.id}:standings`, provider: 'limitless-play', endpoint: 'standings', tournamentId: B.id,
+      page: null, windowFrom: null, runId: null, status: 'pending', priority: 300, reason: 'recent64', attempts: 0,
+      leaseOwner: null, leaseUntil: null, nextAttemptAt: until, lastError: null, fetchedAt: null,
+      createdAt: NOW.getTime(), updatedAt: NOW.getTime(),
+    })
+    renderOverview()
+    const at = new Date(until)
+    const hhmm = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
+    const tile = await screen.findByRole('button', { name: 'Sync' })
+    await waitFor(() => expect(tile.textContent).toContain(`Paused by the rate limit until ${hhmm}`))
+  })
+})
+
+describe('Meta overview on desktop', () => {
+  it('desktop renders the same figures', async () => {
+    desktop = true
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await seedTwo()
+    renderOverview()
+    const table = await screen.findByRole('table')
+    await within(table).findByText('Alpha Control')
+    const alpha = within(table).getByText('Alpha Control').closest('tr') as HTMLElement
+    expect(within(alpha).getByText('20%')).toBeTruthy()
+    expect(within(alpha).getByText('2 of 10 entries')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Coverage' }).textContent).toContain('Based on 1 of 2 matching tournaments · 1 pending')
+    expect(screen.getByRole('group', { name: 'Source' })).toBeTruthy()
+    expect(screen.getByText('classified 100%')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Sync' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Tournaments' }).getAttribute('href')).toBe('/meta/tournaments')
+    expect(screen.queryByRole('heading', { name: 'Source not configured' })).toBeNull()
+  })
+})

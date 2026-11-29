@@ -13,6 +13,7 @@ import MergeOpponents from '@/pages/MergeOpponents'
 import ImportLog from '@/pages/ImportLog'
 import SessionList from '@/pages/SessionList'
 import Stats from '@/pages/Stats'
+import { MetaOverview } from '@/pages/meta/MetaOverview'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { DesktopLayout } from '@/components/DesktopLayout'
 import { MobileNav } from '@/components/MobileNav'
@@ -37,6 +38,7 @@ function AppContent() {
       <Route path="/import-log" element={<ImportLog />} />
       <Route path="/sessions" element={<SessionList />} />
       <Route path="/stats" element={<Stats />} />
+      <Route path="/meta" element={<MetaOverview />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )

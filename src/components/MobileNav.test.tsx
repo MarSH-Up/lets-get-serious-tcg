@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import { MobileNav } from './MobileNav'
+import { DesktopLayout } from './DesktopLayout'
 import type { CloudSyncState } from '../hooks/useCloudSync'
 
 let cloud: CloudSyncState = { enabled: false, signedIn: false, phase: 'initial', label: 'Starting up' }
@@ -29,6 +30,7 @@ function renderNav(path = '/') {
 const MORE_DESTINATIONS: Array<[string, string]> = [
   ['Decks', '/decks'],
   ['Sessions', '/sessions'],
+  ['Meta', '/meta'],
   ['Export & backup', '/export'],
   ['Import game log', '/import-log'],
   ['Settings', '/settings'],
@@ -129,7 +131,19 @@ describe('More sheet as a bento grid', () => {
       expect(tile.getAttribute('data-size')).toBe('1x1')
       expect(tile.querySelector('[aria-hidden] svg')).toBeTruthy()
     }
-    expect(within(sheet).getAllByRole('link')).toHaveLength(6)
+    expect(within(sheet).getAllByRole('link')).toHaveLength(7)
+  })
+
+  it('More sheet lists Meta right after Sessions', () => {
+    renderNav('/meta/tournaments')
+    expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-current')).toBe('page')
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    const sheet = screen.getByRole('dialog', { name: 'More' })
+    const names = within(sheet).getAllByRole('link').map(link => link.textContent)
+    expect(names.indexOf('Meta')).toBe(names.indexOf('Sessions') + 1)
+    const meta = within(sheet).getByRole('link', { name: 'Meta' })
+    expect(meta.getAttribute('href')).toBe('/meta')
+    expect(meta.getAttribute('aria-current')).toBe('page')
   })
 
   it('marks the tile for the current screen', () => {
@@ -228,5 +242,20 @@ describe('Mobile sync status (N4)', () => {
     cloud = { enabled: true, signedIn: true, phase: 'error', label: 'Sync problem' }
     renderNav()
     expect(screen.getByRole('button', { name: /sync status/i }).textContent).toContain('Sync problem')
+  })
+})
+
+describe('Desktop sidebar', () => {
+  it('desktop sidebar marks Meta active on /meta/tournaments/x', () => {
+    render(
+      <MemoryRouter initialEntries={['/meta/tournaments/x']}>
+        <DesktopLayout><p>page</p></DesktopLayout>
+      </MemoryRouter>,
+    )
+    const links = screen.getAllByRole('link').map(link => link.textContent)
+    expect(links.indexOf('Meta')).toBe(links.indexOf('Stats') + 1)
+    expect(screen.getByRole('link', { name: 'Meta' }).getAttribute('href')).toBe('/meta')
+    expect(screen.getByRole('link', { name: 'Meta' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('link', { name: 'Stats' }).getAttribute('aria-current')).toBeNull()
   })
 })

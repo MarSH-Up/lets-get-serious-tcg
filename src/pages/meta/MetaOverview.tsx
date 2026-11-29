@@ -1,0 +1,335 @@
+import { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
+import { BentoGrid, BentoTile, StatTile } from '@/components/bento'
+import { ArchetypeShareList } from '@/components/meta/ArchetypeShareList'
+import { CoveragePanel } from '@/components/meta/CoveragePanel'
+import { DownloadPrompt } from '@/components/meta/DownloadPrompt'
+import { FilterBar } from '@/components/meta/FilterBar'
+import { FilterSheet } from '@/components/meta/FilterSheet'
+import { MetaSheet } from '@/components/meta/MetaSheet'
+import { OfficialImportDialog } from '@/components/meta/OfficialImportDialog'
+import { PeriodsSheet } from '@/components/meta/PeriodsSheet'
+import { basedOn, clockTime, filterSummary, plural } from '@/components/meta/format'
+import { Button } from '@/components/ui/button'
+import { useIsDesktop } from '@/hooks/useIsDesktop'
+import { useMetaFilters } from '@/meta/filters'
+import {
+  autoConsentAnswered,
+  defaultDownloadSpecs,
+  discoveryDays,
+  inAutoScope,
+  useFilteredMeta,
+  useMetaTournaments,
+  useNow,
+  useQueuedJobIds,
+  useSyncJobIds,
+  utcToday,
+  type FilteredMeta,
+} from '@/meta/hooks'
+import { useCompetitivePeriods } from '@/meta/periods'
+import { etaMs, formatEta } from '@/meta/sync/budget'
+import { jobId, type JobSpec } from '@/meta/sync/jobs'
+import {
+  getAutoConsent,
+  requestDownload,
+  setAutoConsent,
+  startDiscovery,
+  useMetaSyncStatus,
+  type MetaSyncStatus,
+} from '@/meta/sync/useMetaSync'
+import type { MetaTournament } from '@/meta/types'
+import { formatPct } from '@/utils/wilson'
+
+type Sheet = 'filters' | 'coverage' | 'periods' | 'import' | 'archetypes'
+
+const DAY_MS = 86_400_000
+const TOP_ARCHETYPES = 6
+
+function syncLine(status: MetaSyncStatus | undefined, now: number): string {
+  if (!status) return 'Loading…'
+  const { budget, summary, paused } = status
+  const left = summary.pendingRequests
+  const failed = summary.failed > 0 ? ` · ${summary.failed} failed` : ''
+  if (budget.pausedUntil !== null && budget.pausedUntil > now) {
+    return `Paused by the rate limit until ${clockTime(budget.pausedUntil, now)}${failed}`
+  }
+  if (paused) return `Downloads paused${left > 0 ? ` · ${plural(left, 'request')} left` : ''}${failed}`
+  if (left > 0) return `Downloading · ${plural(left, 'request')} left · ${formatEta(etaMs(left, budget, now))}${failed}`
+  const last = budget.lastSuccessAt ? `last success ${clockTime(Date.parse(budget.lastSuccessAt), now)}` : 'nothing downloaded yet'
+  return `Up to date · ${last}${failed}`
+}
+
+function coverageLine(meta: FilteredMeta): string {
+  const total = meta.deduped.length + meta.result.awaitingDetails.length
+  const withData = meta.share.tournamentsWithData
+  const pending = total - withData
+  return `${basedOn(withData, total)}${pending > 0 ? ` · ${pending} pending` : ''}`
+}
+
+function isProvisional(meta: FilteredMeta): boolean {
+  return meta.share.provisional || meta.result.awaitingDetails.length > 0
+}
+
+function tournamentCount(specs: JobSpec[]): number {
+  return new Set(specs.map(s => s.tournamentId)).size
+}
+
+/** Runs discovery on every visit (cheap list requests); forced when the window is wider than the last run's. */
+function useDiscovery(meta: FilteredMeta | undefined, status: MetaSyncStatus | undefined, now: number): void {
+  const days = meta ? discoveryDays(meta.window, utcToday(now)) : null
+  const neededFrom = days === null ? null : new Date(now - days * DAY_MS).toISOString().slice(0, 10)
+  const lastFrom = status?.lastDiscovery?.windowFrom ?? null
+  const widened = neededFrom !== null && lastFrom !== null && lastFrom > neededFrom
+  useEffect(() => {
+    if (days === null) return
+    startDiscovery(days, new Date(), { force: widened }).catch(() => undefined)
+  }, [days, widened])
+}
+
+interface Consent {
+  answered: boolean
+  granted: boolean
+}
+
+export function MetaOverview(): JSX.Element {
+  const isDesktop = useIsDesktop()
+  const { filters, setFilters, reset } = useMetaFilters()
+  const meta = useFilteredMeta(filters)
+  const tournaments = useMetaTournaments()
+  const status = useMetaSyncStatus()
+  const jobIds = useSyncJobIds()
+  const queued = useQueuedJobIds()
+  const { periods } = useCompetitivePeriods()
+  const now = useNow(30_000)
+  const [sheet, setSheet] = useState<Sheet | null>(null)
+  const [consent, setConsent] = useState<Consent>(() => ({ answered: autoConsentAnswered(), granted: getAutoConsent() }))
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  useDiscovery(meta, status, now)
+
+  const byId = useMemo(() => new Map((tournaments ?? []).map(t => [t.id, t])), [tournaments])
+  const defaultSpecs = useMemo(
+    () => (tournaments && jobIds ? defaultDownloadSpecs(tournaments, jobIds, new Date(now)) : []),
+    [tournaments, jobIds, now],
+  )
+  const extraSpecs = useMemo(() => {
+    if (!meta || !queued) return []
+    const autoCovers = !consent.answered || consent.granted
+    return meta.missingSpecs.filter(s => {
+      if (queued.has(jobId(s))) return false
+      const t = s.tournamentId ? byId.get(s.tournamentId) : undefined
+      return !(autoCovers && t && inAutoScope(t, new Date(now)))
+    })
+  }, [meta, queued, consent, byId, now])
+  const extraKey = extraSpecs.map(s => jobId(s)).sort().join('|')
+
+  const organizers = useMemo(() => organizerOptions(tournaments ?? []), [tournaments])
+  const countries = useMemo(() => [...new Set((tournaments ?? []).flatMap(t => (t.country ? [t.country] : [])))].sort(), [tournaments])
+  const officialMissing =
+    filters.source === 'official' && tournaments !== undefined && !tournaments.some(t => t.classification.official === 'yes')
+
+  function startDefault() {
+    setAutoConsent(true)
+    setConsent({ answered: true, granted: true })
+    requestDownload(defaultSpecs).catch(() => undefined)
+  }
+  function declineDefault() {
+    setAutoConsent(false)
+    setConsent({ answered: true, granted: false })
+  }
+  const close = (open: boolean) => {
+    if (!open) setSheet(null)
+  }
+
+  if (!meta) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>
+
+  const consentPrompt = !consent.answered && (
+    <DownloadPrompt
+      specs={defaultSpecs}
+      title="Download the default meta?"
+      description="Play, last 30 days, ≥64 players. New tournaments in this scope then download on their own while the app is open."
+      confirmLabel="Start"
+      onConfirm={startDefault}
+      onCancel={declineDefault}
+    />
+  )
+  const extraPrompt = extraSpecs.length > 0 && dismissed !== extraKey && (
+    <DownloadPrompt
+      specs={extraSpecs}
+      title={`${plural(tournamentCount(extraSpecs), 'matching tournament')} not downloaded`}
+      description="Your filters reach beyond what is downloaded. Nothing downloads until you confirm."
+      onConfirm={() => {
+        requestDownload(extraSpecs).catch(() => undefined)
+      }}
+      onCancel={() => setDismissed(extraKey)}
+    />
+  )
+  const notConfigured = (
+    <>
+      <p className="text-sm">Limitless Labs has no public API. Import an official dataset.</p>
+      <p className="mt-1 text-xs text-muted-foreground">Official events are a separate category: no data here does not mean there were no official events.</p>
+      <Button className="mt-auto min-h-11 self-start" onClick={() => setSheet('import')}>
+        Import official dataset
+      </Button>
+    </>
+  )
+  const topArchetypes = (variant: 'list' | 'table') => (
+    <>
+      {isProvisional(meta) && <span className="mb-1 text-xs font-medium text-muted-foreground">Provisional</span>}
+      <ArchetypeShareList share={meta.share} limit={TOP_ARCHETYPES} variant={variant} />
+      {meta.share.classifiedEntries > 0 && (
+        <>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Share of classified entries · {coverageLine(meta)}
+          </p>
+          <Button variant="outline" className="mt-2 min-h-10 self-start" onClick={() => setSheet('archetypes')}>
+            All archetypes
+          </Button>
+        </>
+      )}
+    </>
+  )
+  const coverageBody = (
+    <>
+      <span className="text-sm">{coverageLine(meta)}</span>
+      {isProvisional(meta) && <span className="text-xs text-muted-foreground">Provisional</span>}
+    </>
+  )
+  const entriesSub =
+    meta.share.coverage === null
+      ? 'No data'
+      : `classified ${formatPct(meta.share.coverage)}`
+  const matchingCount = meta.deduped.length + meta.result.awaitingDetails.length
+  const tournamentsSub =
+    meta.result.awaitingDetails.length > 0 ? `${meta.result.awaitingDetails.length} awaiting details` : 'matching filters'
+
+  const sheets = (
+    <>
+      <FilterSheet
+        open={sheet === 'filters'}
+        onOpenChange={close}
+        filters={filters}
+        onChange={setFilters}
+        onReset={reset}
+        window={meta.window}
+        periods={periods}
+        organizers={organizers}
+        countries={countries}
+      />
+      <CoveragePanel open={sheet === 'coverage'} onOpenChange={close} meta={meta} />
+      <PeriodsSheet open={sheet === 'periods'} onOpenChange={close} />
+      <OfficialImportDialog open={sheet === 'import'} onOpenChange={close} />
+      <MetaSheet open={sheet === 'archetypes'} onOpenChange={close} title="All archetypes" description={coverageLine(meta)}>
+        <ArchetypeShareList share={meta.share} variant={isDesktop ? 'table' : 'list'} />
+      </MetaSheet>
+    </>
+  )
+  const summary = filterSummary(filters, meta.window)
+
+  if (isDesktop) {
+    return (
+      <div className="mx-auto grid max-w-6xl gap-6 p-8">
+        <header className="grid gap-1">
+          <h1 className="text-2xl font-semibold tracking-tight">Meta</h1>
+          <p className="text-sm text-muted-foreground">{summary}</p>
+        </header>
+        <FilterBar filters={filters} onChange={setFilters} onReset={reset} window={meta.window} onOpenSheet={() => setSheet('filters')} />
+        {(consentPrompt || extraPrompt) && (
+          <div className="grid gap-3 md:grid-cols-2">
+            {consentPrompt && <Card>{consentPrompt}</Card>}
+            {extraPrompt && <Card>{extraPrompt}</Card>}
+          </div>
+        )}
+        {officialMissing ? (
+          <BentoTile size="2x2" title="Source not configured" className="max-w-xl">
+            {notConfigured}
+          </BentoTile>
+        ) : (
+          <>
+            <div className="grid grid-cols-4 gap-3">
+              <BentoTile size="2x1" title="Coverage" onClick={() => setSheet('coverage')}>
+                {coverageBody}
+              </BentoTile>
+              <StatTile label="Tournaments" value={matchingCount} sub={tournamentsSub} />
+              <StatTile label="Entries" value={meta.share.totalEntries} sub={entriesSub} />
+            </div>
+            <BentoTile size="2x1" title="Top archetypes">
+              {topArchetypes('table')}
+            </BentoTile>
+          </>
+        )}
+        <div className="grid grid-cols-4 gap-3">
+          <BentoTile size="2x1" title="Sync" onClick={() => setSheet('coverage')}>
+            <span className="text-sm">{syncLine(status, now)}</span>
+          </BentoTile>
+          <BentoTile size="1x1" title="Tournaments" to="/meta/tournaments">
+            <span className="text-xs text-muted-foreground">Browse and download</span>
+          </BentoTile>
+          <BentoTile size="1x1" title="Import official data" onClick={() => setSheet('import')}>
+            <span className="text-xs text-muted-foreground">Official datasets</span>
+          </BentoTile>
+          <BentoTile size="1x1" title="Periods" onClick={() => setSheet('periods')}>
+            <span className="text-xs text-muted-foreground">{meta.currentPeriod?.name ?? 'No current period'}</span>
+          </BentoTile>
+        </div>
+        {sheets}
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid min-w-0 gap-4 px-4 pt-5 pb-6">
+      <header className="grid min-w-0 gap-0.5">
+        <h1 className="text-2xl font-semibold tracking-tight">Meta</h1>
+        <p className="text-sm break-words text-muted-foreground">{summary}</p>
+      </header>
+      <BentoGrid>
+        {consentPrompt && <BentoTile size="2x1">{consentPrompt}</BentoTile>}
+        {officialMissing ? (
+          <BentoTile size="2x2" title="Source not configured">
+            {notConfigured}
+          </BentoTile>
+        ) : (
+          <>
+            <BentoTile size="2x2" title="Top archetypes">
+              {topArchetypes('list')}
+            </BentoTile>
+            <BentoTile size="2x1" title="Coverage" onClick={() => setSheet('coverage')}>
+              {coverageBody}
+            </BentoTile>
+            {extraPrompt && <BentoTile size="2x1">{extraPrompt}</BentoTile>}
+            <StatTile label="Tournaments" value={matchingCount} sub={tournamentsSub} />
+            <StatTile label="Entries" value={meta.share.totalEntries} sub={entriesSub} />
+          </>
+        )}
+        <BentoTile size="2x1" title="Sync" onClick={() => setSheet('coverage')}>
+          <span className="text-sm">{syncLine(status, now)}</span>
+        </BentoTile>
+        <BentoTile size="1x1" title="Filters" onClick={() => setSheet('filters')}>
+          <span className="text-xs text-muted-foreground">Source, dates, players and more</span>
+        </BentoTile>
+        <BentoTile size="1x1" title="Tournaments" to="/meta/tournaments">
+          <span className="text-xs text-muted-foreground">Browse and download</span>
+        </BentoTile>
+        <BentoTile size="1x1" title="Import official data" onClick={() => setSheet('import')}>
+          <span className="text-xs text-muted-foreground">Official datasets</span>
+        </BentoTile>
+        <BentoTile size="1x1" title="Periods" onClick={() => setSheet('periods')}>
+          <span className="text-xs text-muted-foreground">{meta.currentPeriod?.name ?? 'No current period'}</span>
+        </BentoTile>
+      </BentoGrid>
+      {sheets}
+    </div>
+  )
+}
+
+function Card({ children }: { children: ReactNode }) {
+  return <div className="rounded-2xl border border-border bg-card p-4 shadow-(--lgs-shadow1)">{children}</div>
+}
+
+function organizerOptions(ts: MetaTournament[]): Array<{ id: string; name: string }> {
+  const names = new Map<string, string>()
+  for (const t of ts) {
+    if (t.organizerId === null) continue
+    if (!names.has(t.organizerId) || t.organizerName) names.set(t.organizerId, t.organizerName ?? `Organizer ${t.organizerId}`)
+  }
+  return [...names.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))
+}

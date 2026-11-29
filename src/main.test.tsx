@@ -2,8 +2,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
 const retry = vi.hoisted(() =>
-  vi.fn(async (_now: string) => {
-    throw new Error('archetype mapping still failing')
+  vi.fn(async (now: string) => {
+    throw new Error(`archetype mapping still failing at ${now}`)
   }),
 )
 
