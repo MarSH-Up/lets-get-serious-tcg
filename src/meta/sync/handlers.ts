@@ -136,7 +136,7 @@ function oldestBefore(oldestByPage: Record<string, string | null>, pageNumber: n
  * before it (e.g. the provider ignored `page`) stops the run with an error and
  * without claiming the window start was reached. The same page running again
  * (lease takeover, a completion that failed after commit) reaches the same
- * verdict and is not counted twice.
+ * verdict and is not counted twice; once the run has finished it is left as is.
  */
 function nextRun(
   run: DiscoveryRun,
@@ -148,6 +148,10 @@ function nextRun(
 ): { run: DiscoveryRun; next: boolean } {
   const oldestByPage = run.oldestByPage ?? {}
   const counted = String(pageNumber) in oldestByPage
+  // A late write for a page already counted in a finished run (lease takeover after the run
+  // moved on) keeps the run's verdict: it neither reopens it nor clears its error, and never
+  // re-enqueues (or revives a failed) next page.
+  if (counted && run.finishedAt !== null) return { run, next: false }
   const oldest = oldestOf(page)
   const previous = oldestBefore(oldestByPage, pageNumber)
   const updated: DiscoveryRun = {

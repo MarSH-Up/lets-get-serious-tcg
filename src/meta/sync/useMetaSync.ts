@@ -86,9 +86,15 @@ function windowStart(windowDays: number, now: Date): string {
  * Starts a discovery run (page 1 of the tournament list back to
  * `today - windowDays`) unless the queue is paused, a discovery job is still
  * pending, leased or paused, or the last run finished less than
- * DISCOVERY_STALE_MS ago. True when enqueued.
+ * DISCOVERY_STALE_MS ago. `force` skips only that last check (Retry discovery
+ * after a terminal failure, or a window wider than the last run's).
+ * True when enqueued.
  */
-export async function startDiscovery(windowDays: number, now: Date): Promise<boolean> {
+export async function startDiscovery(
+  windowDays: number,
+  now: Date,
+  opts: { force?: boolean } = {},
+): Promise<boolean> {
   const tables = [metaDb.syncJobs, metaDb.discoveryRuns, metaDb.syncState]
   return metaDb.transaction('rw', tables, async () => {
     if (await isQueuePaused()) return false
@@ -100,7 +106,7 @@ export async function startDiscovery(windowDays: number, now: Date): Promise<boo
     if (live > 0) return false
     const last = await metaDb.discoveryRuns.orderBy('startedAt').last()
     const finishedAt = last?.finishedAt ? new Date(last.finishedAt).getTime() : Number.NaN
-    if (now.getTime() - finishedAt < DISCOVERY_STALE_MS) return false
+    if (!opts.force && now.getTime() - finishedAt < DISCOVERY_STALE_MS) return false
 
     const nowIso = now.toISOString()
     const run: DiscoveryRun = {

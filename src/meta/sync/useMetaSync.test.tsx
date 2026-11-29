@@ -200,6 +200,23 @@ describe('meta sync host and hooks', () => {
     expect(await discoveryJobs()).toHaveLength(1)
   })
 
+  it('startDiscovery with force retries a recently failed run, but never while one is live or the queue is paused', async () => {
+    expect(await startDiscovery(30, NOW)).toBe(true)
+    const [job] = await discoveryJobs()
+    await metaDb.syncJobs.update(job.id, { status: 'failed', lastError: 'HTTP 500' })
+    await metaDb.discoveryRuns.update(job.runId as string, { finishedAt: NOW.toISOString(), error: 'HTTP 500' })
+    const soon = new Date(NOW.getTime() + 60_000)
+    expect(await startDiscovery(30, soon)).toBe(false)
+    expect(await startDiscovery(30, soon, { force: true })).toBe(true)
+    expect(await discoveryJobs()).toHaveLength(2)
+    expect(await startDiscovery(30, soon, { force: true })).toBe(false)
+
+    await metaDb.syncJobs.where('status').equals('pending').modify({ status: 'done' })
+    await setQueuePaused(true)
+    expect(await startDiscovery(30, soon, { force: true })).toBe(false)
+    expect(await discoveryJobs()).toHaveLength(2)
+  })
+
   it('requestDownload of manual specs leases before automatic ones', async () => {
     const auto = ['standings', 'details', 'pairings'].map(e => spec('auto', e as SyncEndpoint, 'recent128'))
     await enqueueJobs(auto, Date.now())

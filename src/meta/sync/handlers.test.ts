@@ -268,6 +268,38 @@ describe('sync job handlers', () => {
       expect(rerun).toEqual(done)
     })
 
+    it('a late write for a counted page of a finished run keeps finishedAt and does not re-enqueue the next page', async () => {
+      const page2 = [extraRow('fictional-1', '2026-11-20T10:00:00.000Z')]
+      const { deps } = setup({ 'discovery:1': tournamentsFixture, 'discovery:2': page2 })
+      await startRun('2026-10-30')
+      const first = await job(discoverySpec(1, '2026-10-30'))
+      await runJob(first, deps)
+      const second = (await metaDb.syncJobs.get(jobId(discoverySpec(2, '2026-10-30')))) as SyncJob
+      await runJob(second, deps)
+      const finished = await metaDb.discoveryRuns.get(RUN)
+      expect(finished).toMatchObject({ reachedWindowStart: true, finishedAt: NOW.toISOString() })
+      await metaDb.syncJobs.delete(second.id)
+
+      await runJob(first, deps)
+      expect(await metaDb.discoveryRuns.get(RUN)).toEqual(finished)
+      expect(await metaDb.syncJobs.get(second.id)).toBeUndefined()
+    })
+
+    it('a late write for a counted page keeps the terminal error and leaves the failed next page failed', async () => {
+      const { deps } = setup({ 'discovery:1': tournamentsFixture })
+      await startRun('2026-10-30')
+      const first = await job(discoverySpec(1, '2026-10-30'))
+      await runJob(first, deps)
+      const secondId = jobId(discoverySpec(2, '2026-10-30'))
+      await metaDb.syncJobs.update(secondId, { status: 'failed', lastError: 'HTTP 404', attempts: 1 })
+      const failedAt = '2026-11-29T12:05:00.000Z'
+      await metaDb.discoveryRuns.update(RUN, { error: 'HTTP 404', finishedAt: failedAt })
+
+      await runJob(first, deps)
+      expect(await metaDb.discoveryRuns.get(RUN)).toMatchObject({ error: 'HTTP 404', finishedAt: failedAt, pages: 1, seen: 5 })
+      expect(await metaDb.syncJobs.get(secondId)).toMatchObject({ status: 'failed', attempts: 1 })
+    })
+
     it('a page that succeeds after a recorded failure clears the error and reopens the run', async () => {
       await startRun('2026-11-01')
       await metaDb.discoveryRuns.update(RUN, { error: 'failed earlier', finishedAt: NOW.toISOString() })
