@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { useCloudSync } from '../hooks/useCloudSync'
+import { useCloudSync, type CloudSyncState } from '../hooks/useCloudSync'
 
 interface Destination {
   label: string
@@ -34,8 +34,7 @@ function isActive(pathname: string, item: Destination): boolean {
 
 const ITEM = 'min-h-12 flex flex-col items-center justify-center text-[11px] font-medium no-underline'
 
-function SyncStatus() {
-  const cloud = useCloudSync()
+function SyncStatus({ cloud }: { cloud: CloudSyncState }) {
   const navigate = useNavigate()
   if (!cloud.enabled) return null
 
@@ -57,11 +56,11 @@ function SyncStatus() {
   )
 }
 
-function BarBody({ pathname, moreOpen, onToggleMore }: { pathname: string; moreOpen: boolean; onToggleMore: () => void }) {
+function BarBody({ pathname, cloud, moreOpen, onToggleMore }: { pathname: string; cloud: CloudSyncState; moreOpen: boolean; onToggleMore: () => void }) {
   const moreActive = MORE.some(item => isActive(pathname, item))
   return (
     <nav aria-label="Main" className="bg-background border-t border-border pb-[env(safe-area-inset-bottom)]">
-      <SyncStatus />
+      <SyncStatus cloud={cloud} />
       <div className="grid grid-cols-5">
         {BAR.map(item => {
           const active = isActive(pathname, item)
@@ -90,6 +89,34 @@ function BarBody({ pathname, moreOpen, onToggleMore }: { pathname: string; moreO
   )
 }
 
+export const NAV_HEIGHT_VAR = '--mobile-nav-h'
+
+/**
+ * Publishes the bar's real height as a CSS variable on the column that holds
+ * it, so pages can subtract it from their min-h-svh and end exactly above the bar.
+ */
+function usePublishNavHeight(bar: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = bar.current
+    const column = el?.parentElement
+    if (!el || !column) return
+    const publish = (height: number) => {
+      if (height > 0) column.style.setProperty(NAV_HEIGHT_VAR, `${height}px`)
+    }
+    publish(el.getBoundingClientRect().height)
+    if (typeof ResizeObserver === 'undefined') return () => column.style.removeProperty(NAV_HEIGHT_VAR)
+    const observer = new ResizeObserver(entries => {
+      const entry = entries[entries.length - 1]
+      publish(entry?.borderBoxSize?.[0]?.blockSize ?? el.getBoundingClientRect().height)
+    })
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+      column.style.removeProperty(NAV_HEIGHT_VAR)
+    }
+  }, [bar])
+}
+
 /**
  * The bar is fixed to the bottom of the 430 px column. An invisible in-flow
  * copy of it (same content, so it tracks the sync row and safe-area inset)
@@ -97,6 +124,9 @@ function BarBody({ pathname, moreOpen, onToggleMore }: { pathname: string; moreO
  */
 export function MobileNav() {
   const { pathname } = useLocation()
+  const cloud = useCloudSync()
+  const bar = useRef<HTMLDivElement>(null)
+  usePublishNavHeight(bar)
   const [moreOpen, setMoreOpen] = useState(false)
   const [sheetPath, setSheetPath] = useState(pathname)
 
@@ -118,9 +148,9 @@ export function MobileNav() {
   return (
     <>
       <div data-nav-spacer aria-hidden inert className="invisible">
-        <BarBody pathname={pathname} moreOpen={false} onToggleMore={() => {}} />
+        <BarBody pathname={pathname} cloud={cloud} moreOpen={false} onToggleMore={() => {}} />
       </div>
-      <div data-nav-fixed className="fixed bottom-0 inset-x-0 mx-auto w-full max-w-[430px] z-40">
+      <div ref={bar} data-nav-fixed className="fixed bottom-0 inset-x-0 mx-auto w-full max-w-[430px] z-40">
         {moreOpen && (
           <div className="absolute bottom-full inset-x-0">
             <button
@@ -145,7 +175,7 @@ export function MobileNav() {
             </div>
           </div>
         )}
-        <BarBody pathname={pathname} moreOpen={moreOpen} onToggleMore={() => setMoreOpen(open => !open)} />
+        <BarBody pathname={pathname} cloud={cloud} moreOpen={moreOpen} onToggleMore={() => setMoreOpen(open => !open)} />
       </div>
     </>
   )

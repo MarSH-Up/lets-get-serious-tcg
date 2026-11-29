@@ -41,6 +41,14 @@ describe('App shell navigation', () => {
     expect(spacer.querySelector('nav')?.className).toContain('pb-[env(safe-area-inset-bottom)]')
   })
 
+  it('makes pages end above the bar: the column shrinks every min-h-svh by the bar height', () => {
+    setViewport(false)
+    const { container } = render(<App />)
+    const shell = container.firstElementChild as HTMLElement
+    expect(shell.className).toContain('min-h-svh')
+    expect(shell.className).toContain('[&_.min-h-svh]:min-h-[calc(100svh-var(--mobile-nav-h,0px))]')
+  })
+
   it('leaves the desktop layout without the bottom bar', () => {
     setViewport(true)
     render(<App />)

@@ -45,7 +45,7 @@ function AppContent() {
   }
 
   return (
-    <div className="max-w-[430px] mx-auto min-h-svh bg-background shadow-xl relative">
+    <div className="max-w-[430px] mx-auto min-h-svh bg-background shadow-xl relative [&_.min-h-svh]:min-h-[calc(100svh-var(--mobile-nav-h,0px))]">
       {routes}
       <MobileNav />
     </div>

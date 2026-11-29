@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, within } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import { MobileNav } from './MobileNav'
 import type { CloudSyncState } from '../hooks/useCloudSync'
@@ -113,6 +113,48 @@ describe('Mobile navigation (N1, N2, N3)', () => {
   it('highlights More when the current screen lives in it', () => {
     renderNav('/sessions')
     expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-current')).toBe('page')
+  })
+})
+
+describe('Mobile nav height variable', () => {
+  type Callback = (entries: Array<{ borderBoxSize: Array<{ blockSize: number }> }>) => void
+  let callback: Callback | null = null
+  const original = globalThis.ResizeObserver
+
+  beforeEach(() => {
+    callback = null
+    globalThis.ResizeObserver = class {
+      constructor(cb: Callback) { callback = cb }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+  })
+  afterEach(() => { globalThis.ResizeObserver = original })
+
+  function emit(height: number) {
+    act(() => callback?.([{ borderBoxSize: [{ blockSize: height }] }]))
+  }
+
+  it('publishes the measured bar height on its column', () => {
+    const { container } = renderNav()
+    emit(88)
+    expect(container.style.getPropertyValue('--mobile-nav-h')).toBe('88px')
+  })
+
+  it('updates when the sync row appears and clears on unmount', () => {
+    const { container, unmount } = renderNav()
+    emit(56)
+    expect(container.style.getPropertyValue('--mobile-nav-h')).toBe('56px')
+    emit(96)
+    expect(container.style.getPropertyValue('--mobile-nav-h')).toBe('96px')
+    unmount()
+    expect(container.style.getPropertyValue('--mobile-nav-h')).toBe('')
+  })
+
+  it('works without ResizeObserver', () => {
+    globalThis.ResizeObserver = undefined as unknown as typeof ResizeObserver
+    expect(() => renderNav()).not.toThrow()
   })
 })
 
