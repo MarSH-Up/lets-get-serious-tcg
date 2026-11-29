@@ -10,6 +10,7 @@ import { SeriesEntry } from '@/components/SeriesEntry'
 import { SeriesCorrectionDialog, type LegacyFix } from '@/components/SeriesCorrectionDialog'
 import { Button } from '@/components/ui/button'
 import { groupIntoSeries, type MatchSeries } from '@/utils/series'
+import { matchRecord, matchWinRate } from '@/stats/matchStats'
 import { correctLegacySeries, SeriesValidationError, UndoConflictError, type Mutation } from '@/db/seriesRepo'
 import { db } from '@/db/database'
 
@@ -30,14 +31,6 @@ const T = {
   tie: '#C99A4A',
   shadow1: '0 1px 2px rgba(20,18,14,0.04), 0 0 0 1px rgba(20,18,14,0.04)',
   mono: "'JetBrains Mono', monospace",
-}
-
-function tally(series: MatchSeries[]) {
-  return {
-    w: series.filter(s => s.result === 'win').length,
-    l: series.filter(s => s.result === 'loss').length,
-    t: series.filter(s => s.result === 'tie').length,
-  }
 }
 
 function ActiveSessionsBanner({ count, onEndOthers }: { count: number; onEndOthers: () => void }) {
@@ -74,9 +67,13 @@ export default function MatchHistory() {
   }, {})
   const dates = Object.keys(grouped).sort().reverse()
 
-  const total = allSeries.length
-  const { w: totalWins, l: totalLosses, t: totalTies } = tally(allSeries)
-  const wr = total > 0 ? Math.round((totalWins / total) * 100) : 0
+  // Abandoned series stay listed, but only finished matches count in any figure.
+  const listed = allSeries.length
+  const record = matchRecord(allSeries)
+  const total = record.n
+  const { wins: totalWins, losses: totalLosses, ties: totalTies } = record
+  const estimate = matchWinRate(record)
+  const wr = estimate ? Math.round(estimate.rate * 100) : null
   const gameCount = matches.length
 
   // After a sync two devices can both have an active session: the newest wins.
@@ -139,13 +136,13 @@ export default function MatchHistory() {
   // ── Desktop variant ──────────────────────────────────────────────────────────
   if (isDesktop) {
     const summaryStats: { label: string; value: number | string; unit?: string; color: string }[] = [
-      { label: 'Win rate', value: total > 0 ? wr : '—', unit: total > 0 ? '%' : undefined, color: T.win },
+      { label: 'Win rate', value: wr ?? 'No data', unit: wr !== null ? '%' : undefined, color: T.win },
       { label: 'Matches', value: total, color: T.ink },
       { label: 'Wins', value: totalWins, color: T.win },
       { label: 'Losses', value: totalLosses, color: T.loss },
     ]
 
-    if (!loading && total === 0) {
+    if (!loading && listed === 0) {
       return (
         <div style={{ padding: '24px 32px 60px', maxWidth: 1240 }}>
           {banner}
@@ -173,7 +170,7 @@ export default function MatchHistory() {
         {banner && <div style={{ marginTop: 18 }}>{banner}</div>}
 
         {/* Summary stat strip */}
-        {!loading && total > 0 && (
+        {!loading && listed > 0 && (
           <div style={{ marginTop: 18, display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
             {summaryStats.map(({ label, value, unit, color }) => (
               <div key={label} style={{ background: T.surface, borderRadius: 14, boxShadow: T.shadow1, padding: 16 }}>
@@ -202,11 +199,11 @@ export default function MatchHistory() {
         )}
 
         {/* Table area */}
-        {!loading && total > 0 && (
+        {!loading && listed > 0 && (
           <div style={{ marginTop: 24, background: T.surface, borderRadius: 16, boxShadow: T.shadow1, overflow: 'hidden' }}>
             {dates.map((date) => {
               const daySeries = grouped[date]
-              const { w, l, t } = tally(daySeries)
+              const { wins: w, losses: l, ties: t } = matchRecord(daySeries)
               const groupLabel = daySeries[0]?.context.location ?? daySeries[0]?.context.sessionType ?? ''
 
               return (
@@ -267,7 +264,7 @@ export default function MatchHistory() {
       {banner && <div className="px-4 py-3 border-b border-border">{banner}</div>}
 
       {/* Aggregate strip */}
-      {total > 0 && (
+      {listed > 0 && (
         <div className="px-4 py-3 border-b border-border bg-card flex items-center justify-between">
           <div>
             <div className="text-muted-foreground uppercase" style={{ fontFamily: T.mono, fontSize: 9, letterSpacing: '0.18em' }}>
@@ -275,9 +272,9 @@ export default function MatchHistory() {
             </div>
             <div className="flex items-baseline gap-1.5 mt-1">
               <span style={{ fontFamily: T.mono, fontSize: 26, fontWeight: 600, color: T.win, fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.025em', lineHeight: 1 }}>
-                {wr}
+                {wr ?? 'No data'}
               </span>
-              <span style={{ color: T.ink3, fontFamily: T.mono, fontSize: 11 }}>% wr</span>
+              {wr !== null && <span style={{ color: T.ink3, fontFamily: T.mono, fontSize: 11 }}>% wr</span>}
             </div>
           </div>
           <div className="flex items-baseline gap-1" style={{ fontFamily: T.mono, fontSize: 12, fontWeight: 700, letterSpacing: '0.06em', fontVariantNumeric: 'tabular-nums' }}>
@@ -297,7 +294,7 @@ export default function MatchHistory() {
           </div>
         )}
 
-        {!loading && total === 0 && (
+        {!loading && listed === 0 && (
           <div className="text-center py-16 text-muted-foreground">
             <p className="text-base mb-1">No matches yet</p>
             <p className="text-sm">Start a session and log your first match</p>
@@ -306,7 +303,7 @@ export default function MatchHistory() {
 
         {!loading && dates.map((date) => {
           const daySeries = grouped[date]
-          const { w, l, t } = tally(daySeries)
+          const { wins: w, losses: l, ties: t } = matchRecord(daySeries)
           return (
             <div key={date}>
               <div className="px-4 pt-3 pb-2 flex items-baseline justify-between bg-background border-b border-border/30">
@@ -341,7 +338,7 @@ export default function MatchHistory() {
           )
         })}
 
-        {!loading && total > 0 && (
+        {!loading && listed > 0 && (
           <div className="py-6 text-center text-muted-foreground/40" style={{ fontFamily: T.mono, fontSize: 10, letterSpacing: '0.16em' }}>
             ─ END OF LOG ─
           </div>

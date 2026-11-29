@@ -298,6 +298,53 @@ describe('History legacy status and suspicion', () => {
   })
 })
 
+describe('History statistics ignore unfinished matches', () => {
+  beforeEach(() => {
+    n = 0
+  })
+
+  function abandonedRow(overrides: Partial<SeriesRow> = {}): SeriesRow {
+    return seriesRow({ id: 'gone', end: 'abandoned', resultOverride: undefined, ...overrides })
+  }
+
+  it('counts one finished win and one abandoned match as 1 match at 100%', async () => {
+    seeded = [
+      game({ id: 'w', seriesId: 'won', bestOf: 1, result: 'win', opponentDeck: 'Miraidon ex' }),
+      game({ id: 'x', seriesId: 'gone', bestOf: 1, result: 'loss', opponentDeck: 'Charizard ex' }),
+    ]
+    await db.series.put(abandonedRow())
+    await renderHistory()
+
+    expect(screen.getByText(/1 matches · 2 games/)).toBeTruthy()
+    const winRateCard = screen.getByText('Win rate').parentElement!
+    expect(within(winRateCard).getByText('100')).toBeTruthy()
+    expect(screen.getByText('1W')).toBeTruthy()
+    expect(screen.getByText('0L')).toBeTruthy()
+    // Still listed, with its chip.
+    expect(screen.getByText('Charizard ex')).toBeTruthy()
+    expect(screen.getByText('Not finalized')).toBeTruthy()
+  })
+
+  it('does not count an abandoned series without games as a tie', async () => {
+    seeded = [game({ id: 'w', seriesId: 'won', bestOf: 1, result: 'win' })]
+    await db.series.put(abandonedRow())
+    await renderHistory()
+
+    expect(screen.getByText('0T')).toBeTruthy()
+    expect(screen.getByText(/1 matches · 1 games/)).toBeTruthy()
+  })
+
+  it('shows No data instead of a rate when every match is unfinished', async () => {
+    seeded = []
+    await db.series.put(abandonedRow())
+    await renderHistory()
+
+    expect(screen.getByText('No data')).toBeTruthy()
+    expect(screen.getByText(/0 matches · 0 games/)).toBeTruthy()
+    expect(screen.getByText('Charizard ex')).toBeTruthy()
+  })
+})
+
 describe('History with a series that has no games', () => {
   beforeEach(() => {
     n = 0
