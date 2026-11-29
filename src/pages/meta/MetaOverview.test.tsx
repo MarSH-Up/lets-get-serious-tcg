@@ -590,7 +590,8 @@ describe('Meta overview on desktop', () => {
     expect(grid.className).toContain('grid-cols-4')
     for (const tile of tiles) expect(tile.parentElement).toBe(grid)
     const page = screen.getByRole('heading', { level: 1, name: 'Meta' }).closest('header')?.parentElement as HTMLElement
-    expect(page.className).toContain('content-start')
+    // One column: a grid here lets the full-width tile create a second column and squeeze the tile rows.
+    expect(page.className).toContain('flex-col')
     expect(screen.queryByRole('button', { name: 'Filters' })).toBeNull()
   })
   it('desktop: the Coverage tile shows download progress and the request-limit wait', async () => {
