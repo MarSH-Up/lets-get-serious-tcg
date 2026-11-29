@@ -53,7 +53,7 @@ function periodOf(dataset: MetaDataset, periods: CompetitivePeriod[]): MetaSnaps
   return period ? { id: period.id, name: period.name, version: period.version } : null
 }
 
-function archetypesOf(dataset: MetaDataset, catalog: Archetype[]): SnapshotArchetype[] {
+function archetypesOf(dataset: MetaDataset, catalog: Archetype[], frozen: FrozenMapping[]): SnapshotArchetype[] {
   const byId = new Map(catalog.map(a => [a.id, a]))
   const named = (archetypeId: string) => {
     const known = byId.get(archetypeId)
@@ -66,10 +66,21 @@ function archetypesOf(dataset: MetaDataset, catalog: Archetype[]): SnapshotArche
     officialRecordEntries: row.officialRecordEntries,
   }))
   const seen = new Set(fromShare.map(a => a.archetypeId))
-  const matrixOnly: SnapshotArchetype[] = dataset.matrix.archetypeIds
-    .filter(id => !seen.has(id))
-    .map(id => ({ ...named(id), entries: 0, record: { wins: 0, losses: 0, ties: 0 }, officialRecordEntries: 0 }))
-  return [...fromShare, ...matrixOnly]
+  const empty = (id: string): SnapshotArchetype => ({
+    ...named(id),
+    entries: 0,
+    record: { wins: 0, losses: 0, ties: 0 },
+    officialRecordEntries: 0,
+  })
+  const result = [...fromShare]
+  // Matchup-only ids, then every frozen mapping target (a phase filter can leave one with no counted row),
+  // so a renderer never needs the live catalog for a name.
+  for (const id of [...dataset.matrix.archetypeIds, ...frozen.map(m => m.archetypeId)]) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    result.push(empty(id))
+  }
+  return result
 }
 
 function externalKey(a: Pick<ExternalArchetype, 'provider' | 'externalId'>): string {
@@ -114,6 +125,7 @@ function coverageOf(dataset: MetaDataset): SnapshotCoverage {
     pairingTournamentsWithData: matrix.tournamentsWithData,
     totalPairings: matrix.totalPairings,
     validPairings: matrix.validPairings,
+    aggregateMatches: matrix.aggregateMatches,
     exclusions,
     // The share's own flag; snapshotCellContext adds the pairing coverage gap for cells.
     provisional: share.provisional,
@@ -151,7 +163,7 @@ export function buildSnapshot(input: SnapshotInput): MetaSnapshot {
     sources,
     period,
     coverage: coverageOf(dataset),
-    archetypes: archetypesOf(dataset, input.archetypes),
+    archetypes: archetypesOf(dataset, input.archetypes, frozenMappings),
     matchupCells: dataset.matrix.cells.map(c => ({ ...c })),
     frozenMappings,
     dataRange: dataRangeOf(dataset, sources),

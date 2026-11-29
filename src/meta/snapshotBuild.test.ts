@@ -8,9 +8,10 @@ import { buildArchetypeResolver, setUserMapping } from './archetypeSync'
 import { clearProviderCache, metaDb } from './db'
 import type { MetaDataset } from './dataset'
 import { DEFAULT_FILTERS, type MetaFilters } from './filters'
-import { buildMatrix } from './matrix'
+import { buildMatrix, cellStat, snapshotCellContext } from './matrix'
 import { metaShare } from './metaStats'
 import { METHODOLOGY_VERSIONS } from './methodology'
+import { matrixExclusionsFromSnapshot } from './snapshotExclusions'
 import { buildSnapshot, defaultSnapshotName, type SnapshotInput } from './snapshotBuild'
 import type { MetaAggregateMatchup, MetaPairing, MetaStanding, MetaTournament } from './types'
 
@@ -202,6 +203,16 @@ describe('buildSnapshot', () => {
     expect(buildSnapshot(inputOf({ dataset: extra })).coverage.exclusions['aggregate.phaseUnknown']).toBe(5)
   })
 
+  it('aggregate matches and exclusion keys follow the matrix', () => {
+    const dataset = datasetOf([T1, T2, T3])
+    const s = buildSnapshot(inputOf({ dataset }))
+    // One aggregate row of 4 wins, 2 losses and 1 tie.
+    expect(s.coverage.aggregateMatches).toBe(7)
+    expect(dataset.matrix.aggregateMatches).toBe(7)
+    expect(matrixExclusionsFromSnapshot(s.coverage.exclusions)).toEqual(dataset.matrix.exclusions)
+    expect(buildSnapshot(inputOf({ dataset: datasetOf([T1]) })).coverage.aggregateMatches).toBe(0)
+  })
+
   it('sources, data range and matchup cells', () => {
     const s = buildSnapshot(inputOf())
     expect(s.sources.map(x => x.externalId)).toEqual([T2.externalId, T3.externalId, T1.externalId])
@@ -316,6 +327,67 @@ describe('defaultSnapshotName', () => {
   })
 })
 
+/** Reads the live databases the way the meta views do and builds a dataset from the rows read. */
+async function datasetFromDatabases(filters: MetaFilters = DEFAULT_FILTERS): Promise<MetaDataset> {
+  const [tournaments, standings, pairings, aggregateMatchups, mappings] = await Promise.all([
+    metaDb.tournaments.toArray(),
+    metaDb.standings.toArray(),
+    metaDb.pairings.toArray(),
+    metaDb.aggregateMatchups.toArray(),
+    db.archetypeMappings.toArray(),
+  ])
+  const resolve = buildArchetypeResolver(mappings)
+  const share = metaShare({ tournaments, standings, aggregates: [], resolve, now: NOW })
+  const matrix = buildMatrix({
+    tournaments,
+    pairings,
+    standings,
+    aggregateMatchups,
+    resolve,
+    phase: filters.phase,
+    now: NOW,
+    order: share.rows.map(r => r.archetypeId),
+  })
+  return {
+    meta: {
+      filters,
+      window: WINDOW,
+      result: { matching: tournaments, awaitingDetails: [], excluded: 0 },
+      deduped: tournaments,
+      share,
+      missingSpecs: [],
+      currentPeriod: PERIOD,
+      rows: { standings, aggregates: [] },
+    },
+    standings,
+    pairings,
+    aggregateMatchups,
+    mappings,
+    resolve,
+    matrix,
+    now: NOW,
+  }
+}
+
+describe('frozen mapping targets', () => {
+  it('a mapping target left out of the counted rows still has a name entry', () => {
+    const swiss: MetaFilters = { ...DEFAULT_FILTERS, phase: 'swiss' }
+    const dataset = datasetOf([T1, T3], MAPPINGS, swiss)
+    expect(dataset.matrix.cells.some(c => c.a === 'd' || c.b === 'd')).toBe(false)
+    expect(dataset.matrix.archetypeIds).not.toContain('d')
+    const s = buildSnapshot(inputOf({ dataset, archetypes: [...CATALOG, { ...CATALOG[0], id: 'd', name: 'Delta Rush', icons: ['delta'] }] }))
+    expect(s.frozenMappings).toContainEqual({ provider: P, externalId: 'ext-d', archetypeId: 'd' })
+    expect(s.archetypes.find(a => a.archetypeId === 'd')).toEqual({
+      archetypeId: 'd',
+      nameAtTime: 'Delta Rush',
+      iconsAtTime: ['delta'],
+      entries: 0,
+      record: { wins: 0, losses: 0, ties: 0 },
+      officialRecordEntries: 0,
+    })
+  })
+})
+
 describe('snapshot is self-contained', () => {
   beforeEach(async () => {
     await db.open()
@@ -324,21 +396,54 @@ describe('snapshot is self-contained', () => {
   })
 
   it('snapshot is self-contained', async () => {
-    await db.archetypes.bulkPut(CATALOG.concat({ id: 'z', name: 'Zeta', icons: [], source: 'custom', updatedAt: NOW.toISOString() }))
+    const at = NOW.toISOString()
+    await db.archetypes.bulkPut([
+      ...CATALOG,
+      { id: 'z', name: 'Zeta', icons: ['zeta'], source: 'custom', updatedAt: at },
+    ])
     await db.archetypeMappings.bulkPut(MAPPINGS)
     await metaDb.tournaments.bulkPut([T1, T2, T3])
     await metaDb.standings.bulkPut(STANDINGS)
     await metaDb.pairings.bulkPut(PAIRINGS)
+    await metaDb.aggregateMatchups.bulkPut(AGGREGATES)
 
-    const built = buildSnapshot(inputOf())
-    await saveSnapshot(built)
+    const dataset = await datasetFromDatabases()
+    await saveSnapshot(buildSnapshot(inputOf({ dataset, archetypes: await db.archetypes.toArray() })))
 
+    const before = await db.metaSnapshots.get('snap-x')
+    if (!before) throw new Error('snapshot not saved')
+    const cell = before.matchupCells.find(c => c.a === 'a' && c.b === 'b')
+    if (!cell) throw new Error('cell a/b missing')
+    const contextBefore = snapshotCellContext(before)
+    const statBefore = cellStat(cell, contextBefore)
+
+    // Everything a renderer needs is in the row: no cell or mapping target lacks a name entry.
+    const named = new Set(before.archetypes.map(a => a.archetypeId))
+    for (const c of before.matchupCells) {
+      expect(named.has(c.a)).toBe(true)
+      expect(named.has(c.b)).toBe(true)
+    }
+    for (const m of before.frozenMappings) expect(named.has(m.archetypeId)).toBe(true)
+
+    // The live world moves on: cache cleared, ext-a remapped, the custom archetype renamed.
     await clearProviderCache(P)
     await setUserMapping(P, 'ext-a', 'z', '2026-11-30T00:00:00.000Z')
     await db.archetypes.update('a', { name: 'Alpha Renamed', icons: ['renamed'] })
-
     expect(await metaDb.tournaments.count()).toBe(0)
+    expect((await db.archetypes.get('a'))?.name).toBe('Alpha Renamed')
     expect((await db.archetypeMappings.get(`${P}:ext-a`))?.archetypeId).toBe('z')
-    expect(await db.metaSnapshots.get('snap-x')).toEqual(built)
+
+    const after = await db.metaSnapshots.get('snap-x')
+    if (!after) throw new Error('snapshot lost')
+    const alpha = after.archetypes.find(a => a.archetypeId === 'a')
+    expect(alpha?.nameAtTime).toBe('Alpha Control')
+    expect(alpha?.iconsAtTime).toEqual(['alpha'])
+    expect(after.frozenMappings).toContainEqual({ provider: P, externalId: 'ext-a', archetypeId: 'a' })
+    expect(after.methodology.mappingSet).toBe(before.methodology.mappingSet)
+    expect(after).toEqual(before)
+
+    const afterCell = after.matchupCells.find(c => c.a === 'a' && c.b === 'b')
+    expect(snapshotCellContext(after)).toEqual(contextBefore)
+    expect(afterCell && cellStat(afterCell, snapshotCellContext(after))).toEqual(statBefore)
   })
 })
