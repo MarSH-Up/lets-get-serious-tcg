@@ -194,7 +194,7 @@ export default function TestingPlans() {
     <div className={cn('min-h-svh bg-background', desktop ? 'mx-auto max-w-6xl px-8 py-6' : 'px-4 pb-6')}>
       <header className={cn('flex flex-wrap items-center justify-between gap-3', desktop ? 'pb-5' : 'pt-2.5 pb-3')}>
         <h1 className="text-xl font-semibold tracking-tight">Testing Lab</h1>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setImportOpen(true)}

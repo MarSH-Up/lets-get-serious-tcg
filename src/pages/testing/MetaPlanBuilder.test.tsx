@@ -170,6 +170,107 @@ describe('Meta plan builder (mobile)', () => {
     expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('infeasible rows show a dash, never 0 matches', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+
+    setNumber('Budget in matches', '3')
+    expect(screen.getAllByLabelText('Allocated matches').map(el => el.textContent)).toEqual(['-', '-', '-', '-'])
+  })
+
+  it('empty minimum share explains itself and disables Continue', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+
+    setNumber('Minimum share %', '')
+    expect(screen.getByRole('alert').textContent).toBe('Minimum share must be a percentage from 0 to 100.')
+    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('all unknown matchups with the minimum policy explain the zero weight and give no minimum note', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'By matchup difficulty' }))
+    setNumber('Minimum matches per cell', '1000')
+    expect(screen.getByRole('alert').textContent).toBe('No archetype has a weight to share the remaining 26 matches.')
+    expect(screen.queryByText(/got only the minimum/)).toBeNull()
+    expect(screen.getAllByLabelText('Allocated matches').map(el => el.textContent)).toEqual(['-', '-', '-', '-'])
+    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('hints that the deck archetype must be the user\'s own', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'By matchup difficulty' }))
+    expect(screen.getByText('Starts as the most played archetype in this snapshot. Change it to the archetype of your own deck.')).toBeTruthy()
+  })
+
+  it('a weighted cell with fewer than 10 matches is a small sample', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'By matchup difficulty' }))
+    setNumber('Minimum matches per cell', '4')
+    expect(within(row('Charizard ex')).getByText('Small sample')).toBeTruthy()
+    expect(within(row('Gardevoir ex')).queryByText('Small sample')).toBeNull()
+    expect(within(row("N's Zoroark ex")).queryByText('Small sample')).toBeNull()
+  })
+
+  it('an unknown snapshot in the link says so and the URL names the snapshot shown', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta?snapshot=gone')
+
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+    expect(screen.getByText('Snapshot not found, showing the newest one')).toBeTruthy()
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/testing/from-meta?snapshot=snap-1'))
+  })
+
+  it('a known snapshot in the link shows no notice', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta?snapshot=snap-1')
+
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+    expect(screen.queryByText('Snapshot not found, showing the newest one')).toBeNull()
+  })
+
+  it('a snapshot that disappears before Save leaves a manual plan with the typed targets', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByLabelText('Plan name', {}, SLOW)
+
+    fireEvent.change(screen.getByLabelText('Plan name'), { target: { value: 'Meta week' } })
+    await pickSelect(screen.getByRole('combobox', { name: 'Deck' }), 'Dragapult Dusknoir')
+    await pickSelect(screen.getByRole('combobox', { name: 'Version under test' }), 'v1.0.0')
+    fireEvent.change(screen.getByLabelText('Hypothesis'), { target: { value: 'The list holds up against the field' } })
+    fireEvent.change(screen.getByLabelText('Target matches 1'), { target: { value: '7' } })
+    await db.metaSnapshots.delete('snap-1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save plan' }))
+    const alert = await screen.findByRole('alert', {}, SLOW)
+    expect(alert.textContent).toContain('The snapshot behind these targets no longer exists')
+    expect(await db.testingPlans.count()).toBe(0)
+    expect((screen.getByLabelText('Target matches 1') as HTMLInputElement).value).toBe('7')
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Save as manual plan' }))
+    const [plan] = await waitFor(async () => {
+      const rows = await db.testingPlans.toArray()
+      expect(rows).toHaveLength(1)
+      return rows
+    }, SLOW)
+    expect(plan.origin).toEqual({ kind: 'manual' })
+    expect(plan.targets[0].targetMatches).toBe(7)
+    expect(plan.targets).toHaveLength(4)
+  })
+
   it('a provisional snapshot carries a warning, and the query parameter picks the snapshot', async () => {
     const base = sampleSnapshot()
     await db.metaSnapshots.bulkAdd([

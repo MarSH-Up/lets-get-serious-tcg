@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { BarChart3 } from 'lucide-react'
 import { BentoGrid, BentoTile } from '@/components/bento'
 import { Button } from '@/components/ui/button'
@@ -9,6 +9,7 @@ import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { META_PATHS } from '@/meta/paths'
 import { useMetaSnapshot, useMetaSnapshots } from '@/meta/snapshotQueries'
 import { STRATEGY_DEFAULTS, metaTargets, originParams, type Candidate, type CandidateStatus, type MetaPlanStrategy } from '@/stats/metaPlan'
+import { winRate } from '@/utils/wilson'
 import { cn } from '@/lib/utils'
 import type { MetaPlanStrategyKind, MetaSnapshot, PlanTarget } from '@/types'
 import type { PlanOriginDraft } from '@/db/testingPlanRepo'
@@ -125,7 +126,13 @@ function candidateCell(c: Candidate): string | null {
   return `${c.cell.mirror ? 'Mirror ' : ''}${rateText(c.cell.rate)} · n=${c.cell.sampleSize}`
 }
 
-function CandidateRow({ c }: { c: Candidate }) {
+/** Same rule as the matrix page: the Wilson estimate's `small` flag (n < 10). */
+function smallSample(c: Candidate): boolean {
+  if (c.status !== 'weighted' || c.cell === null || c.cell.sampleSize === 0) return false
+  return winRate(c.cell.aggregate.numerator, c.cell.sampleSize).small
+}
+
+function CandidateRow({ c, feasible }: { c: Candidate; feasible: boolean }) {
   const cell = candidateCell(c)
   const share = c.classifiedEntries > 0 ? formatShare(c.entries, c.classifiedEntries) : 'No data'
   return (
@@ -134,9 +141,10 @@ function CandidateRow({ c }: { c: Candidate }) {
         <span className="truncate text-sm font-medium">{c.name}</span>
         <span className="font-mono text-xs tabular-nums text-muted-foreground">{`Share ${share}`}</span>
         {cell !== null && <span className="font-mono text-xs tabular-nums text-muted-foreground">{cell}</span>}
+        {smallSample(c) && <span className="text-xs text-muted-foreground">Small sample</span>}
         <span className="text-xs text-muted-foreground">{STATUS_LABEL[c.status]}</span>
       </div>
-      <span aria-label="Allocated matches" className="font-mono text-lg font-semibold tabular-nums">{c.allocated}</span>
+      <span aria-label="Allocated matches" className="font-mono text-lg font-semibold tabular-nums">{feasible ? c.allocated : '-'}</span>
     </li>
   )
 }
@@ -153,7 +161,7 @@ function PreviewTile({ candidates, budget, total, message, notes }: PreviewProps
   return (
     <BentoTile size="2x2" title="Preview">
       <ul aria-label="Candidates" className="mt-1 flex flex-col">
-        {candidates.map(c => <CandidateRow key={c.archetypeId} c={c} />)}
+        {candidates.map(c => <CandidateRow key={c.archetypeId} c={c} feasible={total !== null} />)}
       </ul>
       {total !== null
         ? <p className="mt-2 font-mono text-sm font-semibold tabular-nums">{`Σ ${total} of ${budget} matches`}</p>
@@ -191,7 +199,7 @@ function strategyFor(v: FormValues): { strategy: MetaPlanStrategy } | { error: s
   return { strategy: { kind: 'matchup_risk', ...base, deckArchetypeId: v.deckArchetypeId, minCellMatches, unknownCells: v.unknownCells } }
 }
 
-function Builder({ snapshots, snapshot, onPick }: { snapshots: MetaSnapshot[]; snapshot: MetaSnapshot; onPick: (id: string) => void }) {
+function Builder({ snapshots, snapshot, onPick, notFound }: { snapshots: MetaSnapshot[]; snapshot: MetaSnapshot; onPick: (id: string) => void; notFound: boolean }) {
   const navigate = useNavigate()
   const desktop = useIsDesktop()
   const [values, setValues] = useState<FormValues>({
@@ -235,6 +243,7 @@ function Builder({ snapshots, snapshot, onPick }: { snapshots: MetaSnapshot[]; s
   return (
     <>
       <main className={cn('flex flex-1 flex-col gap-3 px-4 py-4', desktop && 'mx-auto w-full max-w-5xl')}>
+        {notFound && <p role="status" className="rounded-xl border border-border bg-muted px-4 py-3 text-sm">Snapshot not found, showing the newest one</p>}
         <BentoGrid className={cn(desktop && 'grid-cols-4')}>
           <SnapshotTile snapshots={snapshots} snapshot={snapshot} onPick={onPick} />
 
@@ -263,6 +272,9 @@ function Builder({ snapshots, snapshot, onPick }: { snapshots: MetaSnapshot[]; s
                       {archetypes.map(a => <option key={a.archetypeId} value={a.archetypeId}>{a.nameAtTime}</option>)}
                     </select>
                   </Field>
+                  <p className="text-xs text-muted-foreground">
+                    Starts as the most played archetype in this snapshot. Change it to the archetype of your own deck.
+                  </p>
                   <NumberField label="Minimum matches per cell" value={values.minCellMatches} onChange={minCellMatches => set({ minCellMatches })} />
                   <Chips label="Unknown matchups" options={UNKNOWN} value={values.unknownCells} onChange={unknownCells => set({ unknownCells })} />
                 </>
@@ -313,6 +325,14 @@ export function MetaPlanBuilder() {
   const snapshots = useMetaSnapshots()
   const requested = params.get('snapshot') ?? undefined
   const requestedSnapshot = useMetaSnapshot(requested)
+  const location = useLocation()
+  const newest = snapshots?.[0]
+  const staleLink = requested !== undefined && requestedSnapshot === null && newest !== undefined
+
+  // A link to a snapshot that is not here is replaced by the newest one; the state remembers why, so the notice survives the replace.
+  useEffect(() => {
+    if (staleLink) setParams({ snapshot: newest.id }, { replace: true, state: { snapshotNotFound: true } })
+  }, [staleLink, newest, setParams])
 
   if (snapshots === undefined || requestedSnapshot === undefined) {
     return <div className="min-h-svh bg-background" aria-busy="true" aria-label="Loading snapshots" />
@@ -346,6 +366,7 @@ export function MetaPlanBuilder() {
         snapshots={snapshots}
         snapshot={snapshot}
         onPick={id => setParams({ snapshot: id }, { replace: true })}
+        notFound={staleLink || (location.state as { snapshotNotFound?: boolean } | null)?.snapshotNotFound === true}
       />
     </Screen>
   )

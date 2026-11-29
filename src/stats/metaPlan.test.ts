@@ -128,6 +128,15 @@ describe('metaTargets', () => {
     expect(originParams(draft).allocation).toEqual([])
   })
 
+  it('an infeasible result carries no note about the minimum it did not give', () => {
+    const draft = metaTargets(sampleSnapshot(), risk({ minCellMatches: 1000 }))
+    expect(draft.result.ok).toBe(false)
+    expect(draft.notes).toEqual(['Unclassified entries (10 of 110) are never allocated.'])
+    const left = metaTargets(sampleSnapshot(), risk({ minCellMatches: 1000, unknownCells: 'exclude' }))
+    expect(left.result.ok).toBe(false)
+    expect(left.notes).toEqual(['Unclassified entries (10 of 110) are never allocated.'])
+  })
+
   it('explains a budget below the minimum', () => {
     const draft = metaTargets(sampleSnapshot(), share({ budget: 3 }))
     expect(draft.result).toEqual({

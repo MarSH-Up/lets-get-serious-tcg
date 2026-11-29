@@ -12,6 +12,8 @@ import type { DeckVersion, MetaPlanParams, MetaPlanStrategyKind, PlanFormat, Pla
 export type PlanInput = Omit<TestingPlan, 'id' | 'createdAt' | 'updatedAt' | 'completedAt' | 'skillObjectives' | 'origin'
   | 'revisions' | 'deckName' | 'versionLabel' | 'baselineVersionLabel'>
 export type PlanPatch = Partial<PlanInput & Pick<TestingPlan, 'verdict' | 'verdictNotes' | 'conclusions' | 'notes'>>
+export const SNAPSHOT_GONE_MESSAGE = 'The snapshot behind these targets no longer exists'
+
 /** What a caller knows about where the targets came from; the methodology is read from the stored snapshot, never passed in. */
 export type PlanOriginDraft = { kind: 'meta'; snapshotId: string; strategy: MetaPlanStrategyKind; params: MetaPlanParams }
 export type Incompatibility = 'version_mismatch' | 'format_mismatch' | 'plan_not_active' | 'unknown_version'
@@ -154,7 +156,7 @@ async function identityLabels(input: Pick<PlanInput, 'deckId' | 'deckVersionId' 
 async function resolveOrigin(draft: PlanOriginDraft | undefined): Promise<PlanOrigin> {
   if (draft === undefined) return { kind: 'manual' }
   const snapshot = await db.metaSnapshots.get(draft.snapshotId)
-  if (!snapshot) throw new PlanValidationError('The snapshot behind these targets no longer exists')
+  if (!snapshot) throw new PlanValidationError(SNAPSHOT_GONE_MESSAGE)
   return { kind: 'meta', snapshotId: draft.snapshotId, strategy: draft.strategy, params: draft.params, methodology: snapshot.methodology }
 }
 

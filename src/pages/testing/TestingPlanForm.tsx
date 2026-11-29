@@ -14,7 +14,7 @@ import { useDecks } from '@/hooks/useDecks'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { db } from '@/db/database'
 import {
-  PlanLockedError, PlanValidationError, createPlan, deletePlan, duplicatePlan, restorePlan, setPlanStatus,
+  PlanLockedError, PlanValidationError, SNAPSHOT_GONE_MESSAGE, createPlan, deletePlan, duplicatePlan, restorePlan, setPlanStatus,
   type DeletedPlan,
   updatePlan, validatePlanInput, validateTargets, type PlanInput, type PlanPatch,
 } from '@/db/testingPlanRepo'
@@ -213,6 +213,8 @@ function PlanFormBody({ plan, locked, metaDraft }: PlanFormBodyProps) {
   const baselineOptions = deckVersions.filter(v => v.id !== versionId || v.id === baselineId)
   const copyOptions = plan ? versionsForDeck(plan.deckId).filter(v => v.id !== plan.deckVersionId) : []
 
+  const snapshotGone = errors.includes(SNAPSHOT_GONE_MESSAGE)
+
   function showErrors(list: string[]) {
     setErrors(list)
     // Focus scrolls the list into view, so a failed save on a long form is never silent.
@@ -230,7 +232,8 @@ function PlanFormBody({ plan, locked, metaDraft }: PlanFormBodyProps) {
     setRows(current => current.map(r => (r.key === key ? { ...r, ...change } : r)))
   }
 
-  async function handleSave() {
+  /** `manual` drops the snapshot origin, keeping the targets exactly as typed. */
+  async function handleSave(manual = false) {
     if (busy) return
     const { status, ...fields } = {
       name: name.trim(),
@@ -258,7 +261,7 @@ function PlanFormBody({ plan, locked, metaDraft }: PlanFormBodyProps) {
         toast.success('Plan saved')
         navigate(`/testing/${plan.id}`)
       } else {
-        const created = await createPlan(input, metaDraft?.origin)
+        const created = await createPlan(input, manual ? undefined : metaDraft?.origin)
         toast.success('Plan created')
         navigate(`/testing/${created.id}`)
       }
@@ -338,6 +341,11 @@ function PlanFormBody({ plan, locked, metaDraft }: PlanFormBodyProps) {
             <ul className="flex flex-col gap-1">
               {errors.map(message => <li key={message}>{message}</li>)}
             </ul>
+            {snapshotGone && (
+              <Button type="button" variant="outline" className="mt-3 h-11" disabled={busy} onClick={() => handleSave(true)}>
+                Save as manual plan
+              </Button>
+            )}
           </div>
         )}
 
@@ -573,7 +581,7 @@ function PlanFormBody({ plan, locked, metaDraft }: PlanFormBodyProps) {
         <Button type="button" variant="outline" className="h-12 flex-1 text-[15px]" onClick={() => navigate('/testing')}>
           Cancel
         </Button>
-        <Button type="button" className="h-12 flex-1 text-[15px]" disabled={busy} onClick={handleSave}>
+        <Button type="button" className="h-12 flex-1 text-[15px]" disabled={busy} onClick={() => handleSave()}>
           Save plan
         </Button>
       </footer>

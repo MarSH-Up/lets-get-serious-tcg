@@ -208,6 +208,16 @@ describe('Plan list (mobile)', () => {
     expect(screen.getByTestId('where').textContent).toBe('/testing/from-meta')
   })
 
+  it('header actions wrap on a phone and stay touchable', async () => {
+    renderAt('/testing')
+    const actions = (await screen.findByRole('link', { name: 'From meta' })).parentElement as HTMLElement
+    expect(actions.className).toContain('flex-wrap')
+    expect(actions.className).not.toContain('shrink-0')
+    for (const name of ['Import template', 'From meta', 'New plan']) {
+      expect(screen.getByRole(name === 'Import template' ? 'button' : 'link', { name }).className).toContain('h-11')
+    }
+  })
+
   it('opens the plan detail from its card', async () => {
     const plan = await createPlan(PLAN)
     renderAt('/testing')

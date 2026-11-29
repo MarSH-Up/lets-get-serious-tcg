@@ -86,11 +86,11 @@ function toInputs(candidates: Candidate[], strategy: MetaPlanStrategy): Allocati
   return inputs
 }
 
-function buildNotes(snapshot: MetaSnapshot, strategy: MetaPlanStrategy, candidates: Candidate[]): string[] {
+function buildNotes(snapshot: MetaSnapshot, strategy: MetaPlanStrategy, candidates: Candidate[], feasible: boolean): string[] {
   const notes: string[] = []
   const unclassified = snapshot.coverage.totalEntries - snapshot.coverage.classifiedEntries
   if (unclassified > 0) notes.push(`Unclassified entries (${unclassified} of ${snapshot.coverage.totalEntries}) are never allocated.`)
-  if (strategy.kind === 'matchup_risk') {
+  if (strategy.kind === 'matchup_risk' && feasible) {
     const unknown = candidates.filter(c => c.status === 'unknown_matchup').length
     if (unknown > 0) {
       const outcome = strategy.unknownCells === 'minimum' ? 'got only the minimum' : 'were left out'
@@ -112,7 +112,7 @@ export function metaTargets(snapshot: MetaSnapshot, strategy: MetaPlanStrategy):
     candidates: candidates.map(c => ({ ...c, allocated: matches.get(c.archetypeId) ?? 0 })),
     result,
     targets: allocations.map(a => ({ archetypeId: a.archetypeId, archetypeName: names.get(a.archetypeId) ?? a.archetypeId, targetMatches: a.matches })),
-    notes: buildNotes(snapshot, strategy, candidates),
+    notes: buildNotes(snapshot, strategy, candidates, result.ok),
   }
 }
 
