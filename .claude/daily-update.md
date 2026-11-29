@@ -79,4 +79,15 @@ Developer: Mario
 - Restoring a backup never replaces an archetype mapping you chose by hand with an automatic one
 - Fixed: restoring an older backup over an existing testing plan no longer wipes its revision history
 - Documented how tournament downloads work (request budget, queue order, when a tournament counts as finished) and the official results file format, with an example
+- New Meta section, on the phone and on desktop: see which archetypes are most played in recent Limitless Play tournaments, with each share, how many entries it is based on, and "No data" instead of 0% when there is nothing to count
+- Meta filters: source, dates or competitive period, minimum players, online or in person, best-of, phase, status, organizer and country. A shared link keeps its filters
+- The app asks once before the first big download and shows how many tournaments, requests and minutes it will take. It now waits until it has found the tournaments before letting you say yes, and offers Retry if finding them failed. Widening the filters asks again before downloading more; narrowing them never deletes anything
+- Downloads stay within Limitless limits (40 requests every 5 minutes, and a full 5 minute pause if Limitless asks to slow down) and only run while the app is open. From Coverage you can pause, resume, retry failed downloads or clear the downloaded data, and each of these now tells you when it fails
+- Coverage shows what the figures are based on: tournaments found, details, standings, pairings and decklists downloaded, pending requests and the time left
+- Tournaments list: browse every matching tournament, see what is already downloaded, select several and download them after seeing the request count and time
+- Tournament page: standings with the official record, metagame share, pairings by round (byes and double losses counted apart), decklists and top cut. You can change an archetype mapping or the tournament's period, and confirm or reject "same event" suggestions. Going back keeps your filters
+- Live tournaments keep updating: an event still being played is downloaded again every hour until it finishes, plus once after, can be refreshed by hand, and its metagame reads "Provisional"
+- Competitive periods (rotations) can be viewed and edited, and a tournament can be pinned to a period by hand
+- Official results can be imported by hand from a JSON file. The import screen now lists past imports and can delete one after you confirm, which removes it from every view and from backups
+- A connection that drops in the middle of a download is now retried on its own instead of failing for good
 - App version is now v1.7.0 (not deployed)
