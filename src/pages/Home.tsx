@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { ChartColumn, Download, FileInput, FlaskConical, Info, Layers, List, Plus, Power, Settings as SettingsIcon, Zap } from 'lucide-react'
+import { ChartColumn, Download, FileInput, FlaskConical, Globe, Info, Layers, List, Plus, Power, Settings as SettingsIcon, Zap } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -534,14 +534,17 @@ export default function Home() {
           <BentoTile size="1x1" to="/testing" icon={<FlaskConical />} title="Testing Lab">
             <ActionSub text="test deck changes" />
           </BentoTile>
+          <BentoTile size="1x1" to="/meta" icon={<Globe />} title="Meta">
+            <ActionSub text="tournament meta" />
+          </BentoTile>
           <BentoTile size="1x1" to="/import-log" icon={<FileInput />} title="Import game log">
             <ActionSub text="from PTCG Live" />
           </BentoTile>
           <BentoTile size="1x1" to="/export" icon={<Download />} title="Export data">
             <ActionSub text="backup & analysis" />
           </BentoTile>
-          {/* Without figures the Stats tile moves down here, so Settings closes the odd row. */}
-          <BentoTile size={hasMatches ? '1x1' : '2x1'} to="/settings" icon={<SettingsIcon />} title="Settings" />
+          {/* With figures the Stats tile sits up top, so Settings closes the odd row. */}
+          <BentoTile size={hasMatches ? '2x1' : '1x1'} to="/settings" icon={<SettingsIcon />} title="Settings" />
         </BentoGrid>
 
         {(notFinishedNote || attentionNote) && (
@@ -937,6 +940,9 @@ export default function Home() {
         </BentoTile>
         <BentoTile size="1x1" to="/testing" icon={<FlaskConical />} title="Testing Lab">
           <ActionSub text="test deck changes" />
+        </BentoTile>
+        <BentoTile size="2x1" to="/meta" icon={<Globe />} title="Meta">
+          <ActionSub text="tournament meta" />
         </BentoTile>
         <BentoTile size="1x1" to="/import-log" icon={<FileInput />} title="Import game log">
           <ActionSub text="from PTCG Live" />
