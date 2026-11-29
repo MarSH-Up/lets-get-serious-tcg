@@ -11,11 +11,11 @@ import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useMatches } from '@/hooks/useMatches'
 import { useSeriesRows } from '@/hooks/useSeriesRows'
 import { useMetaDataset } from '@/meta/dataset'
-import { useMetaFilters } from '@/meta/filters'
+import { DEFAULT_FILTERS, useMetaFilters, type MetaFilters } from '@/meta/filters'
 import { snapshotCellContext } from '@/meta/matrix'
 import { META_PATHS, archetypeHref } from '@/meta/paths'
 import { useMetaSnapshot, useMetaSnapshots } from '@/meta/snapshotQueries'
-import { benchmark, effectiveArchetypeId, type BenchmarkRow } from '@/stats/benchmark'
+import { benchmark, effectiveArchetypeId, playedCounts, type Benchmark, type BenchmarkRow } from '@/stats/benchmark'
 import { needsAttentionText } from '@/stats/matchStats'
 import type { MatchupCell } from '@/types'
 import { groupIntoSeries } from '@/utils/series'
@@ -25,11 +25,21 @@ type Format = 'bo1' | 'bo3'
 interface Label {
   name: string
   icons: string[]
+  /** Named from the personal catalog because the snapshot never saw this archetype. */
+  notInSnapshot?: boolean
 }
+
+/** Where the live meta is browsed, filtered and downloaded (M3 pages). */
+const META_HOME = '/meta'
+const META_TOURNAMENTS = '/meta/tournaments'
 
 /** What the field side of the comparison reads from: the live matrix or one frozen snapshot. */
 interface Source {
   title: string
+  /** True for the live matrix: filters can be changed and data downloaded on the Meta pages. */
+  live: boolean
+  /** What the field is, for the comparison note: every active filter, or the snapshot and its frozen range. */
+  basis: string
   coverageLine: string
   cells: MatchupCell[]
   ctx: { coverage: number | null; provisional: boolean }
@@ -42,9 +52,39 @@ function pointsText(mine: number, field: number): string {
   return `${points > 0 ? '+' : ''}${points} points`
 }
 
-function difference(row: BenchmarkRow): string | null {
+type Difference = { kind: 'points'; text: string } | { kind: 'small' } | null
+
+/** Descriptive gap in points; none for a mirror, with a side that has no data, or with a small sample (n < 10). */
+function difference(row: BenchmarkRow): Difference {
   if (row.global.mirror || row.mineRate === null || row.global.rate === null) return null
-  return pointsText(row.mineRate.rate, row.global.rate)
+  if (row.mineRate.small || row.global.small) return { kind: 'small' }
+  return { kind: 'points', text: pointsText(row.mineRate.rate, row.global.rate) }
+}
+
+const NO_DIFFERENCE = 'Small sample, no difference shown'
+
+function NameText({ label }: { label: Label }): JSX.Element {
+  return (
+    <>
+      {label.name}
+      {label.notInSnapshot && <span className="text-muted-foreground">{' (not in this snapshot)'}</span>}
+    </>
+  )
+}
+
+const DAY_STATUS: Record<MetaFilters['statuses'][number], string> = { live: 'Live', completed: 'Completed', unknown: 'Unknown' }
+
+/** Every active meta filter in words: the shared summary plus status, period, organizer and country when set. */
+function fieldFilterText(f: MetaFilters, window: { from: string; to: string }): string {
+  const parts = [filterSummary(f, window)]
+  if (f.statuses.join() !== DEFAULT_FILTERS.statuses.join()) {
+    parts.push(`Status: ${f.statuses.length === 0 ? 'any' : f.statuses.map(s => DAY_STATUS[s]).join(' / ')}`)
+  }
+  if (f.period === 'any') parts.push('Any period')
+  else if (f.period !== DEFAULT_FILTERS.period) parts.push(`Period ${f.period}`)
+  if (f.organizerId) parts.push(`Organizer ${f.organizerId}`)
+  if (f.country) parts.push(`Country ${f.country}`)
+  return parts.join(' · ')
 }
 
 function mineText(row: BenchmarkRow): string {
@@ -68,11 +108,13 @@ function RowTile({ row, label }: { row: BenchmarkRow; label: Label }): JSX.Eleme
       <div className="flex min-w-0 items-center gap-3">
         <ArchetypeSprite icons={label.icons} name={label.name} size={28} />
         {global.mirror ? (
-          <h3 className="min-w-0 truncate text-sm font-semibold">{label.name}</h3>
+          <h3 className="min-w-0 truncate text-sm font-semibold">
+            <NameText label={label} />
+          </h3>
         ) : (
           <h3 className="min-w-0 text-sm font-semibold">
-            <Link to={archetypeHref(row.opponentId)} className="inline-flex min-h-10 items-center truncate underline-offset-4 hover:underline">
-              {label.name}
+            <Link to={archetypeHref(row.opponentId)} className="inline-flex min-h-10 items-center underline underline-offset-4">
+              <NameText label={label} />
             </Link>
           </h3>
         )}
@@ -92,7 +134,11 @@ function RowTile({ row, label }: { row: BenchmarkRow; label: Label }): JSX.Eleme
           {global.small && cell.n > 0 && SMALL}
         </p>
       )}
-      {diff && <p className="text-sm text-muted-foreground tabular-nums">{`Difference: ${diff} (descriptive)`}</p>}
+      {diff && (
+        <p className="text-sm text-muted-foreground tabular-nums">
+          {diff.kind === 'points' ? `Difference: ${diff.text} (descriptive)` : NO_DIFFERENCE}
+        </p>
+      )}
     </BentoTile>
   )
 }
@@ -125,7 +171,13 @@ function BenchmarkTable({ rows, labelOf }: { rows: BenchmarkRow[]; labelOf: (id:
                 <th scope="row" className={`${cellClass} text-left font-medium`}>
                   <span className="flex items-center gap-2">
                     <ArchetypeSprite icons={label.icons} name={label.name} size={24} />
-                    {global.mirror ? label.name : <Link to={archetypeHref(row.opponentId)} className="underline-offset-4 hover:underline">{label.name}</Link>}
+                    {global.mirror ? (
+                      <NameText label={label} />
+                    ) : (
+                      <Link to={archetypeHref(row.opponentId)} className="underline underline-offset-4">
+                        <NameText label={label} />
+                      </Link>
+                    )}
                   </span>
                 </th>
                 <td className={cellClass}>{rateText(row.mineRate?.rate ?? null)}</td>
@@ -149,7 +201,7 @@ function BenchmarkTable({ rows, labelOf }: { rows: BenchmarkRow[]; labelOf: (id:
                     </td>
                   </>
                 )}
-                <td className={cellClass}>{diff ? `${diff} (descriptive)` : ''}</td>
+                <td className={cellClass}>{diff === null ? '' : diff.kind === 'points' ? `${diff.text} (descriptive)` : NO_DIFFERENCE}</td>
               </tr>
             )
           })}
@@ -159,10 +211,12 @@ function BenchmarkTable({ rows, labelOf }: { rows: BenchmarkRow[]; labelOf: (id:
   )
 }
 
-function exclusionNotes(excluded: { unknownVersion: number; otherArchetype: number; unmappedVersion: number; opponentUnclassified: number }): string[] {
+function exclusionNotes(result: Pick<Benchmark, 'excluded' | 'missingVersion'>): string[] {
+  const { excluded, missingVersion } = result
   const parts: Array<[number, string]> = [
     [excluded.unknownVersion, 'without a deck version'],
-    [excluded.unmappedVersion, 'of a deck version with no competitive archetype'],
+    [excluded.unmappedVersion - missingVersion, 'of a deck version with no competitive archetype'],
+    [missingVersion, 'of a deck version that no longer exists on this device'],
     [excluded.otherArchetype, 'of another competitive archetype'],
     [excluded.opponentUnclassified, 'without an opponent archetype'],
   ]
@@ -219,7 +273,10 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
     return [...ids].sort((a, b) => source.labelOf(a).name.localeCompare(source.labelOf(b).name) || a.localeCompare(b))
   }, [decks, versions, source])
 
-  const archetypeId = params.archetype !== null && mapped.includes(params.archetype) ? params.archetype : (mapped[0] ?? null)
+  // Until a choice is made: the mapped archetype with the most finalized matches, ties by name (mapped is name-sorted).
+  const played = useMemo(() => playedCounts(series, decks, versions), [series, decks, versions])
+  const mostPlayed = mapped.reduce<string | null>((best, id) => (best === null || (played.get(id) ?? 0) > (played.get(best) ?? 0) ? id : best), null)
+  const archetypeId = params.archetype !== null && mapped.includes(params.archetype) ? params.archetype : mostPlayed
   const versionOptions = useMemo(
     () =>
       versions
@@ -248,7 +305,12 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
           Provisional
         </Badge>
       )}
-      <div className="mt-2">
+      {source.live && (
+        <Link to={META_HOME} className="inline-flex min-h-10 items-center self-start text-sm font-medium underline underline-offset-4">
+          Change meta filters
+        </Link>
+      )}
+      <div className="mt-1">
         <ChipGroup label="Source" hideLabel>
           <Chip pressed={snapshotId === null} onClick={() => params.set({ snapshot: null })}>
             Current meta
@@ -278,7 +340,7 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
 
   const deckTile = (
     <BentoTile size="2x1" title="My deck">
-      <div role="group" aria-label="My deck" className="flex min-w-0 gap-2 overflow-x-auto pb-1">
+      <ChipGroup label="My deck" hideLabel>
         {mapped.map(id => {
           const label = source.labelOf(id)
           return (
@@ -286,14 +348,14 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
               key={id}
               pressed={id === archetypeId}
               onClick={() => params.set({ archetype: id, version: null })}
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 text-left"
             >
               <ArchetypeSprite icons={label.icons} name={label.name} size={18} />
-              {label.name}
+              <NameText label={label} />
             </Chip>
           )
         })}
-      </div>
+      </ChipGroup>
       <span className="mt-1 text-xs text-muted-foreground tabular-nums">
         {result.mine.n === 0 ? 'Your matches: No data' : `Your matches: ${plural(result.mine.n, 'match', 'matches')} · ${recordText(result.mine)}`}
       </span>
@@ -331,7 +393,7 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
   )
 
   const notes = [
-    ...exclusionNotes(result.excluded),
+    ...exclusionNotes(result),
     ...(result.mine.notFinalized > 0 ? [`${plural(result.mine.notFinalized, 'match', 'matches')} not finished`] : []),
   ]
   const attention = needsAttentionText(result.mine)
@@ -347,6 +409,29 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
   )
 
   const labelFor = (id: string): Label => source.labelOf(id)
+  const fieldHasArchetype = source.cells.some(c => c.a === archetypeId && c.n > 0)
+  const noFieldData = source.live && (source.ctx.coverage === null || source.ctx.coverage === 0 || source.cells.length === 0)
+  const rowNotes = (
+    <div className="col-span-2 grid min-w-0 gap-1.5 text-sm">
+      <p data-testid="comparison-basis" className="text-muted-foreground">
+        {`Your matches: every finalized match of these versions, any date. The field: ${source.basis}. BO1/BO3 applies to your matches only.`}
+      </p>
+      {!fieldHasArchetype && <p>{`The field has no matches for ${labelFor(archetypeId).name} with these filters`}</p>}
+      {noFieldData && (
+        <p data-testid="field-data-notice">
+          {'There is no matchup data yet for these filters. Download it from '}
+          <Link to={META_TOURNAMENTS} className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
+            Tournaments
+          </Link>
+          {' or '}
+          <Link to={META_HOME} className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
+            Meta
+          </Link>
+          .
+        </p>
+      )}
+    </div>
+  )
   const emptyRows = <p className="text-sm text-muted-foreground">No data</p>
 
   if (isDesktop) {
@@ -359,6 +444,7 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
             {filterTile}
           </div>
           <div className="flex min-w-0 flex-col gap-3">
+            {rowNotes}
             <BentoTile size="2x2" title={`${labelFor(archetypeId).name} against the field`}>
               {result.rows.length === 0 ? emptyRows : <BenchmarkTable rows={result.rows} labelOf={labelFor} />}
             </BentoTile>
@@ -375,6 +461,7 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
         {sourceTile}
         {deckTile}
         {filterTile}
+        {rowNotes}
         {result.rows.length === 0 ? (
           <BentoTile size="2x1" title="Matchups">
             {emptyRows}
@@ -411,7 +498,9 @@ function LiveBenchmark(): JSX.Element {
     if (!dataset) return null
     const { matrix, meta } = dataset
     return {
-      title: `Current meta · ${filterSummary(filters, meta.window)}`,
+      title: `Current meta · ${fieldFilterText(filters, meta.window)}`,
+      live: true,
+      basis: fieldFilterText(filters, meta.window),
       coverageLine: basedOn(matrix.tournamentsWithData, matrix.tournaments),
       cells: matrix.cells,
       ctx: { coverage: matrix.coverage, provisional: matrix.provisional },
@@ -434,15 +523,18 @@ function SnapshotBenchmark({ id }: { id: string }): JSX.Element {
     const { coverage, provisional } = snapshotCellContext(snapshot)
     return {
       title: `Snapshot · ${snapshot.name}`,
+      live: false,
+      basis: `snapshot "${snapshot.name}", frozen data from ${snapshot.dataRange.from} to ${snapshot.dataRange.to}`,
       coverageLine: basedOn(snapshot.coverage.pairingTournamentsWithData, snapshot.coverage.tournaments),
       cells: snapshot.matchupCells,
       ctx: { coverage, provisional },
-      // The field side is frozen; an id the snapshot never saw is one of my own decks, named from my catalog.
+      // The field side is frozen. An id the snapshot never saw (one of my own decks, or an opponent) is named from my
+      // catalog and marked, so the live fallback is visible as such.
       labelOf: archetypeId => {
         const saved = frozen.get(archetypeId)
         if (saved) return saved
         const a = getArchetype(archetypeId)
-        return { name: a?.name ?? archetypeId, icons: a?.icons ?? [] }
+        return { name: a?.name ?? archetypeId, icons: a?.icons ?? [], notInSnapshot: true }
       },
     }
   }, [snapshot, getArchetype])

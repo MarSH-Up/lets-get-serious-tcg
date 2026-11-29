@@ -36,8 +36,14 @@ export interface Benchmark {
   archetypeId: string
   rows: BenchmarkRow[]
   mine: MatchRecord
-  /** Series left out, by reason: no version id, a version of another archetype, a version with no archetype, no opponent archetype. */
+  /**
+   * Finalized series left out, by reason: no version id, a version of another archetype, a version with no
+   * archetype (or no longer on this device), no opponent archetype. Not-finalized series are never counted here
+   * (the record reports them) and the format filter applies before counting.
+   */
   excluded: { unknownVersion: number; otherArchetype: number; unmappedVersion: number; opponentUnclassified: number }
+  /** Of `excluded.unmappedVersion`, those whose version row does not exist on this device (deleted, or not synced yet). */
+  missingVersion: number
 }
 
 function versionOf(s: MatchSeries): string | undefined {
@@ -71,29 +77,35 @@ export function benchmark(
   f: BenchmarkFilter,
 ): Benchmark {
   const excluded = { unknownVersion: 0, otherArchetype: 0, unmappedVersion: 0, opponentUnclassified: 0 }
+  let missingVersion = 0
   const versionsById = new Map(versions.map(v => [v.id, v]))
   const kept: MatchSeries[] = []
 
   for (const s of series) {
+    if (f.format !== undefined && s.isBO3 !== (f.format === 'bo3')) continue
+    // Only finalized series are matches; the others reach the record through `kept` or stay out of every count.
+    const count = (key: keyof Benchmark['excluded']) => {
+      if (s.finalized) excluded[key] += 1
+    }
     const versionId = versionOf(s)
     if (versionId === undefined) {
-      excluded.unknownVersion += 1
+      count('unknownVersion')
       continue
     }
     const version = versionsById.get(versionId)
     const archetypeId = version ? effectiveArchetypeId(version, decks) : null
     if (archetypeId === null) {
-      excluded.unmappedVersion += 1
+      count('unmappedVersion')
+      if (!version && s.finalized) missingVersion += 1
       continue
     }
     if (archetypeId !== f.archetypeId) {
-      excluded.otherArchetype += 1
+      count('otherArchetype')
       continue
     }
     if (f.versionId !== undefined && versionId !== f.versionId) continue
-    if (f.format !== undefined && s.isBO3 !== (f.format === 'bo3')) continue
     if (s.context.opponentArchetypeId === undefined) {
-      excluded.opponentUnclassified += 1
+      count('opponentUnclassified')
       continue
     }
     kept.push(s)
@@ -112,5 +124,19 @@ export function benchmark(
     (x, y) => y.mine.n - x.mine.n || y.global.sampleSize - x.global.sampleSize || compareIds(x.opponentId, y.opponentId),
   )
 
-  return { archetypeId: f.archetypeId, rows, mine: matchRecord(kept), excluded }
+  return { archetypeId: f.archetypeId, rows, mine: matchRecord(kept), excluded, missingVersion }
+}
+
+/** Finalized series per effective archetype (any opponent, any format), in first-seen order. Used to pick a default. */
+export function playedCounts(series: MatchSeries[], decks: Deck[], versions: DeckVersion[]): Map<string, number> {
+  const versionsById = new Map(versions.map(v => [v.id, v]))
+  const counts = new Map<string, number>()
+  for (const s of series) {
+    if (!s.finalized) continue
+    const versionId = versionOf(s)
+    const version = versionId === undefined ? undefined : versionsById.get(versionId)
+    const archetypeId = version ? effectiveArchetypeId(version, decks) : null
+    if (archetypeId !== null) counts.set(archetypeId, (counts.get(archetypeId) ?? 0) + 1)
+  }
+  return counts
 }

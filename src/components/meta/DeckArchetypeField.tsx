@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 import { findByExactName } from '@/meta/archetypeSync'
 import type { Archetype, Deck, DeckVersion } from '@/types'
 
-const ACTION = 'inline-flex min-h-10 items-center rounded-lg px-2 text-sm font-medium underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+const ACTION = 'inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg px-2 text-sm font-medium underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 const MAX_ROWS = 100
 
 function ArchetypePicker(props: {
@@ -86,9 +86,9 @@ type Props = { kind: 'deck'; deck: Deck } | { kind: 'version'; version: DeckVers
  * always an explicit tap: a name match is only suggested, never written.
  */
 export function DeckArchetypeField(props: Props): JSX.Element {
-  const { archetypes, getArchetype } = useArchetypes()
+  const { archetypes, getArchetype, loading } = useArchetypes()
   const [open, setOpen] = useState(false)
-  const nameOf = (id: string | undefined): string => (id === undefined ? '' : (getArchetype(id)?.name ?? id))
+  const nameOf = (id: string | undefined): string => (id === undefined ? '' : (getArchetype(id)?.name ?? (loading ? id : `Unknown archetype (${id})`)))
 
   if (props.kind === 'deck') {
     const { deck } = props

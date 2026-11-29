@@ -3,7 +3,7 @@ import { sampleSnapshot } from '@/meta/__fixtures__/snapshot'
 import { snapshotCellContext } from '@/meta/matrix'
 import type { Deck, DeckVersion, MatchResult, SeriesRow } from '@/types'
 import type { MatchSeries } from '@/utils/series'
-import { benchmark, effectiveArchetypeId } from './benchmark'
+import { benchmark, effectiveArchetypeId, playedCounts } from './benchmark'
 
 const CREATED = '2026-08-01T00:00:00.000Z'
 
@@ -177,5 +177,59 @@ describe('benchmark', () => {
     const b = run([series({ id: 'a', versionId: 'gone', opponent: 'gardevoir-ex' })], { archetypeId: 'dragapult-ex' })
     expect(b.excluded.unmappedVersion).toBe(1)
     expect(b.mine.n).toBe(0)
+  })
+
+  it('abandoned series are not counted as exclusions', () => {
+    const all = [
+      series({ id: 'a', opponent: 'gardevoir-ex', status: 'not_finalized' }),
+      series({ id: 'b', versionId: 'v3', opponent: 'gardevoir-ex', status: 'not_finalized' }),
+      series({ id: 'c', versionId: 'v2', opponent: 'gardevoir-ex', status: 'not_finalized' }),
+      series({ id: 'd', versionId: 'v1', status: 'not_finalized' }),
+      series({ id: 'e', versionId: 'v1', opponent: 'gardevoir-ex', status: 'not_finalized' }),
+    ]
+    const b = run(all, { archetypeId: 'dragapult-ex' })
+    expect(b.excluded).toEqual({ unknownVersion: 0, otherArchetype: 0, unmappedVersion: 0, opponentUnclassified: 0 })
+    // A kept abandoned series is still reported by the record, as before.
+    expect(b.mine.notFinalized).toBe(1)
+  })
+
+  it('exclusion counts follow the format filter', () => {
+    const all = [
+      series({ id: 'a', versionId: 'v3', opponent: 'gardevoir-ex', bestOf: 1 }),
+      series({ id: 'b', opponent: 'gardevoir-ex', bestOf: 1 }),
+      series({ id: 'c', versionId: 'v2', opponent: 'gardevoir-ex', bestOf: 1 }),
+      series({ id: 'd', versionId: 'v1', bestOf: 1 }),
+      series({ id: 'e', versionId: 'v3', opponent: 'gardevoir-ex', bestOf: 3 }),
+    ]
+    expect(run(all, { archetypeId: 'dragapult-ex' }).excluded).toEqual({
+      unknownVersion: 1, otherArchetype: 1, unmappedVersion: 2, opponentUnclassified: 1,
+    })
+    expect(run(all, { archetypeId: 'dragapult-ex', format: 'bo3' }).excluded).toEqual({
+      unknownVersion: 0, otherArchetype: 0, unmappedVersion: 1, opponentUnclassified: 0,
+    })
+  })
+
+  it('a version that no longer exists is counted apart inside unmappedVersion', () => {
+    const all = [
+      series({ id: 'a', versionId: 'gone', opponent: 'gardevoir-ex' }),
+      series({ id: 'b', versionId: 'v3', opponent: 'gardevoir-ex' }),
+    ]
+    const b = run(all, { archetypeId: 'dragapult-ex' })
+    expect(b.excluded.unmappedVersion).toBe(2)
+    expect(b.missingVersion).toBe(1)
+  })
+})
+
+describe('playedCounts', () => {
+  it('counts finalized series per effective archetype, ignoring the opponent', () => {
+    const all = [
+      series({ id: 'a', versionId: 'v1', opponent: 'gardevoir-ex' }),
+      series({ id: 'b', versionId: 'v1' }),
+      series({ id: 'c', versionId: 'v1', opponent: 'gardevoir-ex', status: 'not_finalized' }),
+      series({ id: 'd', versionId: 'v2', opponent: 'gardevoir-ex' }),
+      series({ id: 'e', versionId: 'v3' }),
+      series({ id: 'f' }),
+    ]
+    expect([...playedCounts(all, DECKS, VERSIONS)]).toEqual([['dragapult-ex', 2], ['gardevoir-ex', 1]])
   })
 })

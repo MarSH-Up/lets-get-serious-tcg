@@ -48,4 +48,12 @@ describe('deckArchetypeRepo', () => {
     expect('archetypeId' in (restored ?? {})).toBe(false)
     expect((await db.decks.get('d1'))?.archetypeId).toBe('dragapult-ex')
   })
+
+  it('a deck or version that is not there throws, never a silent no-op', async () => {
+    await expect(setDeckArchetype('ghost', 'dragapult-ex')).rejects.toThrow()
+    await expect(setDeckArchetype('ghost', null)).rejects.toThrow()
+    await expect(setVersionArchetype('ghost', 'dragapult-ex')).rejects.toThrow()
+    await expect(setVersionArchetype('ghost', null)).rejects.toThrow()
+    expect(await db.decks.get('ghost')).toBeUndefined()
+  })
 })

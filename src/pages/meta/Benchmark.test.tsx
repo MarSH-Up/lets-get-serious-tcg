@@ -8,6 +8,7 @@ import { metaDb } from '@/meta/db'
 import { ensurePeriodSeed } from '@/meta/periods'
 import { NOW, held, pairing, playTournament, seedArchetypeMappings, tenStandings } from '@/meta/__fixtures__/metaRows'
 import { sampleSnapshot } from '@/meta/__fixtures__/snapshot'
+import { DEFAULT_FILTERS, FILTERS_STORAGE_KEY } from '@/meta/filters'
 import type { Deck, DeckVersion, MatchLog, MatchResult, SeriesRow } from '@/types'
 import { Benchmark } from './Benchmark'
 
@@ -102,6 +103,11 @@ async function seedPersonal(): Promise<void> {
   await play('m8', 'vz1', null, ['win'])
 }
 
+/** A match of a deck version that is not on this device (deleted, or not synced yet). */
+async function playMissingVersion(): Promise<void> {
+  await play('m10', 'gone-version', 'ext-gamma', ['win'])
+}
+
 /** Text as read aloud: the sprite initials are aria-hidden. */
 function spoken(el: HTMLElement): string {
   const copy = el.cloneNode(true) as HTMLElement
@@ -154,14 +160,18 @@ describe('Benchmark (mobile)', () => {
     const gamma = await rowOf('Gamma Toolbox')
     expect(gamma.textContent).toContain('You: 67% · 2-1-0 · n = 3')
     expect(gamma.textContent).toContain('Field: 60% · 3-1-1 · n = 5')
-    expect(gamma.textContent).toContain('Difference: +7 points (descriptive)')
-    expect(gamma.textContent).toContain('Small sample')
-    expect(within(gamma).getByRole('link', { name: 'Gamma Toolbox' }).getAttribute('href')).toBe('/meta/archetypes/ext-gamma')
+    expect(gamma.textContent).toContain('Small sample, no difference shown')
+    expect(gamma.textContent).not.toContain('points')
+    const link = within(gamma).getByRole('link', { name: 'Gamma Toolbox' })
+    expect(link.getAttribute('href')).toBe('/meta/archetypes/ext-gamma')
+    // Visibly a link on touch: underlined at rest, not only on hover.
+    expect(link.className.split(/\s+/)).toContain('underline')
 
     const alpha = await rowOf('Alpha Control')
     expect(alpha.textContent).toContain('You: 0% · 0-1-0 · n = 1')
     expect(alpha.textContent).toContain('Field: 100% · 1-0-0 · n = 1')
-    expect(alpha.textContent).toContain('Difference: -100 points (descriptive)')
+    expect(alpha.textContent).toContain('Small sample, no difference shown')
+    expect(alpha.textContent).not.toContain('-100')
 
     // Mirror: my side has no match, the field shows matches only, never a difference.
     const mirror = await rowOf('Zeta Box')
@@ -177,12 +187,14 @@ describe('Benchmark (mobile)', () => {
   it('footer counts every excluded series in words and states both definitions', async () => {
     await seedField()
     await seedPersonal()
+    await playMissingVersion()
     renderBenchmark(ZETA)
     await screen.findByRole('heading', { level: 3, name: 'Gamma Toolbox' })
     const footer = screen.getByRole('contentinfo')
     // m5 (version of another archetype) and m6 (deck without archetype), m7 (no version), m8 (no opponent archetype).
     expect(footer.textContent).toContain('1 match without a deck version')
     expect(footer.textContent).toContain('1 match of a deck version with no competitive archetype')
+    expect(footer.textContent).toContain('1 match of a deck version that no longer exists on this device')
     expect(footer.textContent).toContain('1 match of another competitive archetype')
     expect(footer.textContent).toContain('1 match without an opponent archetype')
     expect(footer.textContent).toContain('Your matches use match win rate W/(W+L+T); the field uses the valid pairing record')
@@ -222,13 +234,14 @@ describe('Benchmark (mobile)', () => {
     renderBenchmark()
     const picker = await screen.findByRole('group', { name: 'My deck' })
     expect(within(picker).getAllByRole('button').map(spoken)).toEqual(['Gamma Toolbox', 'Zeta Box'])
-    // The first one, by name, is picked until a choice is made.
-    expect(within(picker).getByRole('button', { name: 'Gamma Toolbox' }).getAttribute('aria-pressed')).toBe('true')
+    // Zeta Box has the most finalized matches, so it is picked until a choice is made.
+    expect(within(picker).getByRole('button', { name: 'Zeta Box' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(within(picker).getByRole('button', { name: 'Gamma Toolbox' }))
+    expect(screen.getByTestId('where').textContent).toContain('archetype=ext-gamma')
     fireEvent.click(within(picker).getByRole('button', { name: 'Zeta Box' }))
     expect(screen.getByTestId('where').textContent).toContain('archetype=ext-zeta')
     expect((await rowOf('Gamma Toolbox')).textContent).toContain('n = 3')
     fireEvent.click(within(picker).getByRole('button', { name: 'Gamma Toolbox' }))
-    expect(screen.getByTestId('where').textContent).toContain('archetype=ext-gamma')
     // Gamma Toolbox is played only by version v2, which has one alpha win.
     expect((await rowOf('Alpha Control')).textContent).toContain('You: 100% · 1-0-0 · n = 1')
   })
@@ -246,7 +259,7 @@ describe('Benchmark (mobile)', () => {
     const gardevoir = await rowOf('Gardevoir ex')
     expect(gardevoir.textContent).toContain('You: 50% · 1-1-0 · n = 2')
     expect(gardevoir.textContent).toContain('Field: 60% · 12-6-2 · n = 20')
-    expect(gardevoir.textContent).toContain('Difference: -10 points (descriptive)')
+    expect(gardevoir.textContent).toContain('Small sample, no difference shown')
     expect((await rowOf('Charizard ex')).textContent).toContain('Field: 50% · 4-4-0 · n = 8')
     expect((await rowOf('Dragapult ex')).textContent).toContain('Field mirror · 4 matches')
     expect(screen.getByText('Based on 3 of 4 matching tournaments')).toBeTruthy()
@@ -279,9 +292,155 @@ describe('Benchmark (desktop)', () => {
     const rows = within(table).getAllByRole('row').slice(1)
     const cells = (row: HTMLElement) => within(row).getAllByRole('cell').map(c => c.textContent)
     expect(rows.map(r => spoken(within(r).getByRole('rowheader')))).toEqual(['Gamma Toolbox', 'Alpha Control', 'Zeta Box'])
-    expect(cells(rows[0])).toEqual(['67%', '2-1-0', '3Small sample', '60%', '3-1-1', '5Small sample', '+7 points (descriptive)'])
+    expect(cells(rows[0])).toEqual(['67%', '2-1-0', '3Small sample', '60%', '3-1-1', '5Small sample', 'Small sample, no difference shown'])
     expect(cells(rows[2])).toEqual(['No data', '', '0', 'Field mirror · 4 matches' + 'Small sample', ''])
     expect(screen.getByRole('contentinfo').textContent).toContain('the field uses the valid pairing record')
     expect(screen.queryByRole('heading', { level: 3 })).toBeNull()
+  })
+})
+
+describe('Benchmark basis, way out and defaults', () => {
+  const BASIS = 'Your matches: every finalized match of these versions, any date. The field: '
+
+  it('states the comparison basis with the real filter summary', async () => {
+    await seedField()
+    await seedPersonal()
+    renderBenchmark(ZETA)
+    const note = await screen.findByTestId('comparison-basis')
+    expect(note.textContent).toBe(`${BASIS}Play · Last 30 days · ≥64 players. BO1/BO3 applies to your matches only.`)
+  })
+
+  it('names every active filter, including status, period, organizer and country', async () => {
+    localStorage.setItem(
+      FILTERS_STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_FILTERS, statuses: ['live', 'completed'], period: 'any', organizerId: '7', country: 'FR' }),
+    )
+    await seedField()
+    await seedPersonal()
+    renderBenchmark(ZETA)
+    const note = await screen.findByTestId('comparison-basis')
+    expect(note.textContent).toContain('Play · Last 30 days · ≥64 players · Status: Live / Completed · Any period · Organizer 7 · Country FR. BO1/BO3')
+    expect(screen.getByRole('heading', { name: /^Current meta · .*Country FR$/ })).toBeTruthy()
+  })
+
+  it('a snapshot names itself and its frozen date range as the field', async () => {
+    await db.metaSnapshots.put(sampleSnapshot())
+    await db.decks.add(deck('d1', 'My Drag', 'dragapult-ex'))
+    await db.deckVersions.add(version('v1', 'd1', 'v1'))
+    renderBenchmark('/meta/benchmark?snapshot=snap-1')
+    const note = await screen.findByTestId('comparison-basis')
+    expect(note.textContent).toBe(`${BASIS}snapshot "Sample snapshot", frozen data from 2026-10-30 to 2026-11-29. BO1/BO3 applies to your matches only.`)
+  })
+
+  it('live mode links to Meta to change the filters; a snapshot does not', async () => {
+    await seedField()
+    await seedPersonal()
+    renderBenchmark(ZETA)
+    const change = await screen.findByRole('link', { name: 'Change meta filters' })
+    expect(change.getAttribute('href')).toBe('/meta')
+    expect(change.className).toMatch(/min-h-10/)
+    cleanup()
+
+    await db.metaSnapshots.put(sampleSnapshot())
+    renderBenchmark('/meta/benchmark?snapshot=snap-1')
+    await screen.findByTestId('comparison-basis')
+    expect(screen.queryByRole('link', { name: 'Change meta filters' })).toBeNull()
+  })
+
+  it('zero data shows where to download it and never starts a download', async () => {
+    await seedPersonal()
+    renderBenchmark(ZETA)
+    const notice = await screen.findByTestId('field-data-notice')
+    expect(within(notice).getByRole('link', { name: 'Tournaments' }).getAttribute('href')).toBe('/meta/tournaments')
+    expect(within(notice).getByRole('link', { name: 'Meta' }).getAttribute('href')).toBe('/meta')
+    expect(notice.textContent).toContain('There is no matchup data yet for these filters')
+    expect(screen.getByText('The field has no matches for Zeta Box with these filters')).toBeTruthy()
+    expect(screen.getByText('Based on 0 of 0 matching tournaments')).toBeTruthy()
+  })
+
+  it('an archetype with no field data says so in one line above the rows', async () => {
+    await seedField()
+    await db.archetypes.put({ id: 'ext-omega', name: 'Omega Rush', icons: [], source: 'custom', updatedAt: CREATED })
+    await db.decks.add(deck('d9', 'Omega deck', 'ext-omega'))
+    await db.deckVersions.add(version('vo', 'd9', 'v1'))
+    await play('mo', 'vo', 'ext-zeta', ['win'])
+    renderBenchmark('/meta/benchmark?archetype=ext-omega')
+    expect(await screen.findByText('The field has no matches for Omega Rush with these filters')).toBeTruthy()
+    expect((await rowOf('Zeta Box')).textContent).toContain('Field: No data')
+    // The field does have data, so there is no download notice.
+    expect(screen.queryByTestId('field-data-notice')).toBeNull()
+  })
+
+  it('opens on the mapped archetype with the most finalized matches, ties by name', async () => {
+    await seedField()
+    await seedPersonal()
+    await db.decks.add(deck('d3', 'Alpha deck', 'ext-alpha'))
+    await db.deckVersions.add(version('va', 'd3', 'v1'))
+    renderBenchmark()
+    const picker = await screen.findByRole('group', { name: 'My deck' })
+    expect(within(picker).getByRole('button', { name: 'Zeta Box' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(picker).getByRole('button', { name: 'Alpha Control' }).getAttribute('aria-pressed')).toBe('false')
+    cleanup()
+
+    await Promise.all([db.series.clear(), db.matchLogs.clear()])
+    renderBenchmark()
+    const tied = await screen.findByRole('group', { name: 'My deck' })
+    expect(within(tied).getByRole('button', { name: 'Alpha Control' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('the My deck chips wrap instead of scrolling sideways', async () => {
+    await seedField()
+    await seedPersonal()
+    renderBenchmark(ZETA)
+    const picker = await screen.findByRole('group', { name: 'My deck' })
+    expect(picker.className).toMatch(/flex-wrap/)
+    expect(picker.className).not.toMatch(/overflow-x-auto/)
+  })
+
+  it('shows a difference in points only when both sides are 10 matches or more', async () => {
+    await db.metaSnapshots.put(sampleSnapshot())
+    await db.decks.add(deck('d1', 'My Drag', 'dragapult-ex'))
+    await db.deckVersions.add(version('v1', 'd1', 'v1'))
+    for (let i = 0; i < 10; i += 1) await play(`m${i}`, 'v1', 'gardevoir-ex', [i < 7 ? 'win' : 'loss'])
+    await play('c1', 'v1', 'charizard-ex', ['win'])
+    renderBenchmark('/meta/benchmark?snapshot=snap-1')
+    const gardevoir = await rowOf('Gardevoir ex')
+    expect(gardevoir.textContent).toContain('You: 70% · 7-3-0 · n = 10')
+    expect(gardevoir.textContent).toContain('Field: 60% · 12-6-2 · n = 20')
+    expect(gardevoir.textContent).toContain('Difference: +10 points (descriptive)')
+    expect(gardevoir.textContent).not.toContain('Small sample')
+    // One match against a field cell of 8: both small, no headline number.
+    const charizard = await rowOf('Charizard ex')
+    expect(charizard.textContent).toContain('Small sample, no difference shown')
+    expect(charizard.textContent).not.toContain('points')
+  })
+
+  it('snapshot mode takes every figure and label it knows from the snapshot, whatever the catalog says now', async () => {
+    await db.metaSnapshots.put(sampleSnapshot())
+    // The live catalog was renamed after the snapshot was saved; the live meta says something else entirely.
+    await db.archetypes.bulkPut([
+      { id: 'dragapult-ex', name: 'Renamed Dragapult', icons: ['x'], source: 'custom', updatedAt: CREATED },
+      { id: 'gardevoir-ex', name: 'Renamed Gardevoir', icons: ['x'], source: 'custom', updatedAt: CREATED },
+      { id: 'ext-zeta', name: 'Zeta Box', icons: [], source: 'limitless', updatedAt: CREATED },
+    ])
+    await seedField()
+    await db.decks.add(deck('d1', 'My Drag', 'dragapult-ex'))
+    await db.deckVersions.add(version('v1', 'd1', 'v1'))
+    await play('m1', 'v1', 'gardevoir-ex', ['win'])
+    await play('m2', 'v1', 'ext-zeta', ['win'])
+    renderBenchmark('/meta/benchmark?snapshot=snap-1')
+
+    const gardevoir = await rowOf('Gardevoir ex')
+    expect(gardevoir.textContent).toContain('Field: 60% · 12-6-2 · n = 20')
+    expect(screen.queryByText(/Renamed/)).toBeNull()
+    const picker = screen.getByRole('group', { name: 'My deck' })
+    expect(spoken(within(picker).getByRole('button'))).toBe('Dragapult ex')
+    expect(screen.getByText('Based on 3 of 4 matching tournaments')).toBeTruthy()
+
+    // An id the snapshot never saw: the catalog name, marked as not frozen.
+    const zeta = await rowOf('Zeta Box (not in this snapshot)')
+    expect(zeta.textContent).toContain('Field: No data')
+    const mark = within(zeta).getByText('(not in this snapshot)')
+    expect(mark.className).toMatch(/text-muted-foreground/)
   })
 })
