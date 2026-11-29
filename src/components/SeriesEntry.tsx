@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import type { MatchSeries } from '@/utils/series'
-import type { MatchLog, MatchResult } from '@/types'
+import type { MatchSeries, Suspicion } from '@/utils/series'
+import type { MatchLog, MatchResult, SeriesEnd } from '@/types'
 
 const T = {
   bg2: '#EFEBE3',
@@ -25,6 +25,29 @@ function resultLetter(r: MatchResult) {
   if (r === 'win') return 'W'
   if (r === 'loss') return 'L'
   return 'T'
+}
+
+const END_TAGS: Partial<Record<SeriesEnd, string>> = {
+  time: 'Time',
+  concession: 'Concession',
+  administrative: 'Admin',
+  intentional_draw: 'ID',
+}
+
+const SUSPICION_REASONS: Record<Suspicion, string> = {
+  bo3_undecided: 'Best of 3 without a winner',
+  game_number_gap: 'A game number is missing',
+  game_number_duplicate: 'Two games share a number',
+  mixed_context: 'Games disagree on session, opponent or deck version',
+  row_games_mismatch: 'The games do not match the match record',
+}
+
+function Chip({ children, color, title }: { children: string; color: string; title?: string }) {
+  return (
+    <span title={title} style={{ color, border: `1px solid ${color}55`, borderRadius: 999, padding: '0 6px', whiteSpace: 'nowrap' }}>
+      {children}
+    </span>
+  )
 }
 
 function GameLine({ game, index, onEdit }: { game: MatchLog; index: number; onEdit: () => void }) {
@@ -63,22 +86,28 @@ export function SeriesEntry({
   series,
   onEditGame,
   onDeleteSeries,
+  onCorrect,
   compact = false,
 }: {
   series: MatchSeries
   onEditGame: (gameId: string) => void
   onDeleteSeries: () => void
+  /** Opens the manual correction; offered only for suspicious legacy matches. */
+  onCorrect?: () => void
   compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const color = resultColor(series.result)
   const multiGame = series.games.length > 1
+  const noGames = series.games.length === 0
   const lead = series.lead
+  const endTag = series.end ? END_TAGS[series.end] : undefined
+  const canCorrect = onCorrect !== undefined && series.status === 'legacy_assumed_finalized' && !noGames
   const time = new Date(series.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
   function primaryAction() {
-    if (multiGame) setOpen(o => !o)
+    if (multiGame || noGames) setOpen(o => !o)
     else if (lead) onEditGame(lead.id)
   }
 
@@ -88,7 +117,7 @@ export function SeriesEntry({
         onClick={primaryAction}
         onMouseEnter={e => (e.currentTarget.style.background = '#FAF8F3')}
         onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
-        title={multiGame ? 'Show the games of this match' : 'Open this log'}
+        title={multiGame || noGames ? 'Show this match' : 'Open this log'}
         style={{
           display: 'flex', alignItems: 'center', gap: compact ? 12 : 16,
           padding: compact ? '12px 16px' : '14px 20px',
@@ -119,6 +148,12 @@ export function SeriesEntry({
             {series.context.roundNumber != null && <span>R{String(series.context.roundNumber).padStart(2, '0')}</span>}
             <span>{series.context.myDeck}{series.context.myDeckVersion ? ` ${series.context.myDeckVersion}` : ''}</span>
             {!multiGame && lead && <span>{lead.firstOrSecond === 'first' ? '1ST' : '2ND'} · SETUP {lead.setupQuality}</span>}
+            {endTag && <Chip color={T.ink2}>{endTag}</Chip>}
+            {series.status === 'not_finalized' && <Chip color={T.tie}>Not finalized</Chip>}
+            {series.status === 'legacy_assumed_finalized' && <Chip color={T.ink4}>Legacy · assumed finished</Chip>}
+            {series.suspicious.length > 0 && (
+              <Chip color={T.loss} title={series.suspicious.map(k => SUSPICION_REASONS[k]).join('. ')}>Check this match</Chip>
+            )}
           </div>
         </div>
 
@@ -130,6 +165,15 @@ export function SeriesEntry({
             {series.wins}–{series.losses}{series.ties > 0 ? `–${series.ties}` : ''}
           </span>
         )}
+        {canCorrect && series.suspicious.length > 0 && (
+          <button
+            type="button"
+            onClick={e => { e.stopPropagation(); onCorrect?.() }}
+            style={{ fontSize: 12, fontWeight: 600, color: T.loss, background: 'none', border: `1px solid ${T.loss}55`, borderRadius: 8, padding: '3px 10px', cursor: 'pointer', flexShrink: 0 }}
+          >
+            Fix
+          </button>
+        )}
         {series.isBO3 && (
           <span style={{ fontFamily: T.mono, fontSize: 10, color: T.ink4, flexShrink: 0 }}>BO3</span>
         )}
@@ -138,7 +182,7 @@ export function SeriesEntry({
           color: T.ink3, flexShrink: 0, fontSize: 11, fontFamily: T.mono,
           display: 'flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap',
         }}>
-          {multiGame ? `${series.games.length} games ${open ? '▾' : '▸'}` : 'open →'}
+          {multiGame ? `${series.games.length} games ${open ? '▾' : '▸'}` : noGames ? `no games ${open ? '▾' : '▸'}` : 'open →'}
         </span>
       </div>
 
@@ -150,7 +194,7 @@ export function SeriesEntry({
           <div style={{ padding: '8px 20px 10px 68px', borderTop: `1px solid ${T.hairline2}` }}>
             {confirming ? (
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12, fontSize: 12, color: T.loss }}>
-                Delete {series.games.length === 1 ? 'this log' : `all ${series.games.length} games`}?
+                Delete {noGames ? 'this match' : series.games.length === 1 ? 'this log' : `all ${series.games.length} games`}?
                 <button type="button" onClick={() => setConfirming(false)} style={{ fontSize: 12, color: T.ink3, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>Cancel</button>
                 <button type="button" onClick={onDeleteSeries} style={{ fontSize: 12, color: T.loss, background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600, padding: 0 }}>Delete</button>
               </span>

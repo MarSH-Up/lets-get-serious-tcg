@@ -1,12 +1,17 @@
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useLiveQuery } from 'dexie-react-hooks'
 import { toast } from 'sonner'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { useMatches } from '@/hooks/useMatches'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { SeriesEntry } from '@/components/SeriesEntry'
+import { SeriesCorrectionDialog, type LegacyFix } from '@/components/SeriesCorrectionDialog'
+import { Button } from '@/components/ui/button'
 import { groupIntoSeries, type MatchSeries } from '@/utils/series'
-import { UndoConflictError } from '@/db/seriesRepo'
+import { correctLegacySeries, SeriesValidationError, UndoConflictError, type Mutation } from '@/db/seriesRepo'
+import { db } from '@/db/database'
 
 // ── Design tokens ──────────────────────────────────────────────────────────────
 
@@ -35,15 +40,32 @@ function tally(series: MatchSeries[]) {
   }
 }
 
+function ActiveSessionsBanner({ count, onEndOthers }: { count: number; onEndOthers: () => void }) {
+  return (
+    <div
+      role="status"
+      className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm"
+    >
+      <span>{count} sessions are marked active. The most recent one stays active.</span>
+      <Button size="sm" variant="outline" onClick={onEndOthers}>End the other {count - 1}</Button>
+    </div>
+  )
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function MatchHistory() {
   const navigate = useNavigate()
   const isDesktop = useIsDesktop()
-  const { matches, loading, deleteSeries, undo } = useMatches()
+  const { matches, loading: matchesLoading, deleteSeries, undo } = useMatches()
+  const seriesRows = useLiveQuery(() => db.series.toArray(), [])
+  const sessions = useLiveQuery(() => db.sessions.toArray(), [])
+  const [correcting, setCorrecting] = useState<string | null>(null)
+  // Without the rows a verified series would briefly look like a legacy one.
+  const loading = matchesLoading || seriesRows === undefined
 
   // A BO3 counts once: the record is measured in matches, not games.
-  const allSeries = groupIntoSeries(matches)
+  const allSeries = groupIntoSeries(matches, seriesRows ?? [])
   const grouped = allSeries.reduce<Record<string, MatchSeries[]>>((acc, s) => {
     const key = s.context.sessionDate
     if (!acc[key]) acc[key] = []
@@ -57,22 +79,62 @@ export default function MatchHistory() {
   const wr = total > 0 ? Math.round((totalWins / total) * 100) : 0
   const gameCount = matches.length
 
-  async function handleDeleteSeries(series: MatchSeries) {
-    const mutation = await deleteSeries(series.seriesId)
-    const count = mutation.before.games.length
-    toast.success(count > 1 ? `Match deleted (${count} games)` : 'Log deleted', {
-      duration: 10000,
-      action: {
-        label: 'Undo',
-        onClick: () => {
-          undo(mutation).catch((error: unknown) => {
-            if (!(error instanceof UndoConflictError)) throw error
-            toast.error('This match changed since; undo is no longer possible')
-          })
-        },
-      },
+  // After a sync two devices can both have an active session: the newest wins.
+  const activeSessions = (sessions ?? [])
+    .filter(s => s.isActive)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const otherActive = activeSessions.slice(1)
+  const banner = otherActive.length > 0
+    ? <ActiveSessionsBanner count={activeSessions.length} onEndOthers={endOtherSessions} />
+    : null
+
+  function endOtherSessions() {
+    db.sessions
+      .bulkUpdate(otherActive.map(s => ({ key: s.id, changes: { isActive: false } })))
+      .catch(() => toast.error('Could not end the other sessions'))
+  }
+
+  function undoMutation(mutation: Mutation) {
+    undo(mutation).catch((error: unknown) => {
+      toast.error(error instanceof UndoConflictError ? error.message : 'Could not undo that change')
     })
   }
+
+  async function handleDeleteSeries(series: MatchSeries) {
+    try {
+      const mutation = await deleteSeries(series.seriesId)
+      const count = mutation.before.games.length
+      toast.success(count > 1 ? `Match deleted (${count} games)` : 'Log deleted', {
+        duration: 10000,
+        action: { label: 'Undo', onClick: () => undoMutation(mutation) },
+      })
+    } catch {
+      toast.error('Could not delete the match')
+    }
+  }
+
+  /** Resolves to null on success, or to the reason to show in the dialog. */
+  async function handleCorrect(series: MatchSeries, fix: LegacyFix): Promise<string | null> {
+    try {
+      const mutation = await correctLegacySeries(series.seriesId, fix)
+      toast.success('Match corrected', {
+        duration: 10000,
+        action: { label: 'Undo', onClick: () => undoMutation(mutation) },
+      })
+      return null
+    } catch (error) {
+      return error instanceof SeriesValidationError ? error.message : 'Could not save the correction'
+    }
+  }
+
+  const correctingSeries = allSeries.find(s => s.seriesId === correcting) ?? null
+  const correctionDialog = (
+    <SeriesCorrectionDialog
+      series={correctingSeries}
+      onClose={() => setCorrecting(null)}
+      onConfirm={fix => (correctingSeries ? handleCorrect(correctingSeries, fix) : Promise.resolve(null))}
+    />
+  )
 
   // ── Desktop variant ──────────────────────────────────────────────────────────
   if (isDesktop) {
@@ -86,6 +148,7 @@ export default function MatchHistory() {
     if (!loading && total === 0) {
       return (
         <div style={{ padding: '24px 32px 60px', maxWidth: 1240 }}>
+          {banner}
           <div style={{ textAlign: 'center', padding: '64px 0', color: T.ink3 }}>
             <p style={{ fontSize: 16, marginBottom: 6, color: T.ink2 }}>No matches yet</p>
             <p style={{ fontSize: 14 }}>Start a session and log your first match</p>
@@ -106,6 +169,8 @@ export default function MatchHistory() {
             {total} matches · {gameCount} games · {dates.length} days
           </span>
         </div>
+
+        {banner && <div style={{ marginTop: 18 }}>{banner}</div>}
 
         {/* Summary stat strip */}
         {!loading && total > 0 && (
@@ -129,7 +194,7 @@ export default function MatchHistory() {
 
         {/* Loading skeletons */}
         {loading && (
-          <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div aria-label="Loading history" style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 8 }}>
             {[1, 2, 3, 4].map(n => (
               <div key={n} style={{ height: 52, borderRadius: 10, background: T.bg2 }} />
             ))}
@@ -169,6 +234,7 @@ export default function MatchHistory() {
                       series={s}
                       onEditGame={(gameId) => navigate(`/history/${gameId}/edit`)}
                       onDeleteSeries={() => handleDeleteSeries(s)}
+                      onCorrect={() => setCorrecting(s.seriesId)}
                     />
                   ))}
                 </div>
@@ -176,6 +242,7 @@ export default function MatchHistory() {
             })}
           </div>
         )}
+        {correctionDialog}
       </div>
     )
   }
@@ -196,6 +263,8 @@ export default function MatchHistory() {
           ← Back
         </button>
       </header>
+
+      {banner && <div className="px-4 py-3 border-b border-border">{banner}</div>}
 
       {/* Aggregate strip */}
       {total > 0 && (
@@ -223,7 +292,7 @@ export default function MatchHistory() {
 
       <ScrollArea className="flex-1">
         {loading && (
-          <div className="flex flex-col gap-2 p-4">
+          <div aria-label="Loading history" className="flex flex-col gap-2 p-4">
             {[1, 2, 3, 4].map(n => <Skeleton key={n} className="h-14 w-full rounded-lg" />)}
           </div>
         )}
@@ -265,6 +334,7 @@ export default function MatchHistory() {
                   compact
                   onEditGame={(gameId) => navigate(`/history/${gameId}/edit`)}
                   onDeleteSeries={() => handleDeleteSeries(s)}
+                  onCorrect={() => setCorrecting(s.seriesId)}
                 />
               ))}
             </div>
@@ -277,6 +347,7 @@ export default function MatchHistory() {
           </div>
         )}
       </ScrollArea>
+      {correctionDialog}
     </div>
   )
 }
