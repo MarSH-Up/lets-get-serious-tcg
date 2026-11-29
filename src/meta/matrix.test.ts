@@ -5,6 +5,7 @@ import { winRate } from '../utils/wilson'
 import { NOW, held, pairing, playTournament, standing } from './__fixtures__/metaRows'
 import { sampleSnapshot } from './__fixtures__/snapshot'
 import { archetypeOverall, buildMatrix, cellStat, findCell, snapshotCellContext } from './matrix'
+import { matrixExclusionsFromSnapshot } from './snapshotExclusions'
 import type { ArchetypeResolver, MetaAggregateMatchup, MetaPairing, MetaStanding, MetaTournament, PhaseFilter } from './types'
 
 const identity: ArchetypeResolver = (_provider, externalId) => externalId
@@ -165,10 +166,26 @@ describe('buildMatrix', () => {
     expect(findCell(swiss.cells, 'B', 'A').n).toBe(0)
     expect(swiss.exclusions.aggregatePhaseUnknown).toBe(10)
     expect(swiss.aggregateMatches).toBe(0)
+    expect(swiss.tournamentsWithData).toBe(0)
+    expect(swiss.coverage).toBe(0)
+    expect(swiss.provisional).toBe(true)
     expect(matrixOf([t], rows, { phase: 'top_cut' }).exclusions.aggregatePhaseUnknown).toBe(10)
     const all = matrixOf([t], rows)
     expect(all.exclusions.aggregatePhaseUnknown).toBe(0)
+    expect(all.tournamentsWithData).toBe(1)
     expect(findCell(all.cells, 'A', 'B').n).toBe(10)
+  })
+
+  it('aggregate rows without phase count each match once when both orientations are listed', () => {
+    const t = aggregateOnly(1)
+    const rows = { aggregateMatchups: [agg(t, 'A', 'B', 6, 3, 1), agg(t, 'B', 'A', 3, 6, 1)] }
+    const swiss = matrixOf([t], rows, { phase: 'swiss' })
+    expect(swiss.exclusions.aggregatePhaseUnknown).toBe(10)
+    expect(swiss.exclusions.aggregateDuplicate).toBe(10)
+    expect(swiss.cells).toEqual([])
+    const all = matrixOf([t], rows)
+    expect(all.aggregateMatches).toBe(10)
+    expect(all.exclusions.aggregateDuplicate).toBe(10)
   })
 
   it('pairings win over aggregates for the same tournament', () => {
@@ -278,7 +295,17 @@ describe('archetypeOverall', () => {
 describe('snapshotCellContext', () => {
   it('uses pairing coverage of the frozen snapshot; partial matchup coverage is provisional', () => {
     const s = sampleSnapshot()
-    expect(snapshotCellContext(s)).toEqual({ coverage: 0.75, provisional: true, exclusions: s.coverage.exclusions })
+    expect(snapshotCellContext(s)).toEqual({ coverage: 0.75, provisional: true, exclusions: matrixExclusionsFromSnapshot(s.coverage.exclusions) })
+  })
+
+  it('frozen cells carry exclusions in the live matrix shape', () => {
+    const live = matrixOf([T1], { standings: PILOTS, pairings: [pairing(T1, 1, 1, 2, 'player1Win')] })
+    const frozen = snapshotCellContext(sampleSnapshot())
+    expect(Object.keys(frozen.exclusions).sort()).toEqual(Object.keys(live.exclusions).sort())
+    expect(frozen.exclusions).toMatchObject({ bye: 2, doubleLoss: 1, unclassified: 3, aggregatePhaseUnknown: 0 })
+    expect(frozen.exclusions).not.toHaveProperty(['share.unclassified'])
+    const cell = cellStat(findCell(sampleSnapshot().matchupCells, 'dragapult-ex', 'gardevoir-ex'), frozen)
+    expect(cell.aggregate.exclusions).toEqual(frozen.exclusions)
   })
 
   it('full matchup coverage keeps the saved provisional flag', () => {

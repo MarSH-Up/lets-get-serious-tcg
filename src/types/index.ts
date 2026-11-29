@@ -361,6 +361,14 @@ export interface SnapshotCoverage {
   pairingTournamentsWithData: number
   totalPairings: number
   validPairings: number
+  /** Matches that came from aggregate matchup rows; absent in snapshots saved before this field. */
+  aggregateMatches?: number
+  /**
+   * Prefixed keys, read through src/meta/snapshotExclusions.ts: pairing.multideck, pairing.phaseFiltered,
+   * pairing.bye, pairing.doubleLoss, pairing.unknownOutcome, pairing.unclassified, aggregate.mirror,
+   * aggregate.unmapped, aggregate.duplicate, aggregate.phaseUnknown, share.unclassified, share.multideck.
+   * Older snapshots may lack a key; read it as 0.
+   */
   exclusions: Record<string, number>
   provisional: boolean
 }
@@ -382,5 +390,6 @@ export interface MetaSnapshot {
   matchupCells: MatchupCell[]
   /** Sorted by provider, externalId. */
   frozenMappings: FrozenMapping[]
+  /** All four are YYYY-MM-DD UTC days: the filter window and the first and last event in `sources`. */
   dataRange: { from: string; to: string; firstEvent: string | null; lastEvent: string | null }
 }

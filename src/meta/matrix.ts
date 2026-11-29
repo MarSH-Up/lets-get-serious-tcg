@@ -1,6 +1,7 @@
 import type { MatchupCell, MetaSnapshot } from '../types'
 import { winRate, type WinRateEstimate } from '../utils/wilson'
 import { playerArchetypeIndex, validPairingRecord, type Aggregate, type PairingRecordResult } from './metaStats'
+import { matrixExclusionsFromSnapshot } from './snapshotExclusions'
 import { tournamentStatus } from './status'
 import type {
   ArchetypeResolver,
@@ -24,7 +25,10 @@ export interface MatchupMatrix {
   /** n > 0 only; both orientations for non-mirrors, mirrors once. */
   cells: MatchupCell[]
   tournaments: number
-  /** Granularity has individualPairings or aggregateMatchupCounts. */
+  /**
+   * Granularity has individualPairings, or aggregateMatchupCounts when phase is 'all' (aggregate rows
+   * carry no phase, so under a phase filter an aggregate-only tournament has no usable data).
+   */
   tournamentsWithData: number
   /** tournamentsWithData / tournaments; null when tournaments = 0. */
   coverage: number | null
@@ -123,34 +127,35 @@ interface AggregateTally {
 }
 
 /**
- * Aggregate rows of one tournament. Unmapped and mirror rows are excluded and counted (dataset
- * mirror semantics are unknown). When both orientations of a pair are present, only the row whose
- * resolved a < b counts.
+ * Aggregate rows of one tournament. When both orientations of a pair are present, only the row whose
+ * resolved a < b counts and the other is a duplicate. With `phaseKnown` false (a phase filter is on and
+ * rows carry no phase) every other row goes to phaseUnknown, so each match is counted once. Otherwise
+ * unmapped and mirror rows are excluded and counted (dataset mirror semantics are unknown).
  */
-function addAggregates(counter: CellCounter, rows: MetaAggregateMatchup[], resolve: ArchetypeResolver, tally: AggregateTally): void {
-  const resolved: { a: string; b: string; counts: Counts; total: number }[] = []
-  for (const row of rows) {
-    const total = row.wins + row.losses + row.ties
-    const a = resolve(row.a.provider, row.a.externalId)
-    const b = resolve(row.b.provider, row.b.externalId)
-    if (a === null || b === null) {
-      tally.unmapped += total
-      continue
+function addAggregates(
+  counter: CellCounter,
+  rows: MetaAggregateMatchup[],
+  resolve: ArchetypeResolver,
+  tally: AggregateTally,
+  phaseKnown: boolean,
+): void {
+  const resolved = rows.map(row => ({
+    a: resolve(row.a.provider, row.a.externalId),
+    b: resolve(row.b.provider, row.b.externalId),
+    counts: { W: row.wins, L: row.losses, T: row.ties },
+    total: row.wins + row.losses + row.ties,
+  }))
+  const pairKeys = new Set(resolved.flatMap(r => (r.a !== null && r.b !== null && r.a !== r.b ? [cellKey(r.a, r.b)] : [])))
+  for (const { a, b, counts, total } of resolved) {
+    const pair = a !== null && b !== null && a !== b
+    if (pair && a > b && pairKeys.has(cellKey(b, a))) tally.duplicate += total
+    else if (!phaseKnown) tally.phaseUnknown += total
+    else if (a === null || b === null) tally.unmapped += total
+    else if (a === b) tally.mirror += total
+    else {
+      counter.addPair(a, b, counts)
+      tally.matches += total
     }
-    if (a === b) {
-      tally.mirror += total
-      continue
-    }
-    resolved.push({ a, b, counts: { W: row.wins, L: row.losses, T: row.ties }, total })
-  }
-  const keys = new Set(resolved.map(r => cellKey(r.a, r.b)))
-  for (const r of resolved) {
-    if (r.a > r.b && keys.has(cellKey(r.b, r.a))) {
-      tally.duplicate += r.total
-      continue
-    }
-    counter.addPair(r.a, r.b, r.counts)
-    tally.matches += r.total
   }
 }
 
@@ -190,15 +195,12 @@ export function buildMatrix(input: {
 
   const tally: AggregateTally = { matches: 0, mirror: 0, unmapped: 0, duplicate: 0, phaseUnknown: 0 }
   const aggregatesOf = groupByTournament(input.aggregateMatchups)
-  for (const t of aggregateTournaments) {
-    const rows = aggregatesOf.get(t.id) ?? []
-    // Aggregate rows carry no phase: under a phase filter they cannot be attributed, so they are left out.
-    if (phase !== 'all') tally.phaseUnknown += rows.reduce((sum, r) => sum + r.wins + r.losses + r.ties, 0)
-    else addAggregates(counter, rows, resolve, tally)
-  }
+  // Aggregate rows carry no phase: under a phase filter they cannot be attributed, so they are left out.
+  const phaseKnown = phase === 'all'
+  for (const t of aggregateTournaments) addAggregates(counter, aggregatesOf.get(t.id) ?? [], resolve, tally, phaseKnown)
 
   const cells = counter.list()
-  const tournamentsWithData = pairingTournaments.length + aggregateTournaments.length
+  const tournamentsWithData = pairingTournaments.length + (phaseKnown ? aggregateTournaments.length : 0)
   const provisional =
     tournamentsWithData < tournaments.length || tournaments.some(t => tournamentStatus(t, now) !== 'completed')
 
@@ -268,6 +270,7 @@ export function cellStat(
 /**
  * Context for frozen snapshot cells: matchup coverage of the snapshot, never live data. Provisional
  * when the saved flag says so or when some tournaments had no matchup data, as buildMatrix reads it live.
+ * Exclusions come back in the live matrix shape, so a frozen cell reads like a live one.
  */
 export function snapshotCellContext(s: MetaSnapshot): {
   coverage: number | null
@@ -278,7 +281,7 @@ export function snapshotCellContext(s: MetaSnapshot): {
   return {
     coverage: tournaments === 0 ? null : pairingTournamentsWithData / tournaments,
     provisional: provisional || pairingTournamentsWithData < tournaments,
-    exclusions: { ...exclusions },
+    exclusions: matrixExclusionsFromSnapshot(exclusions),
   }
 }
 
