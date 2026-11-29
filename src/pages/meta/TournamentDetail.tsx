@@ -428,7 +428,7 @@ function PairingsView(props: { data: TournamentDetailData; resolve: ArchetypeRes
   return (
     <div className="grid gap-3">
       <p className="text-xs text-muted-foreground">
-        {`${result.observations.length} of ${plural(result.total, 'valid pairing')} · ${exclusionLine(result.exclusions)}`}
+        {`${result.observations.length} valid of ${plural(result.total, 'pairing')} · ${exclusionLine(result.exclusions)}`}
       </p>
       {[...groups.entries()].map(([key, group]) => (
         <section key={key} aria-label={group.label} className="grid gap-1">
