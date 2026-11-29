@@ -1,0 +1,352 @@
+import { TOOL_INPUT_SCHEMAS } from '../../../shared/ai/tools.ts'
+import type { ClientToolName, Coverage, ToolErrorCode, ToolName, ToolResult } from '../../../shared/ai/tools.ts'
+import { matchRecord, matchWinRate, tieRate } from '../../stats/matchStats'
+import type { MatchRecord } from '../../stats/matchStats'
+import { planAnalysis, planProgress } from '../../stats/planStats'
+import { diffDeckCards } from '../../utils/exportBundle'
+import { parseDeckList } from '../../utils/parseDeckList'
+import type { MatchSeries } from '../../utils/series'
+import type { WinRateEstimate } from '../../utils/wilson'
+import type { DeckCard, DeckVersion } from '../../types'
+import { clip, fitToBytes, label } from './context'
+import type { ToolContext } from './context'
+import { loadDeckVersion, loadDeckVersions, loadPlanBundle, loadSeries, readScopeLabels } from './personalQueries'
+import type { ToolHandler } from './registry'
+
+/**
+ * The four personal data tools. Read-only: they call the existing stats
+ * functions and the read helpers of personalQueries, nothing else. Player
+ * diagnosis fields, locations, free notes, raw logs and session names are never
+ * read into a result; free text that remains goes through ctx.scrub and is cut
+ * to the limits of the shared result schemas.
+ */
+
+const METHODOLOGY = 'lgs-stats-6.3'
+const MAX_ID = 80
+const NAME_MAX = 80
+const LABEL_MAX = 40
+const DATE_MAX = 30
+const MAX_PLAN_TARGETS = 30
+const MAX_DIFF_LINES = 30
+const MAX_VERSIONS = 20
+const MAX_CARDS = 60
+const SMALL_SAMPLE = 10
+
+function failure(tool: ToolName, error: ToolErrorCode, message: string): ToolResult {
+  return { ok: false, tool, error, message }
+}
+
+function success(
+  tool: ToolName,
+  ctx: ToolContext,
+  data: unknown,
+  description: string,
+  coverage: Coverage,
+): ToolResult {
+  return {
+    ok: true,
+    tool,
+    data,
+    provenance: { source: 'personal_db', asOf: ctx.now.toISOString(), description: clip(description, 240), methodology: METHODOLOGY },
+    coverage,
+    truncated: false,
+  }
+}
+
+interface MatchesInput {
+  deckVersionId: string | null
+  planId: string | null
+  opponentArchetypeId: string | null
+  includeGames: boolean
+  limit: number
+}
+
+/** Validates with the shared schema, which is the contract; the cast only gives the checked value its type. */
+function checked<T>(tool: ClientToolName, input: unknown): T | null {
+  const parsed = TOOL_INPUT_SCHEMAS[tool].safeParse(input)
+  return parsed.success ? (parsed.data as T) : null
+}
+
+const invalid = (tool: ToolName): ToolResult => failure(tool, 'invalid_input', 'The arguments do not match this tool')
+const id = (value: string): string => value.slice(0, MAX_ID)
+const clamp01 = (value: number): number => Math.min(1, Math.max(0, value))
+
+function recordOut(r: MatchRecord): { wins: number; losses: number; ties: number; n: number } {
+  return { wins: r.wins, losses: r.losses, ties: r.ties, n: r.n }
+}
+
+/** Null when there is no sample (n = 0): never a 0 or a 50% invented from nothing. */
+function rateOut(estimate: WinRateEstimate | null): { rate: number; low: number; high: number } | null {
+  if (estimate === null) return null
+  return { rate: clamp01(estimate.rate), low: clamp01(estimate.low), high: clamp01(estimate.high) }
+}
+
+function summaryOut(summary: { record: MatchRecord; winRate: WinRateEstimate | null }) {
+  return { record: recordOut(summary.record), winRate: rateOut(summary.winRate) }
+}
+
+// get_my_matches
+
+function seriesOut(s: MatchSeries, includeGames: boolean, ctx: ToolContext) {
+  return {
+    seriesId: id(s.seriesId),
+    date: clip(s.context.sessionDate, DATE_MAX),
+    bestOf: s.row?.bestOf ?? s.lead?.bestOf ?? null,
+    result: s.result,
+    gamesWon: s.wins,
+    gamesLost: s.losses,
+    end: s.end ?? null,
+    status: s.status === 'verified' ? ('verified' as const) : ('legacy_assumed_finalized' as const),
+    opponentArchetypeId: s.context.opponentArchetypeId === undefined ? null : id(s.context.opponentArchetypeId),
+    opponentName: label(ctx, s.context.opponentDeck, NAME_MAX),
+    games: includeGames
+      ? s.games.slice(0, 3).map(g => ({
+          gameNumber: g.gameNumber ?? null,
+          result: g.result,
+          firstOrSecond: g.firstOrSecond,
+          turnCount: g.turnCount ?? null,
+          prizesTaken: g.prizesTaken ?? null,
+          opponentPrizesTaken: g.opponentPrizesTaken ?? null,
+        }))
+      : null,
+  }
+}
+
+function matchesDescription(
+  ctx: ToolContext,
+  scope: { opponentArchetypeId: string | null },
+  labels: { versionLabel: string | null; planName: string | null },
+): string {
+  const parts = ['Finalized matches']
+  if (labels.versionLabel !== null) parts.push(`of deck version ${label(ctx, labels.versionLabel, LABEL_MAX)}`)
+  if (labels.planName !== null) parts.push(`in plan ${label(ctx, labels.planName, NAME_MAX)}`)
+  if (scope.opponentArchetypeId !== null) parts.push('against one archetype')
+  return parts.join(' ')
+}
+
+export const getMyMatches: ToolHandler = async (input, ctx) => {
+  const args = checked<MatchesInput>('get_my_matches', input)
+  if (args === null) return invalid('get_my_matches')
+  const { deckVersionId, planId, opponentArchetypeId, includeGames, limit } = args
+  const scope = { deckVersionId, planId, opponentArchetypeId }
+
+  const labels = await readScopeLabels(scope)
+  if (!labels.planFound) return failure('get_my_matches', 'not_found', 'No testing plan has this id')
+  const { series, unknownVersion } = await loadSeries(scope)
+  if (!labels.versionFound && series.length === 0 && unknownVersion === 0) {
+    return failure('get_my_matches', 'not_found', 'No deck version has this id')
+  }
+
+  const record = matchRecord(series)
+  const estimate = matchWinRate(record)
+  const finalized = series.filter(s => s.finalized).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const rows = finalized.slice(0, limit).map(s => seriesOut(s, includeGames, ctx))
+
+  const result = success(
+    'get_my_matches',
+    ctx,
+    {
+      record: { ...recordOut(record), notFinalized: record.notFinalized, inconsistent: record.inconsistent, legacyAssumed: record.legacyAssumed },
+      winRate: rateOut(estimate),
+      tieRate: tieRate(record),
+      series: rows,
+    },
+    matchesDescription(ctx, scope, labels),
+    {
+      numerator: rows.length,
+      denominator: record.n,
+      unit: 'matches',
+      provisional: false,
+      exclusions: { unknownVersion, notFinalized: record.notFinalized, inconsistent: record.inconsistent },
+      note: estimate?.small ? `Small sample: fewer than ${SMALL_SAMPLE} matches` : null,
+    },
+  )
+  return fitToBytes(result, 'series', ctx.maxBytes)
+}
+
+// get_plan_progress
+
+export const getPlanProgress: ToolHandler = async (input, ctx) => {
+  const args = checked<{ planId: string }>('get_plan_progress', input)
+  if (args === null) return invalid('get_plan_progress')
+  const bundle = await loadPlanBundle(args.planId)
+  if (bundle === null) return failure('get_plan_progress', 'not_found', 'No testing plan has this id')
+
+  const { plan, planSeries, baselineSeries } = bundle
+  const progress = planProgress(plan, planSeries)
+  const analysis = planAnalysis(plan, planSeries, baselineSeries)
+  const baseline = analysis.baseline
+
+  // Deliberately absent: analysis.assessments (setup, bricks) and analysis.lossCauses: player diagnosis.
+  const data = {
+    plan: {
+      id: id(plan.id),
+      name: label(ctx, plan.name, NAME_MAX),
+      hypothesis: label(ctx, plan.hypothesis, 500),
+      format: plan.format,
+      status: plan.status,
+      verdict: plan.verdict ?? null,
+      originKind: plan.origin.kind,
+      deckVersionId: id(plan.deckVersionId),
+      versionLabel: label(ctx, plan.versionLabel, LABEL_MAX),
+      baselineVersionLabel: plan.baselineVersionLabel === undefined ? null : label(ctx, plan.baselineVersionLabel, LABEL_MAX),
+    },
+    progress: {
+      ratio: clamp01(progress.ratio),
+      countedTotal: progress.countedTotal,
+      targetTotal: progress.targetTotal,
+      retroactive: progress.retroactive,
+      notFinalized: progress.notFinalized,
+      targets: progress.targets.slice(0, MAX_PLAN_TARGETS).map(t => ({
+        archetypeId: id(t.target.archetypeId),
+        archetypeName: label(ctx, t.target.archetypeName, NAME_MAX),
+        targetMatches: t.target.targetMatches,
+        completed: t.completed,
+        counted: t.counted,
+        record: recordOut(t.record),
+        winRate: rateOut(t.winRate),
+      })),
+      offPlan: recordOut(progress.offPlan),
+    },
+    analysis: {
+      overall: {
+        record: recordOut(analysis.overall.record),
+        winRate: rateOut(analysis.overall.winRate),
+        tieRate: analysis.overall.tieRate,
+      },
+      onTargets: summaryOut(analysis.onTargets),
+      firstSecond: analysis.firstSecond,
+      baseline: baseline === null ? null : {
+        overallOnTargets: summaryOut(baseline.overallOnTargets),
+        perTarget: baseline.perTarget.slice(0, MAX_PLAN_TARGETS).map(t => ({
+          archetypeId: id(t.archetypeId),
+          record: recordOut(t.record),
+          winRate: rateOut(t.winRate),
+        })),
+        adjusted: {
+          coveredWeight: clamp01(baseline.adjusted.coveredWeight),
+          plan: baseline.adjusted.plan === null ? null : clamp01(baseline.adjusted.plan),
+          baseline: baseline.adjusted.baseline === null ? null : clamp01(baseline.adjusted.baseline),
+          missing: baseline.adjusted.missing.length,
+        },
+      },
+    },
+  }
+
+  return success(
+    'get_plan_progress',
+    ctx,
+    data,
+    'Progress and analysis of one testing plan, with its baseline version when set',
+    {
+      numerator: progress.countedTotal,
+      denominator: progress.targetTotal,
+      unit: 'matches',
+      provisional: progress.countedTotal < progress.targetTotal,
+      exclusions: { notFinalized: progress.notFinalized, inconsistent: progress.overall.inconsistent },
+      note: progress.targets.length > MAX_PLAN_TARGETS ? `Only the first ${MAX_PLAN_TARGETS} targets are listed` : null,
+    },
+  )
+}
+
+// Deck lists
+
+/** Structured cards when the version has them, otherwise the parsed text list, otherwise unknown. */
+function cardsOf(version: DeckVersion): DeckCard[] | null {
+  if (version.deckCards !== undefined && version.deckCards.length > 0) return version.deckCards
+  if (version.cardList === undefined || version.cardList.trim() === '') return null
+  const parsed = parseDeckList(version.cardList)
+  if (parsed.length === 0) return null
+  return parsed.map(c => ({ pokewalletId: '', name: c.name, setCode: c.setCode, setName: '', cardNumber: c.cardNumber, quantity: c.quantity }))
+}
+
+const totalCards = (cards: DeckCard[] | null): number => (cards ?? []).reduce((sum, c) => sum + c.quantity, 0)
+
+function diffOut(previous: DeckCard[] | null, next: DeckCard[] | null) {
+  if (previous === null || next === null) return null
+  const diff = diffDeckCards(previous, next)
+  const lines = (deltas: { name: string; from: number; to: number }[]) =>
+    deltas.slice(0, MAX_DIFF_LINES).map(d => ({ name: clip(d.name, NAME_MAX), from: d.from, to: d.to }))
+  return { added: lines(diff.added), removed: lines(diff.removed), changed: lines(diff.changed) }
+}
+
+export const listDeckVersions: ToolHandler = async (input, ctx) => {
+  const args = checked<{ deckId: string }>('list_deck_versions', input)
+  if (args === null) return invalid('list_deck_versions')
+  const bundle = await loadDeckVersions(args.deckId)
+  if (bundle === null) return failure('list_deck_versions', 'not_found', 'No deck has this id')
+
+  const { deck, versions, seriesByVersion } = bundle
+  const cards = versions.map(cardsOf)
+  const entries = versions.map((v, i) => {
+    const record = matchRecord(seriesByVersion.get(v.id) ?? [])
+    const hypothesis = v.hypothesis?.trim() ?? ''
+    return {
+      id: id(v.id),
+      label: label(ctx, v.versionLabel, LABEL_MAX),
+      createdAt: clip(v.createdAt, DATE_MAX),
+      cardCount: totalCards(cards[i]),
+      hypothesis: hypothesis === '' ? null : label(ctx, hypothesis, 300),
+      hypothesisVerdict: v.hypothesisVerdict ?? null,
+      diffFromPrevious: i === 0 ? null : diffOut(cards[i - 1], cards[i]),
+      record: recordOut(record),
+      winRate: rateOut(matchWinRate(record)),
+    }
+  })
+  const newestFirst = entries.reverse().slice(0, MAX_VERSIONS)
+
+  const result = success(
+    'list_deck_versions',
+    ctx,
+    { deck: { id: id(deck.id), name: label(ctx, deck.name, NAME_MAX) }, versions: newestFirst },
+    'Versions of one deck with the change from the previous list and the finalized match record of each',
+    {
+      numerator: newestFirst.length,
+      denominator: versions.length,
+      unit: 'versions',
+      provisional: false,
+      exclusions: { versionsWithoutList: cards.filter(c => c === null).length },
+      note: null,
+    },
+  )
+  return fitToBytes(result, 'versions', ctx.maxBytes)
+}
+
+export const getDeckList: ToolHandler = async (input, ctx) => {
+  const args = checked<{ deckVersionId: string }>('get_deck_list', input)
+  if (args === null) return invalid('get_deck_list')
+  const version = await loadDeckVersion(args.deckVersionId)
+  if (version === null) return failure('get_deck_list', 'not_found', 'No deck version has this id')
+  const cards = cardsOf(version)
+  if (cards === null) return failure('get_deck_list', 'no_data', 'This version has no card list')
+
+  const listed = cards.filter(c => c.quantity >= 1).slice(0, MAX_CARDS)
+  const text = (value: string | undefined, max: number): string | null => {
+    const trimmed = value?.trim() ?? ''
+    return trimmed === '' ? null : clip(trimmed, max)
+  }
+  const rows = listed.map(c => ({
+    name: clip(c.name, NAME_MAX),
+    setCode: text(c.setCode, 20),
+    number: text(c.cardNumber, 20),
+    quantity: Math.min(c.quantity, 60),
+    cardType: text(c.cardType, 30),
+    role: text(c.role, 30),
+    isCritical: c.isCritical ?? false,
+  }))
+
+  return success(
+    'get_deck_list',
+    ctx,
+    { deckVersionId: id(version.id), label: label(ctx, version.versionLabel, LABEL_MAX), cardCount: totalCards(listed), cards: rows },
+    'The card list of one deck version',
+    {
+      numerator: rows.filter(r => r.setCode !== null && r.number !== null).length,
+      denominator: rows.length,
+      unit: 'cards',
+      provisional: false,
+      exclusions: {},
+      note: null,
+    },
+  )
+}
