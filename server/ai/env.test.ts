@@ -44,7 +44,14 @@ describe('readAiEnv', () => {
       expect(readAiEnv({ ...FULL, OPENAI_API_KEY: value }).configured).toBe(false)
       expect(readAiEnv({ ...FULL, OPENAI_MODEL_QUICK: value }).configured).toBe(false)
     }
-    for (const url of ['http://example-db.dexie.test', 'not a url', 'ftp://example-db.dexie.test', 'https://user:pass@example-db.dexie.test']) {
+    for (const url of [
+      'http://example-db.dexie.test',
+      'not a url',
+      'ftp://example-db.dexie.test',
+      'https://user:pass@example-db.dexie.test',
+      'https://example-db.dexie.test?x=1',
+      'https://example-db.dexie.test/#frag',
+    ]) {
       expect(readAiEnv({ ...FULL, DEXIE_CLOUD_URL: url }).configured, url).toBe(false)
     }
     expect(readAiEnv({ ...FULL, LGS_AI_ALLOWED_USERS: ' , ,' }).configured).toBe(false)
@@ -107,5 +114,10 @@ describe('readAiEnv', () => {
   it('allowlist is trimmed and lowercased', () => {
     const env = readAiEnv({ ...FULL, LGS_AI_ALLOWED_USERS: ' Player-01@Example.TEST ,, player-02@example.test ,' })
     expect(env.config?.allowedUsers).toEqual(['player-01@example.test', 'player-02@example.test'])
+  })
+
+  it('allowlist lowercases ASCII only', () => {
+    const env = readAiEnv({ ...FULL, LGS_AI_ALLOWED_USERS: 'PLAYER-03@EXAMPLE.TESTK,İx@example.test' })
+    expect(env.config?.allowedUsers).toEqual(['player-03@example.testK', 'İx@example.test'])
   })
 })

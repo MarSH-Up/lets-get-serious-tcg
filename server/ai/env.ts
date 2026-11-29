@@ -6,7 +6,7 @@ export interface AiConfig {
   modelQuick: string
   modelDeep: string | null
   dexieCloudUrl: string
-  /** Trimmed, lowercased. */
+  /** Trimmed, ASCII lowercased. */
   allowedUsers: string[]
   maxInputBytes: number
   maxOutputTokens: { quick: number; deep: number }
@@ -49,10 +49,15 @@ function httpsUrl(value: string | undefined): string | null {
   return `${url.origin}${url.pathname}`.replace(/\/+$/, '')
 }
 
+/** Lowercases A to Z only. Unicode case folding could map a non-ASCII letter onto an allowlisted ASCII one. */
+export function asciiLowerCase(value: string): string {
+  return value.replace(/[A-Z]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32))
+}
+
 function allowlist(value: string | undefined): string[] {
   return (value ?? '')
     .split(',')
-    .map((entry) => entry.trim().toLowerCase())
+    .map((entry) => asciiLowerCase(entry.trim()))
     .filter((entry) => entry !== '')
 }
 

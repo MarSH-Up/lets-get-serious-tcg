@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
-import { MAX_STATE_BYTES } from '../../shared/ai/limits.ts'
+import { MAX_STATE_BYTES, STATE_TTL_MS } from '../../shared/ai/limits.ts'
 import { ToolCallRecordSchema } from '../../shared/ai/tools.ts'
 import type { ToolCallRecord } from '../../shared/ai/tools.ts'
 import { AiError } from './errors.ts'
@@ -48,6 +48,9 @@ const SealedStateSchema: z.ZodType<SealedState> = z.strictObject({
   cardRefs: z.array(z.string()),
 })
 
+/** Tolerated clock difference between server instances for issuedAt. */
+export const STATE_CLOCK_SKEW_MS = 60_000
+
 const KEY_LABEL = 'lgs-ai-state-v1'
 const SEALED_RE = /^([A-Za-z0-9_-]+)\.([0-9a-f]{64})$/
 
@@ -70,7 +73,7 @@ export function sealState(state: SealedState, apiKey: string): string {
   return sealed
 }
 
-/** Verifies format, signature (constant time), shape and owner, then expiry. */
+/** Verifies format, signature (constant time), shape, owner and lifetime (at most STATE_TTL_MS, not issued in the future), then expiry. */
 export function openState(sealed: string, apiKey: string, expect: { sub: string; now: number }): SealedState {
   const key = stateKey(apiKey)
   if (sealed.length > MAX_STATE_BYTES) throw new AiError('state_invalid', 'state too long')
@@ -94,6 +97,9 @@ export function openState(sealed: string, apiKey: string, expect: { sub: string;
   if (!parsed.success) throw new AiError('state_invalid', 'state shape')
   const state = parsed.data
   if (state.sub !== expect.sub) throw new AiError('state_invalid', 'state owner')
+  // Defense in depth: a caller bug cannot widen the replay window beyond one TTL.
+  if (state.expiresAt - state.issuedAt > STATE_TTL_MS) throw new AiError('state_invalid', 'state lifetime')
+  if (state.issuedAt > expect.now + STATE_CLOCK_SKEW_MS) throw new AiError('state_invalid', 'state issued in the future')
   if (expect.now >= state.expiresAt) throw new AiError('state_expired', 'state expired')
   return state
 }

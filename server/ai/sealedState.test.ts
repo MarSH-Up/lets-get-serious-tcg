@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { MAX_STATE_BYTES } from '../../shared/ai/limits.ts'
+import { MAX_STATE_BYTES, STATE_TTL_MS } from '../../shared/ai/limits.ts'
 import { AiError } from './errors.ts'
 import { openState, sealState } from './sealedState.ts'
 import type { SealedState } from './sealedState.ts'
@@ -111,6 +111,20 @@ describe('sealed state', () => {
     expect(codeOf(() => openState(sealed, KEY, { ...EXPECT, now: NOW + 900_000 }))).toBe('state_expired')
     expect(codeOf(() => openState(sealed, KEY, { ...EXPECT, now: NOW + 900_001 }))).toBe('state_expired')
     expect(codeOf(() => openState(sealed, KEY, { ...EXPECT, now: NOW + 899_999 }))).toBeNull()
+  })
+
+  it('a state whose lifetime exceeds STATE_TTL_MS is state_invalid', () => {
+    const exact = sealState(state({ expiresAt: NOW + STATE_TTL_MS }), KEY)
+    expect(codeOf(() => openState(exact, KEY, EXPECT))).toBeNull()
+    const long = sealState(state({ expiresAt: NOW + STATE_TTL_MS + 1 }), KEY)
+    expect(codeOf(() => openState(long, KEY, EXPECT))).toBe('state_invalid')
+  })
+
+  it('a state issued in the future beyond the clock skew is state_invalid', () => {
+    const skewed = sealState(state({ issuedAt: NOW + 30_000, expiresAt: NOW + 30_000 + STATE_TTL_MS }), KEY)
+    expect(codeOf(() => openState(skewed, KEY, { ...EXPECT, now: NOW }))).toBeNull()
+    const future = sealState(state({ issuedAt: NOW + 60_001, expiresAt: NOW + 60_001 + STATE_TTL_MS }), KEY)
+    expect(codeOf(() => openState(future, KEY, { ...EXPECT, now: NOW }))).toBe('state_invalid')
   })
 
   it('a different API key cannot open it', () => {

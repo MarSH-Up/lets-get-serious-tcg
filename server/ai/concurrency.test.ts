@@ -25,8 +25,11 @@ describe('createLimiter', () => {
     expect(limiter.tryAcquire()).toBeNull()
   })
 
-  it('a limiter of 0 never admits', () => {
-    expect(createLimiter(0).tryAcquire()).toBeNull()
+  it('a non-finite or non-positive max throws', () => {
+    for (const max of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5]) {
+      expect(() => createLimiter(max), String(max)).toThrow(RangeError)
+    }
+    expect(createLimiter(1).tryAcquire()).toBeTypeOf('function')
   })
 
   it('reviews are capped at 2 per instance', () => {

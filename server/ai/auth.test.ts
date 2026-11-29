@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { ErrorResponseSchema } from '../../shared/ai/protocol.ts'
-import { authenticate, createDexieTokenValidator } from './auth.ts'
+import { authenticate, createDexieTokenValidator, DATABASE_CLAIM_VERIFIED } from './auth.ts'
 import type { TokenValidator } from './auth.ts'
 import { AiError, errorResponse, HTTP_STATUS, json, RETRYABLE } from './errors.ts'
 import { logReview } from './log.ts'
@@ -61,7 +61,7 @@ describe('authenticate', () => {
   })
 
   it('validator 401 → unauthorized invalid_token', async () => {
-    for (const status of [400, 401, 403, 404]) {
+    for (const status of [401, 403]) {
       const fetchImpl = fetchReturning(async () => jsonReply({ error: 'nope' }, status))
       expect(await authenticate(request(), deps(dexie(fetchImpl)))).toEqual({
         ok: false,
@@ -69,6 +69,12 @@ describe('authenticate', () => {
         reason: 'invalid_token',
       })
     }
+    const validFalse = fetchReturning(async () => jsonReply({ valid: false }))
+    expect(await authenticate(request(), deps(dexie(validFalse)))).toEqual({
+      ok: false,
+      code: 'unauthorized',
+      reason: 'invalid_token',
+    })
     const mock = mockTokenValidator({ [TOKEN]: 'invalid' })
     expect(await authenticate(request(), deps(mock))).toMatchObject({ code: 'unauthorized', reason: 'invalid_token' })
     expect(await authenticate(request({ Authorization: 'Bearer unknown-token' }), deps(mock))).toMatchObject({
@@ -81,8 +87,40 @@ describe('authenticate', () => {
     const status500 = fetchReturning(async () => jsonReply({ error: 'boom' }, 500))
     expect(await authenticate(request(), deps(dexie(status500)))).toEqual(unavailable)
 
+    for (const status of [400, 404, 429]) {
+      const other4xx = fetchReturning(async () => jsonReply({ error: 'nope' }, status))
+      expect(await authenticate(request(), deps(dexie(other4xx))), String(status)).toEqual(unavailable)
+    }
+
     const hanging = fetchReturning(() => new Promise<Response>(() => {}))
     expect(await authenticate(request(), deps(dexie(hanging, 20)))).toEqual(unavailable)
+
+    let seenSignal: AbortSignal | null | undefined
+    const abortable = vi.fn<typeof fetch>(
+      (_input, init) =>
+        new Promise<Response>((_, reject) => {
+          seenSignal = init?.signal
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        }),
+    )
+    expect(await authenticate(request(), deps(dexie(abortable, 20)))).toEqual(unavailable)
+    expect(seenSignal?.aborted).toBe(true)
+
+    const huge = fetchReturning(async () =>
+      jsonReply({ valid: true, claims: { sub: 'player-01@example.test', padding: 'x'.repeat(70_000) } }),
+    )
+    expect(await authenticate(request(), deps(dexie(huge)))).toEqual(unavailable)
+
+    let pulled = 0
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1
+        controller.enqueue(new Uint8Array(16_384).fill(32))
+      },
+    })
+    const streaming = fetchReturning(async () => new Response(endless, { status: 200 }))
+    expect(await authenticate(request(), deps(dexie(streaming)))).toEqual(unavailable)
+    expect(pulled).toBeLessThan(10)
 
     const thrown = fetchReturning(async () => {
       throw new TypeError('network down')
@@ -131,6 +169,18 @@ describe('authenticate', () => {
     expect(await authenticate(request(), deps(future))).toEqual({ ok: true, userId: 'player-01@example.test' })
   })
 
+  it('an implausible exp is an invalid token', async () => {
+    const invalid = { ok: false, code: 'unauthorized', reason: 'invalid_token' }
+    for (const exp of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, NOW, NOW / 1000 + 86_400 + 1]) {
+      const validator = mockTokenValidator({ [TOKEN]: { sub: 'player-01@example.test', exp } })
+      expect(await authenticate(request(), deps(validator)), String(exp)).toEqual(invalid)
+    }
+    const dayAhead = mockTokenValidator({ [TOKEN]: { sub: 'player-01@example.test', exp: NOW / 1000 + 86_400 } })
+    expect(await authenticate(request(), deps(dayAhead))).toMatchObject({ ok: true })
+    const noExp = mockTokenValidator({ [TOKEN]: { sub: 'player-01@example.test' } })
+    expect(await authenticate(request(), deps(noExp))).toMatchObject({ ok: true })
+  })
+
   it('valid token of a user outside the allowlist is forbidden', async () => {
     const outsider = mockTokenValidator({ [TOKEN]: { sub: 'player-99@example.test' } })
     expect(await authenticate(request(), deps(outsider))).toEqual({ ok: false, code: 'forbidden', reason: 'not_allowlisted' })
@@ -143,6 +193,55 @@ describe('authenticate', () => {
     expect(await authenticate(request(), deps(upper))).toEqual({ ok: true, userId: 'Player-01@Example.TEST' })
     const lower = mockTokenValidator({ [TOKEN]: { sub: 'player-01@example.test' } })
     expect(await authenticate(request(), deps(lower, ['PLAYER-01@example.test']))).toMatchObject({ ok: true })
+  })
+
+  it('allowlist compare folds ASCII case only', async () => {
+    const kelvin = mockTokenValidator({ [TOKEN]: { sub: 'player-01@example.testK' } })
+    expect(await authenticate(request(), deps(kelvin, ['player-01@example.testk']))).toEqual({
+      ok: false,
+      code: 'forbidden',
+      reason: 'not_allowlisted',
+    })
+    const dotted = mockTokenValidator({ [TOKEN]: { sub: 'İplayer@example.test' } })
+    expect(await authenticate(request(), deps(dotted, ['i̇player@example.test']))).toMatchObject({ ok: false })
+  })
+
+  it('a database claim that names another database is rejected', async () => {
+    expect(DATABASE_CLAIM_VERIFIED).toBe(false)
+    const invalid = { ok: false, code: 'unauthorized', reason: 'invalid_token' }
+    const other = 'https://other-db.dexie.test'
+    for (const claims of [
+      { aud: other },
+      { aud: [other, 'something-else'] },
+      { iss: other },
+      { db: 'other-db' },
+      { dbUrl: other },
+      { aud: 42 },
+      { aud: [] },
+      { aud: DB_URL, iss: other },
+    ]) {
+      const fetchImpl = fetchReturning(async () => jsonReply({ valid: true, claims: { sub: 'player-01@example.test', ...claims } }))
+      expect(await authenticate(request(), deps(dexie(fetchImpl))), JSON.stringify(claims)).toEqual(invalid)
+    }
+  })
+
+  it('a database claim that names the configured database passes, and no claim keeps today behaviour', async () => {
+    for (const claims of [
+      {},
+      { aud: DB_URL },
+      { aud: `${DB_URL}/` },
+      { aud: 'HTTPS://Example-DB.dexie.test' },
+      { aud: ['other', DB_URL] },
+      { iss: DB_URL, db: 'example-db' },
+      { dbUrl: 'example-db.dexie.test' },
+      { realm: 'rlm-public' },
+    ]) {
+      const fetchImpl = fetchReturning(async () => jsonReply({ valid: true, claims: { sub: 'player-01@example.test', ...claims } }))
+      expect(await authenticate(request(), deps(dexie(fetchImpl))), JSON.stringify(claims)).toEqual({
+        ok: true,
+        userId: 'player-01@example.test',
+      })
+    }
   })
 
   it('validate calls only the configured database host and forwards Origin', async () => {
