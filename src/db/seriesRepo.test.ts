@@ -5,7 +5,9 @@ import {
   createSeries,
   updateGame,
   updateSeriesContext,
+  updateSeriesAssessment,
   deleteSeries,
+  deleteGame,
   correctLegacySeries,
   materializeLegacyRow,
   undo,
@@ -215,6 +217,16 @@ describe('series repository', () => {
     expect(await db.matchLogs.count()).toBe(0)
   })
 
+  it('rejects a deck that is not the session deck', async () => {
+    // Same version id, but the session says it is played with another deck.
+    await db.sessions.add(session({ id: 's3', myDeckId: 'd2' }))
+
+    await expect(createSeries(input({ session: session({ id: 's3', myDeckId: 'd2' }) })))
+      .rejects.toBeInstanceOf(SeriesValidationError)
+    expect(await db.series.count()).toBe(0)
+    expect(await db.matchLogs.count()).toBe(0)
+  })
+
   it('updateGame keeps identity', async () => {
     const { row, games } = await createSeries(input())
     const target = games[1]
@@ -255,6 +267,123 @@ describe('series repository', () => {
     const { games: perGame } = await createSeries(input({ assessmentScope: 'game' }))
     await updateGame(perGame[0].id, { setupQuality: 1 })
     expect((await db.matchLogs.get(perGame[0].id))?.setupQuality).toBe(1)
+  })
+
+  it('updateGame refuses an edit that leaves a decided match undecided', async () => {
+    const { games } = await createSeries(input({ games: [newGame({ result: 'win' }), newGame({ result: 'win' })] }))
+    const before = await dump()
+
+    const error: unknown = await updateGame(games[1].id, { result: 'loss' }).catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(SeriesValidationError)
+    expect((error as Error).message).toBe('This change leaves the match undecided. Change how it ended first.')
+    expect(await dump()).toEqual(before)
+  })
+
+  it('updateGame accepts a result change that still decides the match', async () => {
+    const { games } = await createSeries(input())
+
+    await updateGame(games[1].id, { result: 'win' })
+
+    expect((await db.matchLogs.get(games[1].id))?.result).toBe('win')
+  })
+
+  it('updateGame refuses a duplicated game number', async () => {
+    const { games } = await createSeries(input())
+    const before = await dump()
+
+    await expect(updateGame(games[2].id, { gameNumber: 1 })).rejects.toBeInstanceOf(SeriesValidationError)
+    expect(await dump()).toEqual(before)
+  })
+
+  it('updateSeriesAssessment writes setup and brick to every game and undoes exactly', async () => {
+    const { row } = await createSeries(input({ assessmentScope: 'series' }))
+    const before = await dump()
+
+    const m = await updateSeriesAssessment(row.id, { setupQuality: 1, brickLevel: 'heavy' })
+
+    const games = await db.matchLogs.where('seriesId').equals(row.id).toArray()
+    expect(games).toHaveLength(3)
+    expect(games.every(g => g.setupQuality === 1 && g.brickLevel === 'heavy')).toBe(true)
+    expect(m.before.games.every(g => g.setupQuality === 3)).toBe(true)
+
+    await undo(m)
+    expect(await dump()).toEqual(before)
+  })
+
+  it('updateSeriesAssessment rejects other keys and invalid values', async () => {
+    const { row } = await createSeries(input({ assessmentScope: 'series' }))
+    const before = await dump()
+    const edits = [
+      { setupQuality: 2, notes: 'x' },
+      { result: 'loss' },
+      { setupQuality: 9 },
+      { brickLevel: 'total' },
+    ] as unknown as Parameters<typeof updateSeriesAssessment>[1][]
+
+    for (const edit of edits) {
+      await expect(updateSeriesAssessment(row.id, edit)).rejects.toBeInstanceOf(SeriesValidationError)
+    }
+    await expect(updateSeriesAssessment('missing', { setupQuality: 2 })).rejects.toBeInstanceOf(SeriesValidationError)
+    expect(await dump()).toEqual(before)
+  })
+
+  it('deleteGame removes one game and keeps the row while games remain', async () => {
+    const { row, games } = await createSeries(input())
+    const before = await dump()
+
+    const m = await deleteGame(games[2].id)
+
+    expect(await db.matchLogs.get(games[2].id)).toBeUndefined()
+    expect(await db.matchLogs.count()).toBe(2)
+    expect(await db.series.get(row.id)).toEqual(row)
+    expect(m.before.games).toHaveLength(3)
+    expect(m.after.games).toHaveLength(2)
+
+    await undo(m)
+    expect(await dump()).toEqual(before)
+  })
+
+  it('deleteGame removes the row with the last game and undo brings both back', async () => {
+    const { row, games } = await createSeries(input({ bestOf: 1, games: [newGame({ result: 'loss' })] }))
+    const before = await dump()
+
+    const m = await deleteGame(games[0].id)
+
+    expect(await db.matchLogs.count()).toBe(0)
+    expect(await db.series.get(row.id)).toBeUndefined()
+
+    await undo(m)
+    expect(await dump()).toEqual(before)
+  })
+
+  it('deleteGame keeps the row of a result that stands without games', async () => {
+    const { row, games } = await createSeries(input({
+      end: 'concession', resultOverride: 'loss', games: [newGame({ result: 'win' })],
+    }))
+    const before = await dump()
+
+    const m = await deleteGame(games[0].id)
+
+    expect(await db.matchLogs.count()).toBe(0)
+    expect(await db.series.get(row.id)).toEqual(row)
+
+    await undo(m)
+    expect(await dump()).toEqual(before)
+  })
+
+  it('deleteGame removes a legacy log that has no row', async () => {
+    await db.matchLogs.bulkAdd([legacyLog(), legacyLog()])
+    const before = await dump()
+
+    const m = await deleteGame('m1')
+
+    expect(await db.matchLogs.count()).toBe(1)
+    expect(await db.series.count()).toBe(0)
+    await expect(deleteGame('missing')).rejects.toBeInstanceOf(SeriesValidationError)
+
+    await undo(m)
+    expect(await dump()).toEqual(before)
   })
 
   it('updateSeriesContext writes row context and every game copy atomically', async () => {

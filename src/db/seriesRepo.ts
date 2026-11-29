@@ -3,6 +3,7 @@ import { db } from './database'
 import { contextFromGame, inPlayOrder } from '../utils/series'
 import type {
   AssessmentScope,
+  BrickLevel,
   Deck,
   DeckVersion,
   MatchLog,
@@ -11,6 +12,7 @@ import type {
   SeriesEnd,
   SeriesRow,
   Session,
+  SetupQuality,
 } from '../types'
 
 /**
@@ -41,8 +43,14 @@ export const GAME_EDITABLE = ['result', 'firstOrSecond', 'gameNumber', 'setupQua
 export const SERIES_CONTEXT_EDITABLE = ['opponentDeck', 'opponentArchetypeId', 'opponentDeckConfidence', 'roundNumber',
   'format', 'primaryCause', 'secondaryCause', 'avoidableLoss', 'matchupFamiliarity'] as const
 
+export const SERIES_ASSESSMENT_EDITABLE = ['setupQuality', 'brickLevel'] as const
+
 export type GameEdit = Partial<Pick<MatchLog, typeof GAME_EDITABLE[number]>>
 export type SeriesContextEdit = Partial<Pick<MatchLog, typeof SERIES_CONTEXT_EDITABLE[number]>>
+export interface SeriesAssessmentEdit {
+  setupQuality?: SetupQuality
+  brickLevel?: BrickLevel
+}
 
 /** State of a series at one moment. `row: null` means the series had no row. */
 export interface SeriesSnapshot {
@@ -78,6 +86,8 @@ const OVERRIDE_RESULTS: Partial<Record<SeriesEnd, readonly MatchResult[]>> = {
   administrative: ['win', 'loss', 'tie'],
   intentional_draw: ['tie'],
 }
+const SETUP_VALUES: readonly SetupQuality[] = [1, 2, 3, 4, 5]
+const BRICK_VALUES: readonly BrickLevel[] = ['none', 'mild', 'moderate', 'heavy']
 const LEGACY_FIX_KEYS = ['end', 'resultOverride', 'removeGameIds'] as const
 const PLAN_PATCH_KEYS = ['testingPlanId', 'addedToPlanAt'] as const
 
@@ -128,6 +138,18 @@ function assertOnlyKeys(value: unknown, allowed: readonly string[], what: string
   }
 }
 
+/** BO3 needs two wins or two losses; a BO1 is decided by its one game. */
+function gamesDecide(bestOf: number, results: MatchResult[]): boolean {
+  const wins = results.filter(r => r === 'win').length
+  const losses = results.filter(r => r === 'loss').length
+  return bestOf === 3 ? wins >= 2 || losses >= 2 : results.length === 1
+}
+
+function hasDuplicateGameNumbers(games: MatchLog[]): boolean {
+  const numbers = games.map(g => g.gameNumber).filter((n): n is number => n != null)
+  return new Set(numbers).size < numbers.length
+}
+
 function validateOutcome(end: SeriesEnd, override: MatchResult | undefined, bestOf: number, results: MatchResult[]): void {
   if (!KNOWN_ENDS.includes(end)) throw new SeriesValidationError(`Unknown end: ${String(end)}`)
   if (bestOf !== 1 && bestOf !== 3) throw new SeriesValidationError('A match is best of 1 or best of 3')
@@ -143,11 +165,9 @@ function validateOutcome(end: SeriesEnd, override: MatchResult | undefined, best
   if (results.length === 0 && !allowedOverrides) throw new SeriesValidationError(`A ${end} needs at least one game`)
   if (results.length > bestOf) throw new SeriesValidationError(`Best of ${bestOf} allows at most ${bestOf} games`)
 
-  if (end !== 'decided') return
-  const wins = results.filter(r => r === 'win').length
-  const losses = results.filter(r => r === 'loss').length
-  const decided = bestOf === 3 ? wins >= 2 || losses >= 2 : results.length === 1
-  if (!decided) throw new SeriesValidationError('A decided match needs a winner')
+  if (end === 'decided' && !gamesDecide(bestOf, results)) {
+    throw new SeriesValidationError('A decided match needs a winner')
+  }
 }
 
 /** Series-level facts from the context; optional ones fall back to the lead game. */
@@ -204,6 +224,7 @@ export async function createSeries(input: NewSeriesInput): Promise<{ row: Series
     const session = await db.sessions.get(input.session.id)
     if (!session) throw new SeriesValidationError('The session no longer exists')
     if (input.version.deckId !== input.deck.id) throw new SeriesValidationError('The version belongs to another deck')
+    if (session.myDeckId !== input.deck.id) throw new SeriesValidationError('The session is played with another deck')
     if (session.myDeckVersionId !== input.version.id) {
       throw new SeriesValidationError('The session is played with another deck version')
     }
@@ -267,7 +288,18 @@ export async function updateGame(id: string, edit: GameEdit): Promise<Mutation> 
       throw new SeriesValidationError('Setup is assessed for the whole match; edit it on the match')
     }
     await db.matchLogs.update(id, edit)
-    return { before, after: await readSeries(before.seriesId) }
+    const after = await readSeries(before.seriesId)
+
+    // Throwing aborts the transaction, so a refused edit writes nothing.
+    const row = after.row
+    if (row?.verification === 'verified' && row.end === 'decided'
+      && !gamesDecide(row.bestOf ?? 1, after.games.map(g => g.result))) {
+      throw new SeriesValidationError('This change leaves the match undecided. Change how it ended first.')
+    }
+    if ('gameNumber' in edit && !hasDuplicateGameNumbers(before.games) && hasDuplicateGameNumbers(after.games)) {
+      throw new SeriesValidationError('Another game of this match already has that number')
+    }
+    return { before, after }
   })
 }
 
@@ -282,6 +314,44 @@ export async function updateSeriesContext(seriesId: string, edit: SeriesContextE
     }
     await db.matchLogs.bulkUpdate(before.games.map(g => ({ key: g.id, changes: edit })))
     return { before, after: await readSeries(seriesId) }
+  })
+}
+
+/** Writes a series-level setup assessment to every game of the series. */
+export async function updateSeriesAssessment(seriesId: string, edit: SeriesAssessmentEdit): Promise<Mutation> {
+  assertOnlyKeys(edit, SERIES_ASSESSMENT_EDITABLE, 'A match assessment')
+  if (edit.setupQuality !== undefined && !SETUP_VALUES.includes(edit.setupQuality)) {
+    throw new SeriesValidationError('Setup quality goes from 1 to 5')
+  }
+  if (edit.brickLevel !== undefined && !BRICK_VALUES.includes(edit.brickLevel)) {
+    throw new SeriesValidationError(`Unknown brick level: ${String(edit.brickLevel)}`)
+  }
+  return db.transaction('rw', db.series, db.matchLogs, async () => {
+    const before = await readSeries(seriesId)
+    if (!before.row && before.games.length === 0) throw new SeriesValidationError('Match not found')
+    await db.matchLogs.bulkUpdate(before.games.map(g => ({ key: g.id, changes: edit })))
+    return { before, after: await readSeries(seriesId) }
+  })
+}
+
+/**
+ * Deletes one game. When it was the last one, the row goes too, unless the
+ * match ended in a way whose result stands without games.
+ */
+export async function deleteGame(id: string): Promise<Mutation> {
+  return db.transaction('rw', db.series, db.matchLogs, async () => {
+    const game = await db.matchLogs.get(id)
+    if (!game) throw new SeriesValidationError('Game not found')
+    const before = await readSeries(game.seriesId ?? game.id)
+
+    await db.matchLogs.delete(id)
+    const row = before.row
+    const lastGame = before.games.every(g => g.id === id)
+    // Ends that carry an explicit result stand without games.
+    if (row && lastGame && !(row.end && OVERRIDE_RESULTS[row.end])) {
+      await db.series.delete(row.id)
+    }
+    return { before, after: await readSeries(before.seriesId) }
   })
 }
 
