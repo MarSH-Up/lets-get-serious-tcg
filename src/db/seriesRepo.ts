@@ -138,6 +138,13 @@ function assertOnlyKeys(value: unknown, allowed: readonly string[], what: string
   }
 }
 
+/** A verified "decided" row whose games decide the match; false for any other row. */
+function decidedByGames(snapshot: SeriesSnapshot): boolean {
+  const row = snapshot.row
+  if (row?.verification !== 'verified' || row.end !== 'decided') return false
+  return gamesDecideMatch(row.bestOf ?? 1, snapshot.games.map(g => g.result))
+}
+
 function hasDuplicateGameNumbers(games: MatchLog[]): boolean {
   const numbers = games.map(g => g.gameNumber).filter((n): n is number => n != null)
   return new Set(numbers).size < numbers.length
@@ -283,10 +290,9 @@ export async function updateGame(id: string, edit: GameEdit): Promise<Mutation> 
     await db.matchLogs.update(id, edit)
     const after = await readSeries(before.seriesId)
 
-    // Throwing aborts the transaction, so a refused edit writes nothing.
-    const row = after.row
-    if (row?.verification === 'verified' && row.end === 'decided'
-      && !gamesDecideMatch(row.bestOf ?? 1, after.games.map(g => g.result))) {
+    // Throwing aborts the transaction, so a refused edit writes nothing. Only a change
+    // that breaks the match is refused; a series already undecided stays editable.
+    if (decidedByGames(before) && !decidedByGames(after)) {
       throw new SeriesValidationError('This change leaves the match undecided. Change how it ended first.')
     }
     if ('gameNumber' in edit && !hasDuplicateGameNumbers(before.games) && hasDuplicateGameNumbers(after.games)) {
@@ -340,6 +346,9 @@ export async function deleteGame(id: string): Promise<Mutation> {
     await db.matchLogs.delete(id)
     const row = before.row
     const lastGame = before.games.every(g => g.id === id)
+    if (!lastGame && decidedByGames(before) && !decidedByGames(await readSeries(before.seriesId))) {
+      throw new SeriesValidationError('Deleting this game leaves the match undecided. Delete the whole match from History instead.')
+    }
     // Ends that carry an explicit result stand without games.
     if (row && lastGame && !(row.end && OVERRIDE_RESULTS[row.end])) {
       await db.series.delete(row.id)

@@ -329,6 +329,24 @@ describe('Editing a game of a series', () => {
     expect(await dump()).toEqual(before)
   })
 
+  it('refuses to delete a game that decided the match and says why', async () => {
+    const { games } = await seedSeries([newGame({ result: 'win' }), newGame({ result: 'win' })])
+    const before = await dump()
+    renderEditScreen(games[0].id)
+    await waitForLoaded()
+
+    fireEvent.click(screen.getByText('Delete log'))
+    fireEvent.click(screen.getByText('Delete'))
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        'Deleting this game leaves the match undecided. Delete the whole match from History instead.',
+      )
+    })
+    expect(navigate).not.toHaveBeenCalled()
+    expect(await dump()).toEqual(before)
+  })
+
   it('edits a series-scoped setup on every game of the match', async () => {
     const { row, games } = await seedSeries([newGame(), newGame()], 'series')
     renderEditScreen(games[0].id)

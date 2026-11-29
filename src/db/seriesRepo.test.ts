@@ -296,6 +296,50 @@ describe('series repository', () => {
     expect(await dump()).toEqual(before)
   })
 
+  it('updateGame still edits a verified series that was already undecided', async () => {
+    // A verified "decided" 2-0 that lost a game outside the repository.
+    const { games } = await createSeries(input({ games: [newGame({ result: 'win' }), newGame({ result: 'win' })] }))
+    await db.matchLogs.delete(games[0].id)
+
+    await updateGame(games[1].id, { notes: 'kept the read on their Boss' })
+    await updateGame(games[1].id, { result: 'loss' })
+
+    const stored = await db.matchLogs.get(games[1].id)
+    expect(stored?.notes).toBe('kept the read on their Boss')
+    expect(stored?.result).toBe('loss')
+  })
+
+  it('updateGame accepts a game number that was already duplicated', async () => {
+    const { games } = await createSeries(input())
+    await db.matchLogs.update(games[2].id, { gameNumber: 1 })
+
+    await updateGame(games[2].id, { gameNumber: 1, notes: 'same number as before' })
+
+    expect((await db.matchLogs.get(games[2].id))?.notes).toBe('same number as before')
+  })
+
+  it('deleteGame refuses to leave a verified decided match undecided', async () => {
+    const { games } = await createSeries(input({ games: [newGame({ result: 'win' }), newGame({ result: 'win' })] }))
+    const before = await dump()
+
+    const error: unknown = await deleteGame(games[0].id).catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(SeriesValidationError)
+    expect((error as Error).message)
+      .toBe('Deleting this game leaves the match undecided. Delete the whole match from History instead.')
+    expect(await dump()).toEqual(before)
+  })
+
+  it('deleteGame allows a delete that keeps the match decided', async () => {
+    const { row, games } = await createSeries(input())
+    const lost = games.find(g => g.result === 'loss')!
+
+    await deleteGame(lost.id)
+
+    expect(await db.matchLogs.count()).toBe(2)
+    expect(await db.series.get(row.id)).toEqual(row)
+  })
+
   it('updateSeriesAssessment writes setup and brick to every game and undoes exactly', async () => {
     const { row } = await createSeries(input({ assessmentScope: 'series' }))
     const before = await dump()
@@ -331,10 +375,12 @@ describe('series repository', () => {
   it('deleteGame removes one game and keeps the row while games remain', async () => {
     const { row, games } = await createSeries(input())
     const before = await dump()
+    // W L W: dropping the lost game keeps the match decided.
+    const lost = games.find(g => g.result === 'loss')!
 
-    const m = await deleteGame(games[2].id)
+    const m = await deleteGame(lost.id)
 
-    expect(await db.matchLogs.get(games[2].id)).toBeUndefined()
+    expect(await db.matchLogs.get(lost.id)).toBeUndefined()
     expect(await db.matchLogs.count()).toBe(2)
     expect(await db.series.get(row.id)).toEqual(row)
     expect(m.before.games).toHaveLength(3)
