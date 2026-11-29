@@ -369,7 +369,7 @@ export function MetaOverview(): JSX.Element {
 
   if (isDesktop) {
     return (
-      <div className="mx-auto grid max-w-6xl content-start gap-6 p-8">
+      <div className="mx-auto flex max-w-6xl flex-col gap-6 p-8">
         <header className="grid content-start gap-1">
           <h1 className="text-2xl font-semibold tracking-tight">Meta</h1>
           <p className="text-sm text-muted-foreground">{summary}</p>
