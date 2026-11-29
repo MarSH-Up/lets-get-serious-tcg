@@ -91,3 +91,5 @@ Developer: Mario
 - Official results can be imported by hand from a JSON file. The import screen now lists past imports and can delete one after you confirm, which removes it from every view and from future backups
 - A connection that drops in the middle of a download is now retried on its own instead of failing for good
 - App version is now v1.7.0 (not deployed)
+- Clicking a player's name in a tournament's standings opens that player's decklist
+- Second on-screen check of the Meta section on desktop and phone size: tournament list, decklists, copy list, official import and its delete, filters and empty states all behave as expected; two small visual touch-ups (dates stay on one line, shorter Filters tile text)
