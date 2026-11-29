@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest'
 import 'fake-indexeddb/auto'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import Home from './Home'
 import { db } from '../db/database'
@@ -100,6 +100,29 @@ async function seedDashboard() {
   await db.series.bulkAdd([
     seriesRow('abandoned-1'),
     seriesRow('orphan', { end: 'decided' }),
+  ])
+}
+
+/**
+ * seedDashboard (session s1, 2 wins and 1 loss, 1 abandoned, 1 needing attention) plus a
+ * session s2 with different figures: 2 single-game losses, a decided best of three won
+ * 2-0, a verified concession with no games (a loss) and an abandoned match.
+ * s1 alone: 3 matches, 2-1-0, 67%. s1 + s2: 7 matches, 3-4-0, 43%.
+ */
+async function seedTwoSessions() {
+  await seedDashboard()
+  await db.matchLogs.bulkAdd([
+    game({ sessionId: 's2', result: 'loss' }),
+    game({ sessionId: 's2', result: 'loss' }),
+    game({ sessionId: 's2', seriesId: 'bo3-s2', bestOf: 3, gameNumber: 1, result: 'win' }),
+    game({ sessionId: 's2', seriesId: 'bo3-s2', bestOf: 3, gameNumber: 2, result: 'win' }),
+    game({ sessionId: 's2', seriesId: 'abandoned-2', result: 'loss' }),
+  ])
+  const s2Context = { ...seriesRow('x').context, sessionId: 's2' }
+  await db.series.bulkAdd([
+    seriesRow('bo3-s2', { sessionId: 's2', end: 'decided', context: s2Context }),
+    seriesRow('concession-s2', { sessionId: 's2', end: 'concession', resultOverride: 'loss', context: s2Context, createdAt: '2026-08-18T11:00:00.000Z' }),
+    seriesRow('abandoned-2', { sessionId: 's2', context: s2Context }),
   ])
 }
 
@@ -229,41 +252,75 @@ describe('Home while the series rows load (skeleton)', () => {
   })
 })
 
-describe('Home with an active session on a phone', () => {
+function valuesIn(container: HTMLElement | null | undefined, labels: string[]): Record<string, string | undefined> {
+  const scope = within(container as HTMLElement)
+  return Object.fromEntries(labels.map(label => [label, scope.getByText(label).nextElementSibling?.textContent ?? undefined]))
+}
+
+function sessionCard(): HTMLElement {
+  return screen.getByText('Logged').parentElement?.parentElement as HTMLElement
+}
+
+function allTimeCard(): HTMLElement {
+  return screen.getByText('All-time').parentElement as HTMLElement
+}
+
+describe('Home with an active session, two sessions logged', () => {
   beforeEach(() => {
     useActiveSession.getState().setActiveSession(session('s1', true), DECK, VERSION)
   })
 
-  it('shows the same session figures as desktop', async () => {
-    await seedDashboard()
+  async function expectSessionOnly() {
+    // Session figures: only s1 (2-1-0), never the s2 loss, win, concession or abandoned match.
+    expect(valuesIn(sessionCard(), ['Win rate', 'Logged', 'Record'])).toEqual({ 'Win rate': '67%', Logged: '3', Record: '2–1–0' })
+    expect(screen.getByText('1-win streak')).toBeTruthy()
+    expect(screen.getByText('league · match 4')).toBeTruthy()
+    expect(screen.getByText('1 match not finished, excluded')).toBeTruthy()
+    expect(screen.getByText('1 match needs attention, excluded (see History)')).toBeTruthy()
+    expect(screen.queryByText('2 matches not finished, excluded')).toBeNull()
+    // All-time: s1 + s2, 3-4-0 over 7 matches.
+    expect(valuesIn(allTimeCard(), ['Matches', 'Win rate', 'Wins', 'Losses'])).toEqual({ Matches: '7', 'Win rate': '43%', Wins: '3', Losses: '4' })
+  }
 
-    desktop = true
-    const view = renderHome()
-    await screen.findByText("You're up next.")
-    const desktopStreak = screen.getByText('1-win streak').textContent
-    const desktopNote = screen.getByText('1 match not finished, excluded').textContent
-    const desktopAttention = screen.getByText('1 match needs attention, excluded (see History)').textContent
-    const desktopNext = screen.getByText('league · match 4').textContent
-    view.unmount()
-
-    desktop = false
+  it('phone: session figures cover only the active session, all-time covers both', async () => {
+    await seedTwoSessions()
     renderHome()
     await screen.findByText('Log next match')
-    expect(screen.getByText('67').nextSibling?.textContent).toBe('%')
-    expect(screen.getByText('Logged').nextElementSibling?.textContent).toBe('3')
-    expect(screen.getByText('Record').nextElementSibling?.textContent).toBe('2–1–0')
-    expect(screen.getByText(desktopStreak ?? '')).toBeTruthy()
-    expect(screen.getByText(desktopNote ?? '')).toBeTruthy()
-    expect(screen.getByText(desktopAttention ?? '')).toBeTruthy()
-    expect(screen.getByText(desktopNext ?? '')).toBeTruthy()
+    await expectSessionOnly()
+    expect(screen.getByText('Last 3 matches')).toBeTruthy()
+    expect(screen.getAllByText('W')).toHaveLength(2)
+    expect(screen.getAllByText('L')).toHaveLength(1)
   })
 
-  it('shows the all-time figures the desktop card shows', async () => {
-    await seedDashboard()
+  it('desktop: the same split between session and all-time', async () => {
+    await seedTwoSessions()
+    desktop = true
     renderHome()
-    await screen.findByText('All-time')
-    expect(screen.getByText('All-time').parentElement?.textContent).toContain('3')
-    expect(screen.getByText('All-time').parentElement?.textContent).toContain('67%')
+    await screen.findByText("You're up next.")
+    await expectSessionOnly()
+    expect(screen.getByText('Last 3 matches')).toBeTruthy()
+  })
+})
+
+describe('Home with no session, two sessions logged', () => {
+  it('shows s1 + s2 in the dashboard, with the same numbers on phone and desktop', async () => {
+    await seedTwoSessions()
+    const expectBoth = () => {
+      expect(tile('Matches')).toBe('7')
+      expect(tile('Win rate')).toBe('43%')
+      expect(tile('Record')).toBe('3–4–0')
+      expect(screen.getByText('2 matches not finished, excluded')).toBeTruthy()
+      expect(screen.getByText('1 match needs attention, excluded (see History)')).toBeTruthy()
+    }
+    desktop = true
+    const view = renderHome()
+    await screen.findByText('Dashboard')
+    expectBoth()
+    view.unmount()
+    desktop = false
+    renderHome()
+    await screen.findByText('Top matchups')
+    expectBoth()
   })
 })
 
