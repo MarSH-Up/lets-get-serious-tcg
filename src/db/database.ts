@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import dexieCloud from 'dexie-cloud-addon'
-import type { Session, Deck, DeckVersion, MatchLog, Archetype, SeriesRow } from '../types'
+import type { Session, Deck, DeckVersion, MatchLog, Archetype, SeriesRow, TestingPlan } from '../types'
 import { applySchema } from './schema'
 
 /**
@@ -20,6 +20,7 @@ export class PokemonTrackerDB extends Dexie {
   matchLogs!: Table<MatchLog>
   archetypes!: Table<Archetype>
   series!: Table<SeriesRow>
+  testingPlans!: Table<TestingPlan>
 
   constructor() {
     super('pokemon-tracker', cloudEnabled ? { addons: [dexieCloud] } : undefined)

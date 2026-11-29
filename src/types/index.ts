@@ -44,6 +44,8 @@ export interface Session {
   bestOf?: 1 | 3
   goal?: string
   notes?: string
+  /** Default testing plan for series logged in this session; a series may override it. */
+  testingPlanId?: string
   isActive: boolean
   createdAt: string
 }
@@ -138,6 +140,48 @@ export interface SeriesRow {
   note?: string
   createdAt: string
   updatedAt: string
+}
+
+export type PlanFormat = 'bo1' | 'bo3' | 'mixed'
+export type PlanStatus = 'active' | 'completed' | 'archived'
+
+export interface PlanTarget {
+  archetypeId: string
+  archetypeName: string
+  targetMatches: number
+  targetWinRate?: number
+}
+
+export interface PlanRevision {
+  at: string
+  field: 'hypothesis' | 'targets' | 'format'
+  previous: string | PlanTarget[]
+}
+
+export interface TestingPlan {
+  id: string
+  name: string
+  deckId: string
+  deckVersionId: string
+  deckName: string
+  versionLabel: string
+  baselineVersionId?: string
+  baselineVersionLabel?: string
+  hypothesis: string
+  format: PlanFormat
+  targets: PlanTarget[]
+  /** Reserved for M8; always empty until then. */
+  skillObjectives: never[]
+  origin: { kind: 'manual' }
+  revisions: PlanRevision[]
+  status: PlanStatus
+  verdict?: HypothesisVerdict
+  verdictNotes?: string
+  notes?: string
+  conclusions?: string
+  createdAt: string
+  updatedAt: string
+  completedAt?: string
 }
 
 export interface MatchLog {

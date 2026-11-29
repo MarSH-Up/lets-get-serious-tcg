@@ -26,6 +26,16 @@ function openV3Db() {
   return db
 }
 
+/** The v4 schema, i.e. an install that already has the series table. */
+function openV4Db() {
+  const db = openV3Db()
+  db.version(4).stores({
+    matchLogs: '&id, sessionId, createdAt, result, seriesId, myDeckVersionId',
+    series: '&id, sessionId, myDeckVersionId, createdAt',
+  })
+  return db
+}
+
 /** The current schema, as the app declares it. */
 function openCurrentDb() {
   const db = new Dexie(DB_NAME)
@@ -106,7 +116,7 @@ describe('v3 series migration', () => {
     const db = openCurrentDb()
     await db.open()
     expect(await db.table('matchLogs').count()).toBe(0)
-    expect(db.verno).toBe(4)
+    expect(db.verno).toBe(5)
     db.close()
   })
 
@@ -152,5 +162,44 @@ describe('v3 series migration', () => {
 
     expect(after).toEqual(before)
     expect(seriesCount).toBe(0)
+  })
+})
+
+describe('v5 testing plans', () => {
+  beforeEach(async () => {
+    await Dexie.delete(DB_NAME)
+  })
+
+  it('opening v4 data with v5 changes no row', async () => {
+    n = 0
+    const v4 = openV4Db()
+    await v4.open()
+    await v4.table('sessions').add({ id: 's1', type: 'league', isActive: true, createdAt: '2026-08-18T10:00:00.000Z' })
+    await v4.table('matchLogs').bulkAdd([
+      legacyGame({ id: 'a1', seriesId: 'series-a', roundNumber: 1, gameNumber: 1 }),
+      legacyGame({ id: 'a2', seriesId: 'series-a', roundNumber: 1, gameNumber: 2 }),
+    ])
+    await v4.table('series').add({ id: 'series-a', sessionId: 's1', myDeckVersionId: 'dv1', createdAt: '2026-08-18T10:00:00.000Z' })
+    const before = {
+      sessions: await v4.table('sessions').orderBy('id').toArray(),
+      matchLogs: await v4.table('matchLogs').orderBy('id').toArray(),
+      series: await v4.table('series').orderBy('id').toArray(),
+    }
+    v4.close()
+
+    const db = openCurrentDb()
+    await db.open()
+    const after = {
+      sessions: await db.table('sessions').orderBy('id').toArray(),
+      matchLogs: await db.table('matchLogs').orderBy('id').toArray(),
+      series: await db.table('series').orderBy('id').toArray(),
+    }
+    const plans = await db.table('testingPlans').count()
+    const bySeriesPlan = await db.table('series').where('testingPlanId').equals('p1').count()
+    db.close()
+
+    expect(after).toEqual(before)
+    expect(plans).toBe(0)
+    expect(bySeriesPlan).toBe(0)
   })
 })
