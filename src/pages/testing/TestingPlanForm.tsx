@@ -15,7 +15,7 @@ import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { db } from '@/db/database'
 import {
   PlanLockedError, PlanValidationError, createPlan, deletePlan, duplicatePlan, restorePlan, setPlanStatus,
-  updatePlan, validatePlanInput, type PlanInput, type PlanPatch,
+  updatePlan, validatePlanInput, validateTargets, type PlanInput, type PlanPatch,
 } from '@/db/testingPlanRepo'
 import { exportPlanTemplate } from '@/utils/planJson'
 import { cn } from '@/lib/utils'
@@ -132,10 +132,16 @@ interface FormValues {
   name: string
   input: PlanInput
   incompleteRows: boolean
+  /**
+   * A locked plan whose deck, version and baseline are unchanged: the repository
+   * does not re-check them, so the form does not either. Its version may have
+   * been deleted since, and the rest of the plan must still save.
+   */
+  identityKept: boolean
 }
 
 /** Required-field messages first, then the repository's own rules, so the form and the write path never disagree. */
-function formErrors({ name, input, incompleteRows }: FormValues, allVersions: DeckVersion[]): string[] {
+function formErrors({ name, input, incompleteRows, identityKept }: FormValues, allVersions: DeckVersion[]): string[] {
   const list: string[] = []
   if (!name) list.push('Give the plan a name')
   if (!input.deckId) list.push('Pick a deck')
@@ -146,7 +152,8 @@ function formErrors({ name, input, incompleteRows }: FormValues, allVersions: De
   // Without a deck and version the identity rules only repeat the messages above; the target rules still apply.
   const identityKnown = input.deckId !== '' && input.deckVersionId !== ''
   const checked = identityKnown ? input : { ...input, baselineVersionId: undefined }
-  for (const message of validatePlanInput(checked, allVersions)) {
+  const rules = identityKept ? validateTargets(input) : validatePlanInput(checked, allVersions)
+  for (const message of rules) {
     const repeats = !identityKnown && message === 'The version under test must belong to the deck'
     const redundant = incompleteRows && message === 'Add at least one target matchup'
     if (!repeats && !redundant && !list.includes(message)) list.push(message)
@@ -212,7 +219,9 @@ function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
       notes: notes.trim() || undefined,
     }
     const input: PlanInput = { ...fields, status }
-    const found = formErrors({ name: fields.name, input, incompleteRows: rows.some(r => !r.archetypeId) }, versions)
+    const identityKept = locked && plan !== undefined && fields.deckId === plan.deckId
+      && fields.deckVersionId === plan.deckVersionId && fields.baselineVersionId === plan.baselineVersionId
+    const found = formErrors({ name: fields.name, input, incompleteRows: rows.some(r => !r.archetypeId), identityKept }, versions)
     if (found.length > 0) {
       showErrors(found)
       return
@@ -222,7 +231,7 @@ function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
       if (plan) {
         await updatePlan(plan.id, fields satisfies PlanPatch)
         toast.success('Plan saved')
-        navigate('/testing')
+        navigate(`/testing/${plan.id}`)
       } else {
         const created = await createPlan(input)
         toast.success('Plan created')

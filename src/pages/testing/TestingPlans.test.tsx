@@ -319,10 +319,29 @@ describe('Plan form', () => {
 
     fireEvent.change(screen.getByLabelText('Hypothesis'), { target: { value: 'A sharper idea' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save plan' }))
-    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/testing'), SLOW)
+    // Saving an edit returns to the plan, not the list.
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(`/testing/${plan.id}`), SLOW)
     const saved = await db.testingPlans.get(plan.id)
     expect(saved).toMatchObject({ hypothesis: 'A sharper idea', deckId: 'd1', deckVersionId: 'v1' })
     expect(saved?.revisions).toHaveLength(1)
+  })
+
+  it('still saves a locked plan whose version was deleted', async () => {
+    const plan = await createPlan(PLAN)
+    await createSeries(bo1(plan.id))
+    await db.deckVersions.delete('v1')
+    renderAt(`/testing/${plan.id}/edit`)
+    expect(await screen.findByText('Locked: this plan has matches. Duplicate it to test another version.')).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Hypothesis'), { target: { value: 'Still worth testing' } })
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Version list was cleaned up' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save plan' }))
+
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(`/testing/${plan.id}`), SLOW)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(await db.testingPlans.get(plan.id)).toMatchObject({
+      hypothesis: 'Still worth testing', notes: 'Version list was cleaned up', deckVersionId: 'v1', versionLabel: 'v1.0.0',
+    })
   })
 
   it('does not show the lock note while the plan has no matches', async () => {

@@ -97,7 +97,8 @@ export function checkPlanCompatibility(
   return null
 }
 
-function validateTargets(input: Pick<PlanInput, 'targets' | 'format' | 'status'>): string[] {
+/** The target, format and status rules alone, without the deck identity. */
+export function validateTargets(input: Pick<PlanInput, 'targets' | 'format' | 'status'>): string[] {
   const errors: string[] = []
   if (!FORMATS.includes(input.format)) errors.push(`Unknown format: ${String(input.format)}`)
   if (!STATUSES.includes(input.status)) errors.push(`Unknown status: ${String(input.status)}`)
