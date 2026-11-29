@@ -122,3 +122,21 @@ describe('Starting a session with a testing plan', () => {
     expect(await db.sessions.count()).toBe(0)
   })
 })
+
+describe('Starting a session ends the others', () => {
+  it('leaves exactly one active session: the new one', async () => {
+    const old = { type: 'league' as const, location: 'Store', sessionDate: '2026-08-10', myDeckId: 'd1', myDeckVersionId: 'v1', isActive: true }
+    await db.sessions.bulkAdd([
+      { ...old, id: 'old-1', createdAt: '2026-08-10T09:00:00.000Z' },
+      { ...old, id: 'old-2', createdAt: '2026-08-11T09:00:00.000Z' },
+    ])
+    await fillSession('BO1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Session' }))
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/'))
+    const active = (await db.sessions.toArray()).filter(s => s.isActive)
+    expect(active).toHaveLength(1)
+    expect(['old-1', 'old-2']).not.toContain(active[0].id)
+  })
+})

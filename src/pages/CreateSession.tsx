@@ -79,8 +79,6 @@ export default function CreateSession() {
       return
     }
 
-    await db.sessions.where('isActive').equals(1).modify({ isActive: false })
-
     const session: Session = {
       id: uuidv4(),
       type: sessionType as Session['type'],
@@ -95,7 +93,11 @@ export default function CreateSession() {
       createdAt: new Date().toISOString(),
     }
 
-    await db.sessions.add(session)
+    // IndexedDB cannot index booleans, so active sessions are found by scanning.
+    await db.transaction('rw', db.sessions, async () => {
+      await db.sessions.filter(s => s.isActive).modify({ isActive: false })
+      await db.sessions.add(session)
+    })
     setActiveSession(session, deck, version)
     toast.success('Session started!')
     navigate('/')
