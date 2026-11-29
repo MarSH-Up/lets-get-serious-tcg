@@ -1,7 +1,9 @@
 import type { JSX } from 'react'
+import { Link } from 'react-router-dom'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { useArchetypes } from '@/hooks/useArchetypes'
 import type { MetaShareResult, MetaShareRow } from '@/meta/metaStats'
+import { archetypeHref } from '@/meta/paths'
 import { formatShare } from './format'
 
 interface Row {
@@ -53,10 +55,10 @@ export function ArchetypeShareList(props: { share: MetaShareResult; limit?: numb
             {rows.map(r => (
               <tr key={r.id} className="border-t border-border">
                 <td className="py-2 pr-3">
-                  <span className="flex items-center gap-2">
+                  <Link to={archetypeHref(r.id)} className="flex min-h-10 items-center gap-2 underline-offset-4 hover:underline">
                     <ArchetypeSprite icons={r.icons} name={r.name} size={24} />
                     <span>{r.name}</span>
-                  </span>
+                  </Link>
                 </td>
                 <td className="py-2 pr-3 text-right font-mono font-semibold tabular-nums">{r.share}</td>
                 <td className="py-2 text-right text-muted-foreground tabular-nums">{r.entries}</td>
@@ -71,13 +73,18 @@ export function ArchetypeShareList(props: { share: MetaShareResult; limit?: numb
   return (
     <ul className="grid min-w-0 gap-1">
       {rows.map(r => (
-        <li key={r.id} className="flex min-w-0 items-center gap-3 py-1">
-          <ArchetypeSprite icons={r.icons} name={r.name} size={28} />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium">{r.name}</span>
-            <span className="block text-xs text-muted-foreground">{r.entries}</span>
-          </span>
-          <span className="font-mono text-base font-semibold tabular-nums">{r.share}</span>
+        <li key={r.id}>
+          <Link
+            to={archetypeHref(r.id)}
+            className="flex min-h-10 min-w-0 items-center gap-3 rounded-lg py-1 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            <ArchetypeSprite icons={r.icons} name={r.name} size={28} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium">{r.name}</span>
+              <span className="block text-xs text-muted-foreground">{r.entries}</span>
+            </span>
+            <span className="font-mono text-base font-semibold tabular-nums">{r.share}</span>
+          </Link>
         </li>
       ))}
     </ul>

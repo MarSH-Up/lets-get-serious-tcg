@@ -4,6 +4,7 @@ import { ExternalLinkIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { BentoGrid, BentoTile } from '@/components/bento'
+import { DecklistCards } from '@/components/meta/DecklistCards'
 import { MetaSheet } from '@/components/meta/MetaSheet'
 import { OFFICIAL_LABEL, SETTING_LABEL, STATUS_LABEL, formatShare, playersLabel, plural, tournamentDay } from '@/components/meta/format'
 import { Button } from '@/components/ui/button'
@@ -12,7 +13,6 @@ import { useArchetypes } from '@/hooks/useArchetypes'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { setUserMapping, useArchetypeMappings } from '@/meta/archetypeSync'
 import { LIVE_JOB_STATUSES, tournamentHref, useNow, useTournamentDetail, type TournamentDetailData } from '@/meta/hooks'
-import { decklistText } from '@/meta/decklistText'
 import { setLinkStatus } from '@/meta/links'
 import {
   availability,
@@ -42,8 +42,6 @@ const TABS: Record<TabKey, { label: string; analysis: MetaAnalysis; endpoints: S
   decklists: { label: 'Decklists', analysis: 'decklists', endpoints: ['standings'] },
   topcut: { label: 'Top cut', analysis: 'topCut', endpoints: ['standings', 'details'] },
 }
-
-const SECTION_LABEL = { pokemon: 'Pokémon', trainer: 'Trainer', energy: 'Energy' } as const
 
 const nowIso = () => new Date().toISOString()
 
@@ -497,40 +495,6 @@ function byPlacingThenPlayer(standingOf: Map<string, MetaStanding>) {
 /** "#1 · Official record 9-1-1": the organizer-recorded W-L-T (spec 6.3), not the valid pairing record. */
 function placingLine(s: MetaStanding): string {
   return `${s.placing === null ? 'Unplaced' : `#${s.placing}`} · Official record ${record(s.record)}`
-}
-
-function copyList(d: MetaDecklist) {
-  Promise.resolve()
-    .then(() => navigator.clipboard.writeText(decklistText(d.cards)))
-    .then(() => toast.success('Decklist copied'))
-    .catch(() => toast.error('Could not copy the decklist'))
-}
-
-function DecklistCards({ d }: { d: MetaDecklist }) {
-  return (
-    <div className="grid gap-2 border-t border-border px-3 py-2">
-      {(['pokemon', 'trainer', 'energy'] as const).map(section => {
-        const cards = d.cards.filter(c => c.section === section)
-        if (cards.length === 0) return null
-        return (
-          <div key={section} className="grid gap-0.5">
-            <h4 className="text-xs font-semibold text-muted-foreground">{SECTION_LABEL[section]}</h4>
-            <ul className="grid gap-0.5 text-sm">
-              {cards.map(c => (
-                <li key={`${c.set}-${c.number}-${c.name}`} className="flex justify-between gap-2">
-                  <span>{`${c.count} ${c.name}`}</span>
-                  <span className="text-xs text-muted-foreground">{`${c.set} ${c.number}`}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )
-      })}
-      <Button variant="outline" className="min-h-10 justify-self-start" onClick={() => copyList(d)}>
-        Copy list
-      </Button>
-    </div>
-  )
 }
 
 /** `focusPlayer` is consumed once on mount: that list opens (under the "All" filter), scrolls into view and takes focus. */
