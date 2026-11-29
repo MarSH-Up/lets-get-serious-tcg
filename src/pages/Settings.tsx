@@ -39,8 +39,9 @@ export default function Settings() {
   async function handleClearAll() {
     setClearing(true)
     try {
-      await db.transaction('rw', db.sessions, db.decks, db.deckVersions, db.matchLogs, async () => {
+      await db.transaction('rw', [db.sessions, db.decks, db.deckVersions, db.matchLogs, db.series], async () => {
         await db.matchLogs.clear()
+        await db.series.clear()
         await db.sessions.clear()
         await db.deckVersions.clear()
         await db.decks.clear()
