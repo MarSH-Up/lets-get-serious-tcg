@@ -66,6 +66,34 @@ const C = playTournament(2, 5)
 const rowOf = (name: string) => screen.getByText(name).closest('[data-tournament]') as HTMLElement
 
 describe('Tournament explorer', () => {
+  it('lists newest first, then the bigger event, on mobile and desktop and in both groups', async () => {
+    const rows = [
+      playTournament(0, 8),
+      playTournament(1, 2, { players: 70 }),
+      playTournament(2, 20),
+      playTournament(3, 2, { players: 200 }),
+      playTournament(4, 5),
+    ]
+    await metaDb.tournaments.bulkPut(rows)
+    const expected = ['Fictional Cup 4', 'Fictional Cup 2', 'Fictional Cup 5', 'Fictional Cup 1', 'Fictional Cup 3']
+    const names = (group: HTMLElement) =>
+      within(group).getAllByRole('link').filter(a => a.getAttribute('href')?.startsWith('/meta/tournaments/')).map(a => a.textContent)
+
+    renderExplorer()
+    await screen.findByText('Fictional Cup 1')
+    expect(names(screen.getByRole('list', { name: 'Matching tournaments' }))).toEqual(expected)
+
+    cleanup()
+    desktop = true
+    renderExplorer()
+    expect(names(await screen.findByRole('table', { name: 'Matching tournaments' }))).toEqual(expected)
+
+    cleanup()
+    desktop = false
+    renderExplorer('/meta/tournaments?setting=online')
+    expect(names(await screen.findByRole('list', { name: 'Awaiting details' }))).toEqual(expected)
+  })
+
   it('stacked tiles on mobile, table on desktop', async () => {
     await metaDb.tournaments.bulkPut([A, B])
     renderExplorer()

@@ -153,6 +153,11 @@ function TournamentRow(props: RowProps) {
   )
 }
 
+/** Newest first; on the same date, the bigger event first. */
+function byDateThenPlayers(a: MetaTournament, b: MetaTournament): number {
+  return Date.parse(b.date) - Date.parse(a.date) || (b.players ?? -1) - (a.players ?? -1)
+}
+
 function TournamentGroup(props: {
   label: string
   ts: MetaTournament[]
@@ -235,7 +240,8 @@ export function TournamentExplorer(): JSX.Element {
   }
 
   const row = { live, now, onToggle: toggle, search }
-  const { matching, awaitingDetails } = meta.result
+  const matching = [...meta.result.matching].sort(byDateThenPlayers)
+  const awaitingDetails = [...meta.result.awaitingDetails].sort(byDateThenPlayers)
 
   return (
     <div className={cn('grid min-w-0 gap-4', isDesktop ? 'mx-auto max-w-6xl p-8' : 'px-4 pt-5 pb-6')}>
