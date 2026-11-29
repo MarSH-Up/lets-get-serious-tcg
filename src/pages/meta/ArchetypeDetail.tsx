@@ -6,7 +6,7 @@ import { BentoGrid, BentoTile, StatTile } from '@/components/bento'
 import { DecklistCards } from '@/components/meta/DecklistCards'
 import { FilterBar } from '@/components/meta/FilterBar'
 import { FilterSheet } from '@/components/meta/FilterSheet'
-import { basedOn, filterSummary, formatShare, plural, rateText, recordText } from '@/components/meta/format'
+import { basedOn, filterSummary, formatShare, overallLine, plural, rateText, recordText } from '@/components/meta/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useArchetypes } from '@/hooks/useArchetypes'
@@ -20,30 +20,13 @@ import { archetypeOverall, cellStat, findCell } from '@/meta/matrix'
 import { archetypeHref, matchupsHref, META_PATHS } from '@/meta/paths'
 import { useCompetitivePeriods } from '@/meta/periods'
 import { shareTrend } from '@/meta/trends'
-import type { MetaTournament } from '@/meta/types'
+import { readIncludeMirrors, writeIncludeMirrors } from '@/meta/mirrorsPreference'
+import { organizerOptions } from '@/meta/organizers'
 import { formatPct, winRate } from '@/utils/wilson'
 
 const TREND_WEEKS = 4
 const PAGE_SIZE = 20
 const RATE_TITLE = 'Win rate (valid pairing record)'
-const TOURNAMENTS_PATH = '/meta/tournaments'
-const MIRRORS_KEY = 'lgs.meta.matrix.mirrors'
-
-function readMirrors(): boolean {
-  try {
-    return localStorage.getItem(MIRRORS_KEY) === 'true'
-  } catch {
-    return false
-  }
-}
-
-function writeMirrors(on: boolean): void {
-  try {
-    localStorage.setItem(MIRRORS_KEY, String(on))
-  } catch {
-    return
-  }
-}
 
 function dayLabel(day: string): string {
   return new Date(`${day.slice(0, 10)}T00:00:00.000Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
@@ -56,24 +39,6 @@ function placingText(placing: number | null): string {
   if (lastTwo >= 11 && lastTwo <= 13) return `${placing}th`
   const suffix = { 1: 'st', 2: 'nd', 3: 'rd' }[placing % 10] ?? 'th'
   return `${placing}${suffix}`
-}
-
-/**
- * Organizers of the stored tournaments for the filter sheet: named ones first, then the id fallbacks
- * (the list endpoint carries only the id; the name arrives with details).
- */
-function organizerOptions(ts: MetaTournament[]): Array<{ id: string; name: string }> {
-  const names = new Map<string, string | null>()
-  for (const t of ts) {
-    if (t.organizerId === null) continue
-    if (t.organizerName || !names.has(t.organizerId)) names.set(t.organizerId, t.organizerName || null)
-  }
-  const named = [...names].flatMap(([id, name]) => (name ? [{ id, name }] : []))
-  const unnamed = [...names].flatMap(([id, name]) => (name ? [] : [{ id, name: `Organizer ${id}` }]))
-  return [
-    ...named.sort((a, b) => a.name.localeCompare(b.name)),
-    ...unnamed.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })),
-  ]
 }
 
 const linkButton =
@@ -129,15 +94,12 @@ function RateBody(props: { data: MetaDataset; archetypeId: string; includeMirror
   // The mirror cell's own W-L-T are player observations (two per match) and never form a record or a sample.
   const mirrorCounted = includeMirrors && mirror !== null
   const n = nonMirror.n + (mirrorCounted ? mirror.n : 0)
+  const line = overallLine(overall)
   const hasRate = overall.rate !== null
   return (
     <>
       <span className="font-mono text-[26px] leading-none font-semibold tracking-tight tabular-nums">{rateText(overall.rate)}</span>
-      {hasRate && (
-        <span className="mt-1.5 text-xs text-muted-foreground tabular-nums">
-          {`${recordText({ wins: nonMirror.W, losses: nonMirror.L, ties: nonMirror.T })}${mirrorCounted ? ' non-mirror' : ''} · n=${n}`}
-        </span>
-      )}
+      {hasRate && <span className="mt-1.5 text-xs text-muted-foreground tabular-nums">{line.record}</span>}
       {hasRate && winRate(nonMirror.W, n).small && <span className="text-xs font-medium text-muted-foreground">Small sample</span>}
       {interval && (
         <span className="text-xs text-muted-foreground tabular-nums">
@@ -162,13 +124,7 @@ function RateBody(props: { data: MetaDataset; archetypeId: string; includeMirror
           <span className={cn('size-5 rounded-full bg-background shadow transition-transform', includeMirrors && 'translate-x-4')} />
         </span>
       </button>
-      {mirror && (
-        <span className="text-xs text-muted-foreground">
-          {includeMirrors
-            ? `Includes ${plural(mirror.n, 'mirror match', 'mirror matches')}; the interval uses non-mirror matches only`
-            : `${plural(mirror.n, 'mirror match', 'mirror matches')} not counted`}
-        </span>
-      )}
+      {line.note && <span className="text-xs text-muted-foreground">{line.note}</span>}
     </>
   )
 }
@@ -299,13 +255,15 @@ function DecklistsBody(props: { rows: ArchetypeListRow[]; notDownloaded: number;
       )}
       {withoutStanding > 0 && (
         <span className="mt-3 text-sm text-muted-foreground">
-          {withoutStanding === 1 ? '1 cached list has no standing and is not shown' : `${withoutStanding} cached lists have no standing and are not shown`}
+          {withoutStanding === 1
+            ? '1 cached list in the selected tournaments has no standing, so it belongs to no archetype'
+            : `${withoutStanding} cached lists in the selected tournaments have no standing, so they belong to no archetype`}
         </span>
       )}
       {notDownloaded > 0 && (
         <div className="mt-3 grid gap-2">
           <span className="text-sm text-muted-foreground">{`Decklists not downloaded for ${plural(notDownloaded, 'tournament')}`}</span>
-          <Link to={TOURNAMENTS_PATH} className={linkButton}>
+          <Link to={META_PATHS.tournaments} className={linkButton}>
             Open tournaments
           </Link>
         </div>
@@ -338,7 +296,7 @@ export function ArchetypeDetail(): JSX.Element {
   const { periods } = useCompetitivePeriods()
   const { getArchetype, loading: catalogLoading } = useArchetypes()
   const decklistData = useArchetypeDecklists(id, data)
-  const [includeMirrors, setIncludeMirrors] = useState(readMirrors)
+  const [includeMirrors, setIncludeMirrors] = useState(readIncludeMirrors)
   const [filtersOpen, setFiltersOpen] = useState(false)
 
   const organizers = useMemo(() => organizerOptions(tournaments ?? []), [tournaments])
@@ -363,7 +321,7 @@ export function ArchetypeDetail(): JSX.Element {
         <PageShell>
           <p className="mt-2 text-sm">Archetype not found</p>
           <p className="text-xs text-muted-foreground">Nothing in the local data or the archetype list has this id.</p>
-          <Link to="/meta" className={cn(linkButton, 'mt-3')}>
+          <Link to={META_PATHS.meta} className={cn(linkButton, 'mt-3')}>
             Open Meta
           </Link>
         </PageShell>
@@ -413,7 +371,7 @@ export function ArchetypeDetail(): JSX.Element {
   const rate = (
     <BentoTile size="2x1" title={RATE_TITLE}>
       <RateBody data={data} archetypeId={id} includeMirrors={includeMirrors} onToggle={() => {
-        writeMirrors(!includeMirrors)
+        writeIncludeMirrors(!includeMirrors)
         setIncludeMirrors(!includeMirrors)
       }} />
     </BentoTile>

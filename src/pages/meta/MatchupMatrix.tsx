@@ -9,7 +9,7 @@ import { FilterBar } from '@/components/meta/FilterBar'
 import { FilterSheet } from '@/components/meta/FilterSheet'
 import { MatrixGrid, type MatrixLabel } from '@/components/meta/MatrixGrid'
 import { MetaSheet } from '@/components/meta/MetaSheet'
-import { basedOn, filterSummary, plural, rateText, recordText } from '@/components/meta/format'
+import { basedOn, filterSummary, overallLine, rateText, recordText } from '@/components/meta/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useArchetypes } from '@/hooks/useArchetypes'
@@ -22,13 +22,14 @@ import { useCompetitivePeriods } from '@/meta/periods'
 import { META_PATHS, archetypeHref } from '@/meta/paths'
 import { matrixExclusionsFromSnapshot } from '@/meta/snapshotExclusions'
 import { useMetaSnapshot } from '@/meta/snapshotQueries'
-import type { MetaTournament } from '@/meta/types'
+import { readIncludeMirrors, writeIncludeMirrors } from '@/meta/mirrorsPreference'
+import { organizerOptions } from '@/meta/organizers'
 import type { MatchupCell } from '@/types'
 import { cn } from '@/lib/utils'
 import { formatPct } from '@/utils/wilson'
 
 export const MATRIX_TOPN_KEY = 'lgs.meta.matrix.topN'
-export const MATRIX_MIRRORS_KEY = 'lgs.meta.matrix.mirrors'
+export { MATRIX_MIRRORS_KEY } from '@/meta/mirrorsPreference'
 
 type TopN = '8' | '12' | 'all'
 const TOP_N: Array<[TopN, string]> = [['8', '8'], ['12', '12'], ['all', 'All']]
@@ -179,15 +180,13 @@ function MatchupsList({ view, rowId }: { view: MatrixView; rowId: string }): JSX
 function OverallBody(props: { view: MatrixView; rowId: string; includeMirrors: boolean; onToggle: () => void }): JSX.Element {
   const { view, rowId, includeMirrors, onToggle } = props
   const overall = archetypeOverall(view.cells, rowId, includeMirrors)
-  const { nonMirror, interval } = overall
-  const withMirror = includeMirrors ? overall.mirror : null
+  const { interval } = overall
+  const line = overallLine(overall)
   return (
     <>
       <span className="text-xs font-medium text-muted-foreground">{view.labels.get(rowId)?.name ?? rowId}</span>
       <span className="mt-1 font-mono text-[26px] leading-none font-semibold tracking-tight tabular-nums">{rateText(overall.rate)}</span>
-      <span className="mt-1.5 text-xs text-muted-foreground tabular-nums">
-        {`${recordText({ wins: nonMirror.W, losses: nonMirror.L, ties: nonMirror.T })}${withMirror ? ' non-mirror' : ''} · n = ${nonMirror.n + (withMirror?.n ?? 0)}`}
-      </span>
+      <span className="mt-1.5 text-xs text-muted-foreground tabular-nums">{line.record}</span>
       {interval && (
         <span className="text-xs text-muted-foreground tabular-nums">
           {`95% Wilson interval ${formatPct(interval.low)} to ${formatPct(interval.high)}, descriptive, assumes independent matches`}
@@ -205,13 +204,7 @@ function OverallBody(props: { view: MatrixView; rowId: string; includeMirrors: b
           <span className={cn('size-5 rounded-full bg-background shadow transition-transform', includeMirrors && 'translate-x-4')} />
         </span>
       </button>
-      {overall.mirror && (
-        <span className="text-xs text-muted-foreground">
-          {includeMirrors
-            ? `Includes ${plural(overall.mirror.n, 'mirror match', 'mirror matches')}; the interval uses non-mirror matches only`
-            : `${plural(overall.mirror.n, 'mirror match', 'mirror matches')} not counted`}
-        </span>
-      )}
+      {line.note && <span className="text-xs text-muted-foreground">{line.note}</span>}
     </>
   )
 }
@@ -243,7 +236,7 @@ function MatrixLayout({ view, header, desktopBar, mobileTools, notice, sheets }:
   const isDesktop = useIsDesktop()
   const [picked, setPicked] = useState<string | null>(null)
   const [topN, setTopN] = useState<TopN>(() => readStored<TopN>(MATRIX_TOPN_KEY, ['8', '12', 'all'], '8'))
-  const [includeMirrors, setIncludeMirrors] = useState(() => readStored(MATRIX_MIRRORS_KEY, ['true', 'false'], 'false') === 'true')
+  const [includeMirrors, setIncludeMirrors] = useState(readIncludeMirrors)
   const [cell, setCell] = useState<{ a: string; b: string } | null>(null)
   const [exclusions, setExclusions] = useState(false)
 
@@ -256,7 +249,7 @@ function MatrixLayout({ view, header, desktopBar, mobileTools, notice, sheets }:
     writeStored(MATRIX_TOPN_KEY, next)
   }
   function toggleMirrors() {
-    writeStored(MATRIX_MIRRORS_KEY, String(!includeMirrors))
+    writeIncludeMirrors(!includeMirrors)
     setIncludeMirrors(!includeMirrors)
   }
   const label = (id: string): MatrixLabel => view.labels.get(id) ?? { id, name: id, icons: [] }
@@ -366,21 +359,6 @@ function MatrixLayout({ view, header, desktopBar, mobileTools, notice, sheets }:
 
 /* ---------- live data ---------- */
 
-/** Organizers of the stored tournaments, named ones first, for the filter sheet. */
-function organizerOptions(ts: MetaTournament[]): Array<{ id: string; name: string }> {
-  const names = new Map<string, string | null>()
-  for (const t of ts) {
-    if (t.organizerId === null) continue
-    if (t.organizerName || !names.has(t.organizerId)) names.set(t.organizerId, t.organizerName || null)
-  }
-  const named = [...names].flatMap(([id, name]) => (name ? [{ id, name }] : []))
-  const unnamed = [...names].flatMap(([id, name]) => (name ? [] : [{ id, name: `Organizer ${id}` }]))
-  return [
-    ...named.sort((a, b) => a.name.localeCompare(b.name)),
-    ...unnamed.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })),
-  ]
-}
-
 function PageHeader({ sub }: { sub: ReactNode }): JSX.Element {
   return (
     <header className="grid min-w-0 content-start gap-0.5">
@@ -394,11 +372,11 @@ function MissingDataNotice({ text }: { text: string }): JSX.Element {
   return (
     <p className="text-sm">
       {`${text} Download it from `}
-      <Link to="/meta/tournaments" className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
+      <Link to={META_PATHS.tournaments} className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
         Tournaments
       </Link>
       {' or '}
-      <Link to="/meta" className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
+      <Link to={META_PATHS.meta} className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
         Meta
       </Link>
       .
@@ -458,7 +436,7 @@ function LiveMatchups(): JSX.Element {
         : 'Every pairing was left out (byes, unclassified players, unknown outcomes or the filters). The Valid pairing record tile lists each reason.'}
       {onlyUnclassified && (
         <>
-          <Link to="/meta/tournaments" className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
+          <Link to={META_PATHS.tournaments} className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
             Tournaments
           </Link>
           {' to map their archetypes.'}

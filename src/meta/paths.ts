@@ -1,5 +1,7 @@
 /** Routes of the M4 pages, shared so no lane imports another lane's module. */
 export const META_PATHS = {
+  meta: '/meta',
+  tournaments: '/meta/tournaments',
   matchups: '/meta/matchups',
   trends: '/meta/trends',
   benchmark: '/meta/benchmark',

@@ -7,16 +7,17 @@ import { Chip, ChipGroup } from '@/components/meta/Chip'
 import { FilterBar } from '@/components/meta/FilterBar'
 import { FilterSheet } from '@/components/meta/FilterSheet'
 import { MetaSheet } from '@/components/meta/MetaSheet'
-import { basedOn, filterSummary, formatShare, plural, rateText, recordText } from '@/components/meta/format'
+import { basedOn, filterSummary, formatShare, overallLine, plural, rateText } from '@/components/meta/format'
 import { Button } from '@/components/ui/button'
 import { useArchetypes } from '@/hooks/useArchetypes'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useMetaDataset, type MetaDataset } from '@/meta/dataset'
 import { useMetaFilters } from '@/meta/filters'
 import { useMetaTournaments } from '@/meta/hooks'
-import { archetypeHref } from '@/meta/paths'
+import { META_PATHS, archetypeHref } from '@/meta/paths'
 import { useCompetitivePeriods } from '@/meta/periods'
-import type { MetaTournament } from '@/meta/types'
+import { readIncludeMirrors, writeIncludeMirrors } from '@/meta/mirrorsPreference'
+import { organizerOptions } from '@/meta/organizers'
 import { shareTrend, tournamentsPerWeek, winRateTrend, type ShareTrendPoint, type TrendBucket, type WinRateTrendPoint } from '@/meta/trends'
 import { winRate } from '@/utils/wilson'
 
@@ -24,25 +25,6 @@ const TOP_ARCHETYPES = 6
 const SHARE_TITLE = 'Meta share by week'
 const RATE_TITLE = 'Win rate by week (valid pairing record)'
 const DAY_MS = 86_400_000
-
-/** Same key as the matchup matrix page, same 'true' / 'false' format, so both pages share the toggle. */
-const MIRRORS_KEY = 'lgs.meta.matrix.mirrors'
-
-function readMirrors(): boolean {
-  try {
-    return localStorage.getItem(MIRRORS_KEY) === 'true'
-  } catch {
-    return false
-  }
-}
-
-function writeMirrors(on: boolean): void {
-  try {
-    localStorage.setItem(MIRRORS_KEY, String(on))
-  } catch {
-    return
-  }
-}
 
 /** What the week labels need beyond the bucket: the year when the window spans two. */
 interface LabelStyle {
@@ -64,24 +46,6 @@ function partialRange(bucket: TrendBucket, style: LabelStyle): string | null {
   const sunday = new Date(monday + 6 * DAY_MS).toISOString().slice(0, 10)
   if (bucket.from === bucket.key && bucket.to === sunday) return null
   return `${dayLabel(bucket.from, style)} to ${dayLabel(bucket.to, style)}`
-}
-
-/**
- * Organizers of the stored tournaments for the filter sheet: named ones first, then the id fallbacks
- * (the list endpoint carries only the id; the name arrives with details).
- */
-function organizerOptions(ts: MetaTournament[]): Array<{ id: string; name: string }> {
-  const names = new Map<string, string | null>()
-  for (const t of ts) {
-    if (t.organizerId === null) continue
-    if (t.organizerName || !names.has(t.organizerId)) names.set(t.organizerId, t.organizerName || null)
-  }
-  const named = [...names].flatMap(([id, name]) => (name ? [{ id, name }] : []))
-  const unnamed = [...names].flatMap(([id, name]) => (name ? [] : [{ id, name: `Organizer ${id}` }]))
-  return [
-    ...named.sort((a, b) => a.name.localeCompare(b.name)),
-    ...unnamed.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })),
-  ]
 }
 
 interface ShareCell {
@@ -135,19 +99,14 @@ function rateCell(point: WinRateTrendPoint, awaiting: number): RateCell {
   const { mirror, nonMirror } = overall
   const mirrorCounted = overall.includeMirrors && mirror !== null
   const n = nonMirror.n + (mirrorCounted ? mirror.n : 0)
-  const record = recordText({ wins: nonMirror.W, losses: nonMirror.L, ties: nonMirror.T })
-  const mirrorNote = !mirror
-    ? null
-    : mirrorCounted
-      ? `Includes ${plural(mirror.n, 'mirror match', 'mirror matches')}`
-      : `${plural(mirror.n, 'mirror match', 'mirror matches')} not counted`
+  const line = overallLine(overall)
   const hasRate = overall.rate !== null
   return {
     value: rateText(overall.rate),
-    detail: hasRate ? `${record}${mirrorCounted ? ' non-mirror' : ''} · n=${n}` : null,
+    detail: hasRate ? line.record : null,
     notes: [
       hasRate && winRate(nonMirror.W, n).small ? 'Small sample' : null,
-      mirrorNote,
+      line.note,
       awaiting > 0 ? `${awaiting} awaiting details` : null,
       point.provisional || awaiting > 0 ? 'Provisional' : null,
     ].filter(isText),
@@ -305,7 +264,7 @@ export function MetaTrends(): JSX.Element {
   const { periods } = useCompetitivePeriods()
   const { getArchetype } = useArchetypes()
   const [picked, setPicked] = useState<string | null>(null)
-  const [includeMirrors, setIncludeMirrors] = useState(readMirrors)
+  const [includeMirrors, setIncludeMirrors] = useState(readIncludeMirrors)
   const [sheet, setSheet] = useState<'filters' | 'archetypes' | null>(null)
 
   const shareRows = useMemo(() => data?.meta.share.rows ?? [], [data])
@@ -382,7 +341,7 @@ export function MetaTrends(): JSX.Element {
       <p className="mt-1 text-xs text-muted-foreground">
         Nothing downloaded matches yet. Trends never download anything; open Meta to download tournaments or change the filters.
       </p>
-      <Link to="/meta" className="mt-3 inline-flex min-h-10 items-center self-start rounded-md border border-border px-3 text-sm font-medium">
+      <Link to={META_PATHS.meta} className="mt-3 inline-flex min-h-10 items-center self-start rounded-md border border-border px-3 text-sm font-medium">
         Open Meta
       </Link>
     </>
@@ -390,7 +349,7 @@ export function MetaTrends(): JSX.Element {
 
   const mirrorToggle = (
     <Chip pressed={includeMirrors} onClick={() => {
-        writeMirrors(!includeMirrors)
+        writeIncludeMirrors(!includeMirrors)
         setIncludeMirrors(!includeMirrors)
       }}>
       Include mirrors

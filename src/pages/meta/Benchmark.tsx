@@ -30,8 +30,6 @@ interface Label {
 }
 
 /** Where the live meta is browsed, filtered and downloaded (M3 pages). */
-const META_HOME = '/meta'
-const META_TOURNAMENTS = '/meta/tournaments'
 
 /** What the field side of the comparison reads from: the live matrix or one frozen snapshot. */
 interface Source {
@@ -306,7 +304,7 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
         </Badge>
       )}
       {source.live && (
-        <Link to={META_HOME} className="inline-flex min-h-10 items-center self-start text-sm font-medium underline underline-offset-4">
+        <Link to={META_PATHS.meta} className="inline-flex min-h-10 items-center self-start text-sm font-medium underline underline-offset-4">
           Change meta filters
         </Link>
       )}
@@ -420,11 +418,11 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
       {noFieldData && (
         <p data-testid="field-data-notice">
           {'There is no matchup data yet for these filters. Download it from '}
-          <Link to={META_TOURNAMENTS} className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
+          <Link to={META_PATHS.tournaments} className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
             Tournaments
           </Link>
           {' or '}
-          <Link to={META_HOME} className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
+          <Link to={META_PATHS.meta} className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
             Meta
           </Link>
           .

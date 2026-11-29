@@ -106,7 +106,7 @@ describe('Meta trends on a phone', () => {
     const row = within(tile).getByText(/Week of Nov 23/).closest('li') as HTMLElement
     // zeta vs gamma: one win and one tie, from the zeta side.
     expect(row.textContent).toContain('1-0-1')
-    expect(row.textContent).toContain('n=2')
+    expect(row.textContent).toContain('n = 2')
     const noPairings = within(tile).getByText(/Week of Nov 16/).closest('li') as HTMLElement
     expect(noPairings.textContent).toContain('No data')
   })
@@ -137,13 +137,14 @@ describe('Meta trends on a phone', () => {
     const tile = await waitFor(() => tileOf('Win rate by week (valid pairing record)'))
     await waitFor(() => expect(tile.textContent).toContain('100%'))
     const row = within(tile).getByText(/Week of Nov 23/).closest('li') as HTMLElement
-    expect(row.textContent).toContain('1-0-0 · n=1')
+    expect(row.textContent).toContain('1-0-0 · n = 1')
     expect(row.textContent).toContain('1 mirror match not counted')
 
     fireEvent.click(within(tile).getByRole('button', { name: 'Include mirrors' }))
-    await waitFor(() => expect(row.textContent).toContain('n=2'))
-    expect(row.textContent).not.toContain('n=3')
-    expect(row.textContent).toContain('Includes 1 mirror match')
+    await waitFor(() => expect(row.textContent).toContain('n = 2'))
+    expect(row.textContent).not.toContain('n = 3')
+    expect(row.textContent).toContain('1-0-0 non-mirror · n = 2')
+    expect(row.textContent).toContain('Includes 1 mirror match; the interval uses non-mirror matches only')
     expect(row.textContent).not.toContain('not counted')
     expect(localStorage.getItem('lgs.meta.matrix.mirrors')).toBe('true')
   })
@@ -172,11 +173,11 @@ describe('Meta trends on a phone', () => {
     await metaDb.pairings.bulkPut([pairing(small, 1, 1, 2, 'player1Win')])
     renderTrends()
     const rates = await waitFor(() => tileOf('Win rate by week (valid pairing record)'))
-    await waitFor(() => expect(rates.textContent).toContain('n=10'))
+    await waitFor(() => expect(rates.textContent).toContain('n = 10'))
     const big = within(rates).getByText(/Week of Nov 23/).closest('li') as HTMLElement
     expect(big.textContent).not.toContain('Small sample')
     const few = within(rates).getByText(/Week of Nov 16/).closest('li') as HTMLElement
-    expect(few.textContent).toContain('n=1')
+    expect(few.textContent).toContain('n = 1')
     expect(few.textContent).toContain('Small sample')
 
     const shares = tileOf('Meta share by week')
@@ -287,7 +288,7 @@ describe('Meta trends on desktop', () => {
     const rateCells = within(zetaRates).getAllByRole('cell').map(c => c.textContent)
     expect(rateCells[5]).toContain('50%')
     expect(rateCells[5]).toContain('1-0-1')
-    expect(rateCells[5]).toContain('n=2')
+    expect(rateCells[5]).toContain('n = 2')
     expect(rateCells[4]).toBe('No data')
   })
 
@@ -311,7 +312,7 @@ describe('Meta trends on desktop', () => {
     renderTrends()
     const rates = await screen.findByRole('table', { name: 'Win rate by week (valid pairing record)' })
     const zeta = (await within(rates).findByRole('link', { name: 'Zeta Box' })).closest('tr') as HTMLElement
-    await waitFor(() => expect(within(zeta).getAllByRole('cell')[5].textContent).toContain('n=2'))
+    await waitFor(() => expect(within(zeta).getAllByRole('cell')[5].textContent).toContain('n = 2'))
     expect(within(zeta).getAllByRole('cell')[5].textContent).toContain('Small sample')
   })
 })

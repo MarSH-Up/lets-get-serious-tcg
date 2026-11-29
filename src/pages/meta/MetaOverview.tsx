@@ -33,6 +33,7 @@ import { MIN_REQUEST_SPACING_MS } from '@/meta/limits'
 import { useCompetitivePeriods } from '@/meta/periods'
 import { etaMs, formatEta } from '@/meta/sync/budget'
 import { jobId, type JobSpec } from '@/meta/sync/jobs'
+import { organizerOptions } from '@/meta/organizers'
 import { holds } from '@/meta/sync/planner'
 import {
   getAutoConsent,
@@ -42,7 +43,6 @@ import {
   useMetaSyncStatus,
   type MetaSyncStatus,
 } from '@/meta/sync/useMetaSync'
-import type { MetaTournament } from '@/meta/types'
 import { formatPct } from '@/utils/wilson'
 
 type Sheet = 'filters' | 'coverage' | 'periods' | 'import' | 'archetypes'
@@ -448,22 +448,4 @@ export function MetaOverview(): JSX.Element {
 
 function Card({ children }: { children: ReactNode }) {
   return <div className="rounded-2xl border border-border bg-card p-4 shadow-(--lgs-shadow1)">{children}</div>
-}
-
-/**
- * Organizers of the stored tournaments. The list endpoint has only the id; the name comes with details, so an
- * organizer is named when any of its tournaments has one. Named organizers first, then the id fallbacks.
- */
-function organizerOptions(ts: MetaTournament[]): Array<{ id: string; name: string }> {
-  const names = new Map<string, string | null>()
-  for (const t of ts) {
-    if (t.organizerId === null) continue
-    if (t.organizerName || !names.has(t.organizerId)) names.set(t.organizerId, t.organizerName || null)
-  }
-  const named = [...names].flatMap(([id, name]) => (name ? [{ id, name }] : []))
-  const unnamed = [...names].flatMap(([id, name]) => (name ? [] : [{ id, name: `Organizer ${id}` }]))
-  return [
-    ...named.sort((a, b) => a.name.localeCompare(b.name)),
-    ...unnamed.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })),
-  ]
 }

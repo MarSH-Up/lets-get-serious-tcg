@@ -107,3 +107,26 @@ export function recordText(r: { wins: number; losses: number; ties: number }): s
 export function rateText(rate: number | null): string {
   return rate === null ? 'No data' : formatPct(rate)
 }
+
+/** What an overall rate line needs: the non-mirror sums, the archetype's mirror cell (or none) and the switch. */
+export interface OverallLineInput {
+  nonMirror: { W: number; L: number; T: number; n: number }
+  mirror: { n: number } | null
+  includeMirrors: boolean
+}
+
+/**
+ * The record line and the mirror note under an overall rate, one wording for every page. The record is the
+ * non-mirror W-L-T; with mirrors on, n adds the mirror cell's match count (each mirror match once). The
+ * mirror cell's own W-L-T are player observations, two per match, and are never printed.
+ */
+export function overallLine({ nonMirror, mirror, includeMirrors }: OverallLineInput): { record: string; note: string | null } {
+  const record = recordText({ wins: nonMirror.W, losses: nonMirror.L, ties: nonMirror.T })
+  if (mirror === null) return { record: `${record} · n = ${nonMirror.n}`, note: null }
+  const matches = plural(mirror.n, 'mirror match', 'mirror matches')
+  if (!includeMirrors) return { record: `${record} · n = ${nonMirror.n}`, note: `${matches} not counted` }
+  return {
+    record: `${record} non-mirror · n = ${nonMirror.n + mirror.n}`,
+    note: `Includes ${matches}; the interval uses non-mirror matches only`,
+  }
+}

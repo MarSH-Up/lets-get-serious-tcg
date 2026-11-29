@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatShare, rateText, recordText } from './format'
+import { formatShare, overallLine, rateText, recordText } from './format'
 
 describe('formatShare', () => {
   it('shows one decimal', () => {
@@ -32,5 +32,44 @@ describe('rateText', () => {
     expect(rateText(null)).toBe('No data')
     expect(rateText(0.375)).toBe('38%')
     expect(rateText(0)).toBe('0%')
+  })
+})
+
+describe('overallLine', () => {
+  const nonMirror = { W: 4, L: 1, T: 1, n: 6 }
+
+  it('mirrors on with a mirror cell: non-mirror record, n counts the mirror matches once, and the note', () => {
+    const line = overallLine({ nonMirror, mirror: { n: 4 }, includeMirrors: true })
+    expect(line).toEqual({
+      record: '4-1-1 non-mirror · n = 10',
+      note: 'Includes 4 mirror matches; the interval uses non-mirror matches only',
+    })
+  })
+
+  it('mirrors off with a mirror cell: the plain record and the matches left out', () => {
+    expect(overallLine({ nonMirror, mirror: { n: 4 }, includeMirrors: false })).toEqual({
+      record: '4-1-1 · n = 6',
+      note: '4 mirror matches not counted',
+    })
+  })
+
+  it('no mirror cell: no note, whatever the switch says', () => {
+    for (const includeMirrors of [true, false]) {
+      expect(overallLine({ nonMirror, mirror: null, includeMirrors })).toEqual({ record: '4-1-1 · n = 6', note: null })
+    }
+  })
+
+  it('one mirror match reads in the singular', () => {
+    expect(overallLine({ nonMirror, mirror: { n: 1 }, includeMirrors: true }).note).toBe(
+      'Includes 1 mirror match; the interval uses non-mirror matches only',
+    )
+    expect(overallLine({ nonMirror, mirror: { n: 1 }, includeMirrors: false }).note).toBe('1 mirror match not counted')
+  })
+
+  it("never prints the mirror cell's own W, L or T", () => {
+    const mirror = { W: 3, L: 3, T: 2, n: 4 }
+    const line = overallLine({ nonMirror, mirror, includeMirrors: true })
+    expect(line.record).not.toContain('3-3-2')
+    expect(line.note).not.toContain('3-3-2')
   })
 })
