@@ -11,6 +11,7 @@ import type {
 } from '../types'
 import type { MetaDataset } from './dataset'
 import { methodologyFor } from './methodology'
+import { snapshotExclusionsFromMatrix, snapshotShareExclusions } from './snapshotExclusions'
 import type { MetaTournament } from './types'
 
 /**
@@ -53,7 +54,7 @@ function periodOf(dataset: MetaDataset, periods: CompetitivePeriod[]): MetaSnaps
   return period ? { id: period.id, name: period.name, version: period.version } : null
 }
 
-function archetypesOf(dataset: MetaDataset, catalog: Archetype[], frozen: FrozenMapping[]): SnapshotArchetype[] {
+function archetypesOf(dataset: MetaDataset, catalog: Archetype[]): SnapshotArchetype[] {
   const byId = new Map(catalog.map(a => [a.id, a]))
   const named = (archetypeId: string) => {
     const known = byId.get(archetypeId)
@@ -72,10 +73,10 @@ function archetypesOf(dataset: MetaDataset, catalog: Archetype[], frozen: Frozen
     record: { wins: 0, losses: 0, ties: 0 },
     officialRecordEntries: 0,
   })
+  // Archetypes of the frozen meta only: the share rows, then ids that only the matchup data holds.
+  // A mapping target outside both stays a frozen mapping and gets no row, so pages never list it.
   const result = [...fromShare]
-  // Matchup-only ids, then every frozen mapping target (a phase filter can leave one with no counted row),
-  // so a renderer never needs the live catalog for a name.
-  for (const id of [...dataset.matrix.archetypeIds, ...frozen.map(m => m.archetypeId)]) {
+  for (const id of dataset.matrix.archetypeIds) {
     if (seen.has(id)) continue
     seen.add(id)
     result.push(empty(id))
@@ -102,20 +103,13 @@ function frozenMappingsOf(dataset: MetaDataset): FrozenMapping[] {
     .sort((x, y) => compare(x.provider, y.provider) || compare(x.externalId, y.externalId))
 }
 
-/** Matrix exclusions keyed `pairing.<key>` or, for the aggregate-matchup counters, `aggregate.<key>`. */
-function matrixExclusionKey(key: string): string {
-  const aggregate = /^aggregate(.)(.*)$/.exec(key)
-  return aggregate ? `aggregate.${aggregate[1].toLowerCase()}${aggregate[2]}` : `pairing.${key}`
-}
-
 function coverageOf(dataset: MetaDataset): SnapshotCoverage {
   const { share } = dataset.meta
   const { matrix } = dataset
-  const exclusions: Record<string, number> = {}
-  // The matrix object is copied whole, so counters added to it later travel without a change here.
-  for (const [key, value] of Object.entries(matrix.exclusions)) exclusions[matrixExclusionKey(key)] = value
-  exclusions['share.unclassified'] = share.exclusions.unclassified
-  exclusions['share.multideck'] = share.exclusions.multideck.entries
+  const exclusions = {
+    ...snapshotExclusionsFromMatrix(matrix.exclusions),
+    ...snapshotShareExclusions({ unclassified: share.exclusions.unclassified, multideck: share.exclusions.multideck.entries }),
+  }
   return {
     tournaments: share.tournaments,
     tournamentsWithData: share.tournamentsWithData,
@@ -163,7 +157,7 @@ export function buildSnapshot(input: SnapshotInput): MetaSnapshot {
     sources,
     period,
     coverage: coverageOf(dataset),
-    archetypes: archetypesOf(dataset, input.archetypes, frozenMappings),
+    archetypes: archetypesOf(dataset, input.archetypes),
     matchupCells: dataset.matrix.cells.map(c => ({ ...c })),
     frozenMappings,
     dataRange: dataRangeOf(dataset, sources),

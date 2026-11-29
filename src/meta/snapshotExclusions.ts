@@ -68,3 +68,15 @@ export function shareExclusionsFromSnapshot(exclusions: Record<string, number>):
   }
   return out
 }
+
+/** The keys a snapshot stores for a live matrix exclusion object: the reader's key table, written. */
+export function snapshotExclusionsFromMatrix(exclusions: MatchupMatrix['exclusions']): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const key of Object.keys(SNAPSHOT_KEY_OF) as (keyof MatrixExclusions)[]) out[SNAPSHOT_KEY_OF[key]] = exclusions[key]
+  return out
+}
+
+/** The `share.*` keys for the entries the meta share left out of the archetype rows. */
+export function snapshotShareExclusions(share: { unclassified: number; multideck: number }): Record<string, number> {
+  return { [`${SHARE_PREFIX}unclassified`]: share.unclassified, [`${SHARE_PREFIX}multideck`]: share.multideck }
+}

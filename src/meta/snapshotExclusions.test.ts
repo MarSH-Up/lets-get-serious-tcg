@@ -5,6 +5,8 @@ import {
   exclusionLabel,
   matrixExclusionsFromSnapshot,
   shareExclusionsFromSnapshot,
+  snapshotExclusionsFromMatrix,
+  snapshotShareExclusions,
 } from './snapshotExclusions'
 
 const KEYS = [
@@ -62,5 +64,44 @@ describe('snapshot exclusion keys', () => {
     expect(matrix.aggregatePhaseUnknown).toBe(0)
     expect(matrix.bye).toBe(0)
     expect(shareExclusionsFromSnapshot({ 'pairing.bye': 1 })).toEqual({})
+  })
+})
+
+describe('snapshot exclusion writers', () => {
+  const MATRIX = {
+    multideck: 1,
+    phaseFiltered: 2,
+    bye: 3,
+    doubleLoss: 4,
+    unknownOutcome: 5,
+    unclassified: 6,
+    aggregateMirror: 7,
+    aggregateUnmapped: 8,
+    aggregateDuplicate: 9,
+    aggregatePhaseUnknown: 10,
+  }
+
+  it('writes exactly the prefixed keys, each with its own value, and the reader gets them back', () => {
+    const written = snapshotExclusionsFromMatrix(MATRIX)
+    expect(Object.keys(written).sort()).toEqual(KEYS.filter(k => !k.startsWith('share.')).sort())
+    expect(written).toEqual({
+      'pairing.multideck': 1,
+      'pairing.phaseFiltered': 2,
+      'pairing.bye': 3,
+      'pairing.doubleLoss': 4,
+      'pairing.unknownOutcome': 5,
+      'pairing.unclassified': 6,
+      'aggregate.mirror': 7,
+      'aggregate.unmapped': 8,
+      'aggregate.duplicate': 9,
+      'aggregate.phaseUnknown': 10,
+    })
+    expect(matrixExclusionsFromSnapshot(written)).toEqual(MATRIX)
+  })
+
+  it('writes the share counts under share.* and the reader gets them back', () => {
+    const written = snapshotShareExclusions({ unclassified: 12, multideck: 34 })
+    expect(written).toEqual({ 'share.unclassified': 12, 'share.multideck': 34 })
+    expect(shareExclusionsFromSnapshot(written)).toEqual({ unclassified: 12, multideck: 34 })
   })
 })

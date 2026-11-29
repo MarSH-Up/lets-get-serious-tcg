@@ -11,7 +11,7 @@ import { DEFAULT_FILTERS, type MetaFilters } from './filters'
 import { buildMatrix, cellStat, snapshotCellContext } from './matrix'
 import { metaShare } from './metaStats'
 import { METHODOLOGY_VERSIONS } from './methodology'
-import { matrixExclusionsFromSnapshot } from './snapshotExclusions'
+import { matrixExclusionsFromSnapshot, shareExclusionsFromSnapshot } from './snapshotExclusions'
 import { buildSnapshot, defaultSnapshotName, type SnapshotInput } from './snapshotBuild'
 import type { MetaAggregateMatchup, MetaPairing, MetaStanding, MetaTournament } from './types'
 
@@ -210,6 +210,7 @@ describe('buildSnapshot', () => {
     expect(s.coverage.aggregateMatches).toBe(7)
     expect(dataset.matrix.aggregateMatches).toBe(7)
     expect(matrixExclusionsFromSnapshot(s.coverage.exclusions)).toEqual(dataset.matrix.exclusions)
+    expect(shareExclusionsFromSnapshot(s.coverage.exclusions)).toEqual({ unclassified: 2, multideck: 0 })
     expect(buildSnapshot(inputOf({ dataset: datasetOf([T1]) })).coverage.aggregateMatches).toBe(0)
   })
 
@@ -370,21 +371,14 @@ async function datasetFromDatabases(filters: MetaFilters = DEFAULT_FILTERS): Pro
 }
 
 describe('frozen mapping targets', () => {
-  it('a mapping target left out of the counted rows still has a name entry', () => {
+  it('a mapping target left out of the counted rows stays frozen but gets no archetype row', () => {
     const swiss: MetaFilters = { ...DEFAULT_FILTERS, phase: 'swiss' }
     const dataset = datasetOf([T1, T3], MAPPINGS, swiss)
     expect(dataset.matrix.cells.some(c => c.a === 'd' || c.b === 'd')).toBe(false)
     expect(dataset.matrix.archetypeIds).not.toContain('d')
-    const s = buildSnapshot(inputOf({ dataset, archetypes: [...CATALOG, { ...CATALOG[0], id: 'd', name: 'Delta Rush', icons: ['delta'] }] }))
+    const s = buildSnapshot(inputOf({ dataset }))
     expect(s.frozenMappings).toContainEqual({ provider: P, externalId: 'ext-d', archetypeId: 'd' })
-    expect(s.archetypes.find(a => a.archetypeId === 'd')).toEqual({
-      archetypeId: 'd',
-      nameAtTime: 'Delta Rush',
-      iconsAtTime: ['delta'],
-      entries: 0,
-      record: { wins: 0, losses: 0, ties: 0 },
-      officialRecordEntries: 0,
-    })
+    expect(s.archetypes.map(a => a.archetypeId)).not.toContain('d')
   })
 })
 
@@ -417,13 +411,13 @@ describe('snapshot is self-contained', () => {
     const contextBefore = snapshotCellContext(before)
     const statBefore = cellStat(cell, contextBefore)
 
-    // Everything a renderer needs is in the row: no cell or mapping target lacks a name entry.
+    // Everything a renderer needs is in the row: every archetype of a cell or a share row has a name entry.
     const named = new Set(before.archetypes.map(a => a.archetypeId))
     for (const c of before.matchupCells) {
       expect(named.has(c.a)).toBe(true)
       expect(named.has(c.b)).toBe(true)
     }
-    for (const m of before.frozenMappings) expect(named.has(m.archetypeId)).toBe(true)
+    for (const row of dataset.meta.share.rows) expect(named.has(row.archetypeId)).toBe(true)
 
     // The live world moves on: cache cleared, ext-a remapped, the custom archetype renamed.
     await clearProviderCache(P)
