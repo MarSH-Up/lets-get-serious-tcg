@@ -73,16 +73,23 @@ function tournamentCount(specs: JobSpec[]): number {
   return new Set(specs.map(s => s.tournamentId)).size
 }
 
-/** Runs discovery on every visit (cheap list requests); forced when the window is wider than the last run's. */
+/**
+ * Runs discovery on every visit (cheap list requests); forced when the window is wider than the last run's.
+ * Also retried when the last run finishes or downloads are resumed, so a widening refused because a run
+ * was live (or the queue paused) is discovered in the same visit.
+ */
 function useDiscovery(meta: FilteredMeta | undefined, status: MetaSyncStatus | undefined, now: number): void {
   const days = meta ? discoveryDays(meta.window, utcToday(now)) : null
   const neededFrom = days === null ? null : new Date(now - days * DAY_MS).toISOString().slice(0, 10)
   const lastFrom = status?.lastDiscovery?.windowFrom ?? null
   const widened = neededFrom !== null && lastFrom !== null && lastFrom > neededFrom
+  const lastRunId = status?.lastDiscovery?.id ?? null
+  const lastFinishedAt = status?.lastDiscovery?.finishedAt ?? null
+  const paused = status?.paused ?? false
   useEffect(() => {
-    if (days === null) return
+    if (days === null || paused) return
     startDiscovery(days, new Date(), { force: widened }).catch(() => undefined)
-  }, [days, widened])
+  }, [days, widened, lastRunId, lastFinishedAt, paused])
 }
 
 interface Consent {

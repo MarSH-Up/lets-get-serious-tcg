@@ -223,6 +223,28 @@ describe('Meta overview on a phone', () => {
     await waitFor(() => expect(search()).toContain('period=any'))
   })
 
+  it('a window widened while discovery runs is discovered once that run finishes', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await metaDb.tournaments.bulkPut([held(B)])
+    renderOverview()
+    await waitFor(async () => expect(await metaDb.discoveryRuns.count()).toBe(1))
+    const [first] = await metaDb.discoveryRuns.toArray()
+    expect(first.windowFrom).toBe('2026-10-30')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Filters' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Filters' })
+    fireEvent.click(within(within(sheet).getByRole('group', { name: 'Date' })).getByRole('button', { name: '90 days' }))
+    await waitFor(() => expect(screen.getByTestId('search').textContent).toContain('date=90d'))
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(await metaDb.discoveryRuns.count()).toBe(1)
+
+    await metaDb.syncJobs.filter(j => j.endpoint === 'discovery').modify({ status: 'done' })
+    await metaDb.discoveryRuns.update(first.id, { finishedAt: NOW.toISOString(), reachedWindowStart: true })
+    await waitFor(async () => expect(await metaDb.discoveryRuns.count()).toBe(2))
+    const second = (await metaDb.discoveryRuns.toArray()).find(r => r.id !== first.id)
+    expect(second?.windowFrom).toBe('2026-08-31')
+  })
+
   it('rate-limit pause is shown with its resume time', async () => {
     localStorage.setItem(AUTO_SYNC_KEY, 'true')
     const until = NOW.getTime() + 4 * 60_000
