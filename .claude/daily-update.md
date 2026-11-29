@@ -57,3 +57,20 @@ Developer: Mario
 - Found and fixed a real bug those warnings were pointing at: matches arriving from another device landed in the database but the screen kept showing stale data until you navigated or reloaded, which defeats half the point of syncing
 - Moved the four data hooks to live queries so every screen now updates by itself when data changes, wherever the change came from, and rewrote the viewport hook to read the window directly
 - Added regression tests that render the real History against a real database and prove it reacts to matches appearing, disappearing and a best-of-three filling in; verified they fail with the old hook and pass with the new one
+
+Date: 2026-11-29
+Developer: Mario
+
+- Reviewed and approved the Competitive Lab roadmap (M1 to M8): testing plans, meta intelligence from Limitless, card knowledge, AI match review, player intelligence
+- The project now has its own git history, with personal data exports, credentials and real usernames kept out
+- Every match now knows exactly which deck and version it was played with, even for old logs (linked through their session, never guessed by name)
+- A best-of-three is now saved all at once or not at all, so a half-saved match can no longer happen
+- When logging a match you can say how it ended: decided, time, concession, administrative result, intentional draw, or abandoned. A 1-0 or 1-1 by time counts correctly, and abandoned matches no longer count in any statistic
+- Old matches are marked "Legacy, assumed finished"; suspicious ones (for example a best-of-three with only one game) are flagged in History and can be fixed by hand, with undo
+- All win rates now come from one place and use the same rule; screens show "No data" instead of 0% when nothing was played
+- Deck versions now show match win rate per version, even when two decks share a version name
+- A best-of-one tie now counts as a finished match
+- Backups are now version 2: they include how each match ended, restoring an older backup never erases newer information, and broken backup files are refused
+- Mobile is now the priority: every feature must work on the phone. Fixed the History chips, buttons and correction dialog for small screens; a full mobile audit found older gaps (Stats and Sessions hard to reach on the phone, Import log layout) to fix before Testing Lab
+- Prepared the foundation to read tournament data from Limitless Play without an API key, and documented the environment variables and how to check multi-device sync
+- App version is now v1.5.0 (not deployed)
