@@ -322,6 +322,38 @@ describe('series repository', () => {
     expect(await dump()).toEqual(before)
   })
 
+  it('correctLegacySeries takes identity from the games that stay when the lead is removed', async () => {
+    const stray = legacyLog({
+      id: 'stray',
+      gameNumber: 1,
+      sessionId: 's-other',
+      sessionDate: '2026-08-11',
+      myDeckId: 'd-other',
+      myDeckVersionId: 'v-other',
+      bestOf: 1,
+      opponentDeck: 'Charizard ex',
+    })
+    const kept = legacyLog({ id: 'kept', gameNumber: 2 })
+    await db.matchLogs.bulkAdd([stray, kept])
+    const before = await dump()
+
+    const m = await correctLegacySeries('legacy-1', { end: 'time', removeGameIds: ['stray'] })
+
+    const row = await db.series.get('legacy-1')
+    expect(row?.sessionId).toBe('s1')
+    expect(row?.myDeckId).toBe('d1')
+    expect(row?.myDeckVersionId).toBe('v1')
+    expect(row?.bestOf).toBe(3)
+    expect(row?.createdAt).toBe(kept.createdAt)
+    expect(row?.context.sessionId).toBe('s1')
+    expect(row?.context.sessionDate).toBe('2026-08-18')
+    expect(row?.context.opponentDeck).toBe('Gardevoir ex')
+
+    await undo(m)
+    expect(await db.series.get('legacy-1')).toBeUndefined()
+    expect(await dump()).toEqual(before)
+  })
+
   it('correctLegacySeries refuses verified series and foreign games', async () => {
     const { row } = await createSeries(input())
     await expect(correctLegacySeries(row.id, { end: 'time' })).rejects.toBeInstanceOf(SeriesValidationError)

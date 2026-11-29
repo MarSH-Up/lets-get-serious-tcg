@@ -312,7 +312,8 @@ export async function correctLegacySeries(
       throw new SeriesValidationError('Only games of this match can be removed')
     }
     const remaining = before.games.filter(g => !removeIds.includes(g.id))
-    const base = before.row ?? legacyRowBase(seriesId, before.games)
+    // Identity comes from the games that stay; removed strays may belong elsewhere.
+    const base = before.row ?? legacyRowBase(seriesId, remaining.length > 0 ? remaining : before.games)
     validateOutcome(fix.end, fix.resultOverride, base.bestOf ?? 1, remaining.map(g => g.result))
 
     const row: SeriesRow = compact({
