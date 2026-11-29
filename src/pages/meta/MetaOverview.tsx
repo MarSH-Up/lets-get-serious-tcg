@@ -72,13 +72,16 @@ function isProvisional(meta: FilteredMeta): boolean {
 
 /**
  * Why the first-download estimate is not ready: it counts only discovered tournaments, so it waits for the
- * latest discovery run to finish. Null once it has finished without an error.
+ * latest discovery run to finish. Null once it has finished without an error. While paused nothing can run,
+ * so resuming comes before a retry.
  */
 function discoveryWait(status: MetaSyncStatus | undefined): 'finding' | 'paused' | 'failed' | null {
   if (!status) return 'finding'
   const run = status.lastDiscovery
-  if (run && run.finishedAt !== null) return run.error ? 'failed' : null
-  return status.paused ? 'paused' : 'finding'
+  const finished = run !== null && run.finishedAt !== null
+  if (finished && !run.error) return null
+  if (status.paused) return 'paused'
+  return finished ? 'failed' : 'finding'
 }
 
 function tournamentCount(specs: JobSpec[]): number {

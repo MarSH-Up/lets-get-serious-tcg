@@ -182,6 +182,12 @@ describe('Meta overview on a phone', () => {
     await waitFor(() => expect(prompt.textContent).toContain('Downloads are paused'))
     expect(within(prompt).getByRole('button', { name: 'Start' }).hasAttribute('disabled')).toBe(true)
     expect(await metaDb.syncJobs.count()).toBe(0)
+
+    // A failed run while paused: resuming comes first, a Retry could not start anything.
+    await metaDb.discoveryRuns.put(finishedRun({ error: 'Limitless Play discovery request failed with status 500' }))
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(prompt.textContent).toContain('Downloads are paused')
+    expect(within(prompt).queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
   it('declining the first download keeps asking nothing and downloads nothing', async () => {
