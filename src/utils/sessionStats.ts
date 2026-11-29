@@ -12,6 +12,10 @@ export interface SessionSummary {
   ties: number
   /** Null when the session has no finished match yet. */
   winRate: number | null
+  /** Abandoned matches, left out of every figure above. */
+  notFinalized: number
+  /** Matches whose row and games disagree, left out until fixed. */
+  inconsistent: number
   results: MatchResult[]
 }
 
@@ -50,6 +54,8 @@ export function summarizeSessions(sessions: Session[], matches: MatchLog[], seri
         losses: record.losses,
         ties: record.ties,
         winRate: matchWinRate(record)?.rate ?? null,
+        notFinalized: record.notFinalized,
+        inconsistent: record.inconsistent,
         // Oldest first, so the strip reads left to right as the session went.
         results: series.filter(s => s.finalized).reverse().map(s => s.result),
       }

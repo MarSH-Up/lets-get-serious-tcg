@@ -60,6 +60,26 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 afterEach(cleanup)
 
+function setViewport(desktop: boolean) {
+  window.matchMedia = ((query: string) => ({
+    matches: desktop, media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {},
+    addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+}
+
+function emptySessionRow(id: string, end: 'abandoned' | 'decided'): SeriesRow {
+  return {
+    id, sessionId: 'empty', bestOf: 1, verification: 'verified', end,
+    context: {
+      sessionId: 'empty', sessionDate: '2026-08-01', sessionType: 'testing', location: 'Home',
+      myDeck: 'Gardevoir ex', myDeckVersion: 'v1.0.0', bestOf: 1,
+      opponentDeck: 'Charizard ex', opponentDeckConfidence: 'certain', primaryCause: '',
+    },
+    createdAt: '2026-08-01T10:00:00.000Z', updatedAt: '2026-08-01T10:00:00.000Z',
+  }
+}
+
 function renderList() {
   return render(<MemoryRouter><SessionList /></MemoryRouter>)
 }
@@ -67,6 +87,7 @@ function renderList() {
 describe('Sessions list', () => {
   beforeEach(() => {
     n = 0
+    setViewport(true)
     activeSessionId = null
     seriesRowsFixture = []
     deleteSession.mockReset()
@@ -160,5 +181,88 @@ describe('Sessions list', () => {
     renderList()
     fireEvent.click(screen.getAllByText('Delete')[1])
     expect(screen.getByText('Delete this empty session?')).toBeTruthy()
+  })
+})
+
+describe('Sessions list on a phone (N2, Y6)', () => {
+  beforeEach(() => {
+    n = 0
+    setViewport(false)
+    activeSessionId = null
+    seriesRowsFixture = []
+    deleteSession.mockReset()
+    deleteSession.mockResolvedValue({ session: LEAGUE, games: [] })
+    vi.mocked(toast.success).mockClear()
+  })
+
+  it('has a header with a back control and the title, at least 40 px tall', () => {
+    renderList()
+    const back = screen.getByRole('button', { name: 'Back' })
+    expect(back.style.minHeight).toBe('40px')
+    expect(screen.getByRole('heading', { name: 'Sessions' })).toBeTruthy()
+  })
+
+  it('uses 16 px side gutters', () => {
+    renderList()
+    const page = screen.getByRole('heading', { name: 'Sessions' }).closest('header')?.parentElement as HTMLElement
+    expect(page.style.padding).toMatch(/^0(px)? 16px/)
+  })
+
+  it('keeps the New session action at least 40 px tall', () => {
+    renderList()
+    expect(screen.getByRole('button', { name: '+ New session' }).style.minHeight).toBe('40px')
+  })
+
+  it('gives Delete, its confirmation and Cancel at least 40 px each', () => {
+    renderList()
+    const trigger = screen.getAllByRole('button', { name: 'Delete' })[0]
+    expect(trigger.style.minHeight).toBe('40px')
+    fireEvent.click(trigger)
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    // The first remaining Delete is the confirmation's own: the row's trigger is hidden while confirming.
+    const confirm = screen.getAllByRole('button', { name: 'Delete' })[0]
+    expect(cancel.style.minHeight).toBe('40px')
+    expect(confirm.style.minHeight).toBe('40px')
+    expect(confirm.textContent).toBe('Delete')
+  })
+
+  it('still deletes only after the confirmation, and Cancel backs out', () => {
+    renderList()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(deleteSession).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+  })
+
+  it('stacks the row so figures do not squeeze beside the actions', () => {
+    renderList()
+    const row = screen.getByText('2026-08-20').closest('[data-session-row]')?.querySelector('[data-session-main]') as HTMLElement
+    expect(row.style.flexDirection).toBe('column')
+  })
+})
+
+describe.each([['desktop', true], ['phone', false]] as const)('Sessions list exclusion note on %s (N2)', (_name, desktop) => {
+  beforeEach(() => {
+    n = 0
+    setViewport(desktop)
+    activeSessionId = null
+    seriesRowsFixture = []
+  })
+
+  it('says how many matches were left out because they were not finished', () => {
+    seriesRowsFixture = [emptySessionRow('a', 'abandoned'), emptySessionRow('b', 'abandoned')]
+    renderList()
+    expect(screen.getByText('2 matches not finished, excluded')).toBeTruthy()
+  })
+
+  it('says how many need attention, in the same words as Home', () => {
+    seriesRowsFixture = [emptySessionRow('c', 'decided')]
+    renderList()
+    expect(screen.getByText('1 match needs attention, excluded (see History)')).toBeTruthy()
+  })
+
+  it('says nothing when nothing was left out', () => {
+    renderList()
+    expect(screen.queryByText(/excluded/)).toBeNull()
   })
 })

@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { useSessions } from '@/hooks/useSessions'
 import { useActiveSession } from '@/store/useActiveSession'
 import { summarizeSessions, type SessionSummary } from '@/utils/sessionStats'
+import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { SESSION_TYPES } from '@/constants/enums'
 import type { MatchResult } from '@/types'
 
@@ -26,6 +27,13 @@ const T = {
 
 const TYPE_LABEL = new Map(SESSION_TYPES.map(t => [t.value as string, t.label]))
 
+function exclusionNotes(notFinalized: number, inconsistent: number): string[] {
+  const notes: string[] = []
+  if (notFinalized > 0) notes.push(`${notFinalized} ${notFinalized === 1 ? 'match' : 'matches'} not finished, excluded`)
+  if (inconsistent > 0) notes.push(`${inconsistent} ${inconsistent === 1 ? 'match needs' : 'matches need'} attention, excluded (see History)`)
+  return notes
+}
+
 function resultColor(r: MatchResult) {
   return r === 'win' ? T.win : r === 'loss' ? T.loss : T.tie
 }
@@ -44,18 +52,24 @@ function Strip({ results }: { results: MatchResult[] }) {
 function SessionRow({
   summary,
   isActive,
+  compact,
   onDelete,
 }: {
   summary: SessionSummary
   isActive: boolean
+  compact: boolean
   onDelete: () => void
 }) {
   const [confirming, setConfirming] = useState(false)
   const { session, matches, games, wins, losses, ties, winRate } = summary
+  const notes = exclusionNotes(summary.notFinalized, summary.inconsistent)
+  const touch = compact ? { minHeight: 40 } : {}
 
   return (
-    <div style={{ borderTop: `1px solid ${T.hairline2}`, padding: '14px 20px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+    <div data-session-row style={{ borderTop: `1px solid ${T.hairline2}`, padding: compact ? '14px 16px' : '14px 20px' }}>
+      <div data-session-main style={compact
+        ? { display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 10 }
+        : { display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 14, fontWeight: 600, color: T.ink }}>{session.sessionDate}</span>
@@ -75,7 +89,7 @@ function SessionRow({
           </div>
         </div>
 
-        <div style={{ minWidth: 120 }}>
+        <div style={{ minWidth: compact ? 0 : 120 }}>
           <div style={{ fontFamily: T.mono, fontSize: 12, color: T.ink2 }}>
             {matches} {matches === 1 ? 'match' : 'matches'}
             {games !== matches ? ` · ${games} games` : ''}
@@ -83,7 +97,7 @@ function SessionRow({
           <div style={{ marginTop: 4 }}><Strip results={summary.results} /></div>
         </div>
 
-        <div style={{ width: 96, textAlign: 'right', flexShrink: 0 }}>
+        <div style={compact ? { textAlign: 'left' } : { width: 96, textAlign: 'right', flexShrink: 0 }}>
           {winRate === null ? (
             <span style={{ fontSize: 12, color: T.ink4 }}>{matches === 0 ? 'nothing logged' : 'No data'}</span>
           ) : (
@@ -102,27 +116,37 @@ function SessionRow({
           <button
             type="button"
             onClick={() => setConfirming(true)}
-            style={{ flexShrink: 0, padding: '7px 12px', background: 'transparent', color: T.loss, border: `1px solid rgba(194,85,59,0.24)`, borderRadius: 9, fontSize: 12, fontWeight: 500, fontFamily: 'inherit', cursor: 'pointer' }}
+            style={{ ...touch, flexShrink: 0, padding: '7px 12px', background: 'transparent', color: T.loss, border: `1px solid rgba(194,85,59,0.24)`, borderRadius: 9, fontSize: 12, fontWeight: 500, fontFamily: 'inherit', cursor: 'pointer' }}
           >
             Delete
           </button>
         )}
       </div>
 
+      {notes.map(note => (
+        <div key={note} style={{ fontSize: 12, color: T.ink3, marginTop: 8 }}>{note}</div>
+      ))}
+
       {confirming && (
-        <div style={{ marginTop: 10, padding: '10px 12px', background: '#FFF5F3', border: '1px solid rgba(194,85,59,0.18)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <span style={{ flex: 1, fontSize: 13, color: T.loss, minWidth: 220 }}>
+        <div style={{ marginTop: 10, padding: '10px 12px', background: '#FFF5F3', border: '1px solid rgba(194,85,59,0.18)', borderRadius: 10, display: 'flex', alignItems: compact ? 'stretch' : 'center', flexDirection: compact ? 'column' : 'row', gap: 12, flexWrap: 'wrap' }}>
+          <span style={{ flex: 1, fontSize: 13, color: T.loss, minWidth: compact ? 0 : 220 }}>
             {games === 0
               ? 'Delete this empty session?'
               : `Delete this session and the ${matches} ${matches === 1 ? 'match' : 'matches'} logged in it (${games} ${games === 1 ? 'game' : 'games'})?`}
             {isActive ? ' It is the session you are logging into right now.' : ''}
           </span>
-          <button type="button" onClick={() => setConfirming(false)} style={{ fontSize: 13, color: T.ink3, background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, padding: 0 }}>
-            Cancel
-          </button>
-          <button type="button" onClick={() => { setConfirming(false); onDelete() }} style={{ fontSize: 13, color: T.loss, background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600, padding: 0 }}>
-            Delete
-          </button>
+          <div style={{ display: 'flex', gap: compact ? 10 : 12, alignItems: 'center' }}>
+            <button type="button" onClick={() => setConfirming(false)} style={compact
+              ? { ...touch, flex: 1, fontSize: 14, color: T.ink2, background: T.surface, border: `1px solid ${T.hairline}`, borderRadius: 9, cursor: 'pointer', fontWeight: 500, fontFamily: 'inherit' }
+              : { fontSize: 13, color: T.ink3, background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, padding: 0 }}>
+              Cancel
+            </button>
+            <button type="button" onClick={() => { setConfirming(false); onDelete() }} style={compact
+              ? { ...touch, flex: 1, fontSize: 14, color: '#fff', background: T.loss, border: 'none', borderRadius: 9, cursor: 'pointer', fontWeight: 600, fontFamily: 'inherit' }
+              : { fontSize: 13, color: T.loss, background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600, padding: 0 }}>
+              Delete
+            </button>
+          </div>
         </div>
       )}
     </div>
@@ -131,6 +155,8 @@ function SessionRow({
 
 export default function SessionList() {
   const navigate = useNavigate()
+  const isDesktop = useIsDesktop()
+  const compact = !isDesktop
   const { sessions, matches, seriesRows, loading, deleteSession, restoreSession } = useSessions()
   const { activeSession, clearSession } = useActiveSession()
 
@@ -154,23 +180,42 @@ export default function SessionList() {
     )
   }
 
+  const count = `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'} · ${totalGames} games`
+  const newSession = (
+    <button
+      type="button"
+      onClick={() => navigate('/create-session')}
+      style={{ marginLeft: 'auto', minHeight: compact ? 40 : undefined, padding: compact ? '8px 14px' : '10px 16px', background: T.ink, color: '#fff', border: 'none', borderRadius: 10, fontSize: 14, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer' }}
+    >
+      + New session
+    </button>
+  )
+
   return (
-    <div style={{ padding: '24px 32px 60px', maxWidth: 1100 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
-        <h1 style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-0.025em', margin: 0, color: T.ink }}>
-          Sessions
-        </h1>
-        <span style={{ fontSize: 14, color: T.ink3 }}>
-          {sessions.length} {sessions.length === 1 ? 'session' : 'sessions'} · {totalGames} games
-        </span>
-        <button
-          type="button"
-          onClick={() => navigate('/create-session')}
-          style={{ marginLeft: 'auto', padding: '10px 16px', background: T.ink, color: '#fff', border: 'none', borderRadius: 10, fontSize: 14, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer' }}
-        >
-          + New session
-        </button>
-      </div>
+    <div style={{ padding: compact ? '0 16px 40px' : '24px 32px 60px', maxWidth: 1100 }}>
+      {compact ? (
+        <header style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 0', borderBottom: `1px solid ${T.hairline}` }}>
+          <button
+            type="button"
+            aria-label="Back"
+            onClick={() => navigate(-1)}
+            style={{ minHeight: 40, minWidth: 40, padding: '0 8px 0 0', background: 'none', border: 'none', color: T.ink2, fontSize: 14, fontFamily: 'inherit', cursor: 'pointer', textAlign: 'left' }}
+          >
+            ← Back
+          </button>
+          <h1 style={{ fontSize: 18, fontWeight: 600, margin: 0, color: T.ink }}>Sessions</h1>
+          {newSession}
+        </header>
+      ) : (
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
+          <h1 style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-0.025em', margin: 0, color: T.ink }}>
+            Sessions
+          </h1>
+          <span style={{ fontSize: 14, color: T.ink3 }}>{count}</span>
+          {newSession}
+        </div>
+      )}
+      {compact && <p style={{ fontSize: 13, color: T.ink3, margin: '12px 0 0' }}>{count}</p>}
 
       {!loading && sessions.length === 0 && (
         <div style={{ textAlign: 'center', padding: '64px 0', color: T.ink3 }}>
@@ -187,6 +232,7 @@ export default function SessionList() {
                 key={s.session.id}
                 summary={s}
                 isActive={activeSession?.id === s.session.id}
+                compact={compact}
                 onDelete={() => handleDelete(s.session.id)}
               />
             ))}
