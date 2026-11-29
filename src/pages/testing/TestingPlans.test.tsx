@@ -66,6 +66,12 @@ function bo1(planId: string, result: 'win' | 'loss' = 'win'): NewSeriesInput {
   }
 }
 
+/**
+ * Live queries and post-write navigation settle in milliseconds, but on a loaded
+ * machine (several suites in parallel) they can take longer than Testing Library's 1 s default.
+ */
+const SLOW = { timeout: 3000 }
+
 function Where() {
   return <div data-testid="where">{useLocation().pathname}</div>
 }
@@ -82,6 +88,13 @@ function renderAt(path: string) {
       <Where />
     </MemoryRouter>,
   )
+}
+
+/** The copy's version select stays disabled until the deck's versions have loaded; a disabled trigger never opens. */
+async function enabledCopyTrigger(): Promise<HTMLButtonElement> {
+  const trigger = screen.getByRole('combobox', { name: 'Version for the copy' }) as HTMLButtonElement
+  await waitFor(() => expect(trigger.disabled).toBe(false), SLOW)
+  return trigger
 }
 
 async function pickSelect(trigger: HTMLElement, option: string) {
@@ -231,8 +244,8 @@ describe('Plan form', () => {
       const rows = await db.testingPlans.toArray()
       expect(rows).toHaveLength(1)
       return rows
-    })
-    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(`/testing/${plan.id}`))
+    }, SLOW)
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(`/testing/${plan.id}`), SLOW)
     expect(plan).toMatchObject({
       name: 'Tech test', deckId: 'd1', deckVersionId: 'v1', deckName: 'Dragapult Dusknoir', versionLabel: 'v1.0.0',
       hypothesis: 'It beats Gardevoir', format: 'mixed', status: 'active',
@@ -281,7 +294,7 @@ describe('Plan form', () => {
     await pickSelect(screen.getByRole('combobox', { name: 'Deck' }), 'Dragapult Dusknoir')
     await pickSelect(screen.getByRole('combobox', { name: 'Version under test' }), 'v1.0.0')
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'Baseline version' }), { key: 'Enter' })
-    const options = (await screen.findAllByRole('option')).map(o => o.textContent)
+    const options = (await screen.findAllByRole('option', undefined, SLOW)).map(o => o.textContent)
     expect(options).toEqual(['No baseline', 'v1.1.0'])
   })
 
@@ -306,7 +319,7 @@ describe('Plan form', () => {
 
     fireEvent.change(screen.getByLabelText('Hypothesis'), { target: { value: 'A sharper idea' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save plan' }))
-    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/testing'))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/testing'), SLOW)
     const saved = await db.testingPlans.get(plan.id)
     expect(saved).toMatchObject({ hypothesis: 'A sharper idea', deckId: 'd1', deckVersionId: 'v1' })
     expect(saved?.revisions).toHaveLength(1)
@@ -348,11 +361,11 @@ describe('Plan form', () => {
     expect(screen.queryByRole('button', { name: 'Reactivate' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Complete' }))
-    await waitFor(async () => expect((await db.testingPlans.get(plan.id))?.status).toBe('completed'))
+    await waitFor(async () => expect((await db.testingPlans.get(plan.id))?.status).toBe('completed'), SLOW)
     fireEvent.click(await screen.findByRole('button', { name: 'Archive' }))
-    await waitFor(async () => expect((await db.testingPlans.get(plan.id))?.status).toBe('archived'))
+    await waitFor(async () => expect((await db.testingPlans.get(plan.id))?.status).toBe('archived'), SLOW)
     fireEvent.click(await screen.findByRole('button', { name: 'Reactivate' }))
-    await waitFor(async () => expect((await db.testingPlans.get(plan.id))?.status).toBe('active'))
+    await waitFor(async () => expect((await db.testingPlans.get(plan.id))?.status).toBe('active'), SLOW)
   })
 
   it('duplicate for another version', async () => {
@@ -362,22 +375,23 @@ describe('Plan form', () => {
     const duplicate = screen.getByRole('button', { name: 'Duplicate for another version' }) as HTMLButtonElement
     expect(duplicate.disabled).toBe(true)
 
-    await pickSelect(screen.getByRole('combobox', { name: 'Version for the copy' }), 'v1.1.0')
+    await pickSelect(await enabledCopyTrigger(), 'v1.1.0')
     expect(duplicate.disabled).toBe(false)
     fireEvent.click(duplicate)
 
-    await waitFor(async () => expect(await db.testingPlans.count()).toBe(2))
+    await waitFor(async () => expect(await db.testingPlans.count()).toBe(2), SLOW)
     const copy = (await db.testingPlans.toArray()).find(p => p.id !== plan.id)!
     expect(copy).toMatchObject({ deckVersionId: 'v2', versionLabel: 'v1.1.0', status: 'active', name: 'Gardevoir test (copy)' })
-    expect(screen.getByTestId('where').textContent).toBe(`/testing/${copy.id}/edit`)
+    // The form navigates only after its write resolves, so the copy can exist before the URL changes.
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(`/testing/${copy.id}/edit`), SLOW)
   })
 
   it('offers only other versions of the deck to duplicate for', async () => {
     const plan = await createPlan(PLAN)
     renderAt(`/testing/${plan.id}/edit`)
     await screen.findByLabelText('Plan name')
-    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Version for the copy' }), { key: 'Enter' })
-    expect((await screen.findAllByRole('option')).map(o => o.textContent)).toEqual(['v1.1.0'])
+    fireEvent.keyDown(await enabledCopyTrigger(), { key: 'Enter' })
+    expect((await screen.findAllByRole('option', undefined, SLOW)).map(o => o.textContent)).toEqual(['v1.1.0'])
   })
 
   it('delete offers undo that restores the plan', async () => {
@@ -387,17 +401,17 @@ describe('Plan form', () => {
     await screen.findByLabelText('Plan name')
     fireEvent.click(screen.getByRole('button', { name: 'Delete plan' }))
 
-    await waitFor(async () => expect(await db.testingPlans.get(plan.id)).toBeUndefined())
+    await waitFor(async () => expect(await db.testingPlans.get(plan.id)).toBeUndefined(), SLOW)
     expect((await db.series.get(row.id))?.testingPlanId).toBeUndefined()
     expect(await db.matchLogs.count()).toBe(1)
-    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/testing'))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/testing'), SLOW)
 
     const [message, options] = vi.mocked(toast.success).mock.calls[0] as unknown as [string, { action: { label: string; onClick: () => void } }]
     expect(message).toBe('Plan deleted')
     expect(options.action.label).toBe('Undo')
     options.action.onClick()
 
-    await waitFor(async () => expect((await db.testingPlans.get(plan.id))?.name).toBe('Gardevoir test'))
+    await waitFor(async () => expect((await db.testingPlans.get(plan.id))?.name).toBe('Gardevoir test'), SLOW)
     expect((await db.series.get(row.id))?.testingPlanId).toBe(plan.id)
   })
 
