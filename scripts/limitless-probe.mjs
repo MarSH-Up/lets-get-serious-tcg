@@ -28,8 +28,11 @@ async function get(path) {
   const res = await fetch(`${BASE}${path}`, {
     headers: { Accept: 'application/json', Origin: ORIGIN },
   })
+  if (res.status !== 200) {
+    throw new Error(`HTTP ${res.status} on request ${used} (${path.split('?')[0]}); aborting`)
+  }
   const headers = Object.fromEntries(res.headers.entries())
-  const body = res.ok ? await res.json() : null
+  const body = await res.json()
   return { status: res.status, headers, body }
 }
 
@@ -81,7 +84,8 @@ async function main() {
   const wide = await get('/tournaments?game=PTCG&format=STANDARD&limit=100&page=1')
   const list = wide.body ?? []
   console.log(`  list items: ${list.length}`)
-  const oldestAge = list.length ? (now - Date.parse(list[list.length - 1].date)) / HOUR_MS : 0
+  const ages = list.map((t) => (now - Date.parse(t.date)) / HOUR_MS).filter(Number.isFinite)
+  const oldestAge = ages.length ? Math.max(...ages) : 0
   console.log(`  oldest item age in hours: ${oldestAge.toFixed(1)}`)
   const sample = pickByAge(list, now)
   const rows = []
@@ -95,7 +99,7 @@ async function main() {
       ageHours: Number(ageHours.toFixed(1)),
       players: players.length,
       nullPlacing: players.filter((p) => p.placing === null).length,
-      droppedNullPlacing: players.filter((p) => p.placing === null && p.drop !== null).length,
+      droppedNullPlacing: players.filter((p) => p.placing === null && p.drop != null).length,
       phases: phases || 'none',
       isOnline: details.body?.isOnline ?? 'n/a',
     })

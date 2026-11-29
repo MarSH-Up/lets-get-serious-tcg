@@ -76,7 +76,7 @@ Responses carry `access-control-allow-origin: *` but no `Access-Control-Expose-H
 
 ## M3 discovery results (2026-11-29)
 
-Status: scripted part done, browser part pending browser confirmation. No runtime constant has been changed on unconfirmed data. The constants in `src/meta/limits.ts` stay at the plan defaults (`REQUEST_BUDGET = 40`, `BUDGET_WINDOW_MS = 300_000`, `COMPLETED_AFTER_HOURS = 24`).
+Status: scripted part done, browser part pending browser confirmation. No runtime constant has been changed on unconfirmed data. The constants in the planned `src/meta/limits.ts` stay at the plan defaults (`REQUEST_BUDGET = 40`, `BUDGET_WINDOW_MS = 300_000`, `COMPLETED_AFTER_HOURS = 24`).
 
 ### Scripted check (Node, `node scripts/limitless-probe.mjs`)
 
@@ -103,8 +103,8 @@ Completion sample (counts only, no names; all three events were Standard):
 Observations:
 
 - The 11.9 h old, 52 player event is the same shape as the earlier capture: 31 null placings, and every one of those rows has a `drop` round. In this sample, null placing is explained by a drop, so "all non-dropped players have a placing" is a candidate completion signal that is stronger than a bare null count. One sample is not enough to adopt it.
-- Events 10 h and 73 h old have every placing set, consistent with the 24 h rule.
-- Rule kept for now: `completed` when `now - date >= COMPLETED_AFTER_HOURS` (24). The date is the event start, so the age check is conservative for multi-day events.
+- The 9.9 h event (Swiss plus single elimination, every placing set) looks finished, yet the 24 h rule would classify it as live. The 73 h event is also finished and is fine under the rule. So the sample is evidence that the 24 h cutoff may be conservative, not support for it. The error is in the safe direction (a finished event is revalidated or treated as provisional a little longer). The full script run should settle whether to lower `COMPLETED_AFTER_HOURS`.
+- Rule kept for now, pending the full run: `completed` when `now - date >= COMPLETED_AFTER_HOURS` (24). The date is the event start, so the age check is conservative for multi-day events.
 - Not tested: an event that is still running. The sample contained none, and the age cutoff was not stressed below 9.9 h.
 
 ### Browser check (pending browser confirmation)
