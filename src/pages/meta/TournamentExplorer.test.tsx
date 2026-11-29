@@ -1,0 +1,143 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import 'fake-indexeddb/auto'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { db } from '@/db/database'
+import { metaDb } from '@/meta/db'
+import { tournamentHref } from '@/meta/hooks'
+import { ensurePeriodSeed } from '@/meta/periods'
+import { enqueueJobs } from '@/meta/sync/jobs'
+import { AUTO_SYNC_KEY } from '@/meta/sync/useMetaSync'
+import { NOW, held, playTournament, seedArchetypeMappings } from '@/meta/__fixtures__/metaRows'
+import { TournamentExplorer } from './TournamentExplorer'
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
+
+let desktop = false
+beforeAll(() => {
+  window.matchMedia = ((query: string) => ({
+    matches: desktop, media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {},
+    addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+})
+
+beforeEach(async () => {
+  desktop = false
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+  await Promise.all(metaDb.tables.map(t => t.clear()))
+  await Promise.all([db.archetypes.clear(), db.archetypeMappings.clear(), db.competitivePeriods.clear()])
+  await ensurePeriodSeed()
+  await seedArchetypeMappings()
+  localStorage.clear()
+  localStorage.setItem(AUTO_SYNC_KEY, 'true')
+})
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
+
+function renderExplorer(path = '/meta/tournaments') {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/meta/tournaments" element={<TournamentExplorer />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+const SOURCE_URL = 'https://play.limitlesstcg.com/tournament/6b09cc81ada8eea1c94d4083'
+const A = held(playTournament(0, 3, {
+  classification: { setting: 'online', official: 'no', status: 'unknown' },
+  provenance: { provider: 'limitless-play', externalId: '6b09cc81ada8eea1c94d4083', sourceUrl: SOURCE_URL, sourceName: 'Limitless Play' },
+}))
+const B = playTournament(1, 4)
+const C = playTournament(2, 5)
+
+const rowOf = (name: string) => screen.getByText(name).closest('[data-tournament]') as HTMLElement
+
+describe('Tournament explorer', () => {
+  it('stacked tiles on mobile, table on desktop', async () => {
+    await metaDb.tournaments.bulkPut([A, B])
+    renderExplorer()
+    await screen.findByText('Fictional Cup 1')
+    expect(screen.queryByRole('table')).toBeNull()
+    const list = screen.getByRole('list', { name: 'Matching tournaments' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
+    const link = within(rowOf('Fictional Cup 1')).getByRole('link', { name: 'Fictional Cup 1' })
+    expect(link.getAttribute('href')).toBe(tournamentHref(A.id))
+    const checkbox = within(rowOf('Fictional Cup 2')).getByRole('checkbox', { name: 'Select Fictional Cup 2' })
+    expect(checkbox.closest('label')?.className).toContain('min-h-10')
+
+    cleanup()
+    desktop = true
+    renderExplorer()
+    const table = await screen.findByRole('table')
+    const headers = within(table).getAllByRole('columnheader').map(h => h.textContent)
+    expect(headers).toEqual(expect.arrayContaining(['Name', 'Date', 'Players', 'Setting', 'Status', 'Downloads', 'Source']))
+    expect(within(table).getByRole('link', { name: 'Fictional Cup 2' }).getAttribute('href')).toBe(tournamentHref(B.id))
+    expect(within(table).getAllByRole('row')).toHaveLength(3)
+  })
+
+  it('awaiting-details group listed', async () => {
+    await metaDb.tournaments.bulkPut([A, B])
+    renderExplorer('/meta/tournaments?setting=online')
+    const awaiting = await screen.findByRole('list', { name: 'Awaiting details' })
+    expect(within(awaiting).getByText('Fictional Cup 2')).toBeTruthy()
+    const matching = screen.getByRole('list', { name: 'Matching tournaments' })
+    expect(within(matching).getByText('Fictional Cup 1')).toBeTruthy()
+    expect(within(matching).queryByText('Fictional Cup 2')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Awaiting details' })).toBeTruthy()
+  })
+
+  it('download badges reflect held / queued / missing', async () => {
+    await metaDb.tournaments.bulkPut([A, B])
+    await enqueueJobs([{ provider: 'limitless-play', endpoint: 'standings', tournamentId: B.id, page: null, reason: 'window' }], NOW.getTime())
+    renderExplorer()
+    await screen.findByText('Fictional Cup 1')
+    const a = rowOf('Fictional Cup 1')
+    expect(within(a).getByText('Standings: held')).toBeTruthy()
+    expect(within(a).getByText('Details: held')).toBeTruthy()
+    expect(within(a).getByText('Pairings: held')).toBeTruthy()
+    const b = rowOf('Fictional Cup 2')
+    await waitFor(() => expect(within(b).getByText('Standings: queued')).toBeTruthy())
+    expect(within(b).getByText('Details: missing')).toBeTruthy()
+    expect(within(b).getByText('Pairings: missing')).toBeTruthy()
+  })
+
+  it('multi-select shows requests and ETA, then enqueues manual jobs', async () => {
+    await metaDb.tournaments.bulkPut([A, B, C])
+    renderExplorer()
+    await screen.findByText('Fictional Cup 2')
+    fireEvent.click(within(rowOf('Fictional Cup 2')).getByRole('checkbox'))
+    fireEvent.click(within(rowOf('Fictional Cup 3')).getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Download 2 selected' }))
+
+    const prompt = await screen.findByRole('region', { name: 'Download 2 selected tournaments?' })
+    await waitFor(() => expect(prompt.textContent).toMatch(/2 tournaments · 6 requests · ETA under 1 min/))
+    expect(await metaDb.syncJobs.filter(j => j.priority === 0).count()).toBe(0)
+    expect(await metaDb.syncJobs.count()).toBe(0)
+
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Download' }))
+    await waitFor(async () => expect(await metaDb.syncJobs.count()).toBe(6))
+    const jobs = await metaDb.syncJobs.toArray()
+    expect(jobs.every(j => j.reason === 'manual')).toBe(true)
+    expect(jobs.filter(j => j.priority === 0).map(j => j.id).sort()).toEqual(
+      [`limitless-play:${B.id}:standings`, `limitless-play:${C.id}:standings`].sort(),
+    )
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Download 2 selected tournaments?' })).toBeNull())
+  })
+
+  it('source link targets the provider page in a new tab', async () => {
+    await metaDb.tournaments.bulkPut([A])
+    renderExplorer()
+    await screen.findByText('Fictional Cup 1')
+    const source = within(rowOf('Fictional Cup 1')).getByRole('link', { name: /Source/ })
+    expect(source.getAttribute('href')).toBe(SOURCE_URL)
+    expect(source.getAttribute('target')).toBe('_blank')
+    expect(source.getAttribute('rel')).toBe('noopener noreferrer')
+  })
+})

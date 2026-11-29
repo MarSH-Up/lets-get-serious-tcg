@@ -1,3 +1,4 @@
+import type { MetaTournament } from '@/meta/types'
 import type { MetaFilters } from '@/meta/filters'
 
 export function plural(n: number, word: string, many = `${word}s`): string {
@@ -39,4 +40,33 @@ export function filterSummary(f: MetaFilters, window: { from: string; to: string
   if (f.bestOf.length > 0) parts.push(f.bestOf.map(b => b.toUpperCase()).join(' / '))
   if (f.phase !== 'all') parts.push(f.phase === 'swiss' ? 'Swiss' : 'Top cut')
   return parts.join(' · ')
+}
+
+type Classification = MetaTournament['classification']
+
+export const SETTING_LABEL: Record<Classification['setting'], string> = {
+  online: 'Online',
+  in_person: 'In person',
+  unknown: 'Setting unknown',
+}
+
+export const STATUS_LABEL: Record<Classification['status'], string> = {
+  live: 'Live',
+  completed: 'Completed',
+  unknown: 'Status unknown',
+}
+
+export const OFFICIAL_LABEL: Record<Classification['official'], string> = {
+  yes: 'Official',
+  no: 'Not official',
+  unknown: 'Official unknown',
+}
+
+/** UTC calendar day of a tournament date. */
+export function tournamentDay(date: string): string {
+  return date.slice(0, 10)
+}
+
+export function playersLabel(players: number | null): string {
+  return players === null ? 'Players unknown' : plural(players, 'player')
 }

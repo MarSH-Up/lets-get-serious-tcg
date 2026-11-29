@@ -18,7 +18,7 @@ const RECENT_MID_PLAYERS = 64
 const TOURNAMENT_ENDPOINTS = ['standings', 'details', 'pairings'] as const
 const REVALIDATED_ENDPOINTS = ['standings', 'pairings'] as const
 
-type TournamentEndpoint = (typeof TOURNAMENT_ENDPOINTS)[number]
+export type TournamentEndpoint = (typeof TOURNAMENT_ENDPOINTS)[number]
 
 function spec(t: MetaTournament, endpoint: TournamentEndpoint, reason: SyncReason): JobSpec {
   return { provider: t.provider, endpoint, tournamentId: t.id, page: null, reason }
@@ -50,7 +50,8 @@ export function planAutomatic(ts: MetaTournament[], existingJobIds: Set<string>,
   })
 }
 
-function holds(t: MetaTournament, endpoint: TournamentEndpoint): boolean {
+/** Whether the tournament already holds what the endpoint downloads. */
+export function holds(t: MetaTournament, endpoint: TournamentEndpoint): boolean {
   if (endpoint === 'standings') return t.granularity.includes('standings')
   if (endpoint === 'pairings') return t.granularity.includes('individualPairings')
   return t.phases !== null

@@ -10,7 +10,17 @@ import { currentPeriod, resolvePeriod, useCompetitivePeriods } from './periods'
 import { jobId, setQueuePaused, type JobSpec } from './sync/jobs'
 import { planAutomatic, planSelection } from './sync/planner'
 import { AUTO_SYNC_KEY } from './sync/useMetaSync'
-import type { MetaAggregateMeta, MetaStanding, MetaTournament, SyncJob } from './types'
+import type {
+  MetaAggregateMatchup,
+  MetaAggregateMeta,
+  MetaDecklist,
+  MetaPairing,
+  MetaStanding,
+  MetaTournament,
+  PeriodResolution,
+  SyncJob,
+  TournamentLink,
+} from './types'
 
 /** Live meta queries and small helpers for the meta pages. Changing filters never writes. */
 
@@ -52,6 +62,15 @@ export function useSyncJobIds(): Set<string> | undefined {
 /** Ids of jobs that will run, or ran, without asking: pending, leased, paused or done. */
 export function useQueuedJobIds(): Set<string> | undefined {
   const ids = useLiveQuery(() => metaDb.syncJobs.where('status').anyOf(QUEUED).primaryKeys(), [])
+  return useMemo(() => (ids ? new Set(ids) : undefined), [ids])
+}
+
+/** Statuses of a job still waiting to run or running. */
+export const LIVE_JOB_STATUSES: SyncJob['status'][] = ['pending', 'leased', 'paused']
+
+/** Ids of jobs waiting to run or running: pending, leased or paused. */
+export function useLiveJobIds(): Set<string> | undefined {
+  const ids = useLiveQuery(() => metaDb.syncJobs.where('status').anyOf(LIVE_JOB_STATUSES).primaryKeys(), [])
   return useMemo(() => (ids ? new Set(ids) : undefined), [ids])
 }
 
@@ -153,4 +172,73 @@ export function inAutoScope(t: MetaTournament, now: Date): boolean {
 export async function clearDownloadedData(): Promise<number> {
   await setQueuePaused(true)
   return clearProviderCache('limitless-play')
+}
+
+/** Route of one tournament's detail page; the id may contain ':' and other reserved characters. */
+export function tournamentHref(id: string): string {
+  return `/meta/tournaments/${encodeURIComponent(id)}`
+}
+
+export interface TournamentDetailData {
+  tournament: MetaTournament
+  standings: MetaStanding[]
+  decklists: MetaDecklist[]
+  pairings: MetaPairing[]
+  aggregates: MetaAggregateMeta[]
+  matchups: MetaAggregateMatchup[]
+  jobs: SyncJob[]
+  links: TournamentLink[]
+  period: PeriodResolution
+  /** The other side of every link that is not rejected. */
+  linkedTournaments: MetaTournament[]
+}
+
+type DetailRows = Omit<TournamentDetailData, 'period'>
+
+function byPlacing(x: MetaStanding, y: MetaStanding): number {
+  return (x.placing ?? Number.MAX_SAFE_INTEGER) - (y.placing ?? Number.MAX_SAFE_INTEGER) || x.player.localeCompare(y.player)
+}
+
+function byRound(x: MetaPairing, y: MetaPairing): number {
+  return x.phase - y.phase || x.round - y.round || (x.table ?? Number.MAX_SAFE_INTEGER) - (y.table ?? Number.MAX_SAFE_INTEGER)
+}
+
+async function readDetail(id: string): Promise<DetailRows | null> {
+  const tournament = await metaDb.tournaments.get(id)
+  if (!tournament) return null
+  const [standings, decklists, pairings, aggregates, matchups, jobs, links] = await Promise.all([
+    metaDb.standings.where('tournamentId').equals(id).toArray(),
+    metaDb.decklists.where('tournamentId').equals(id).toArray(),
+    metaDb.pairings.where('tournamentId').equals(id).toArray(),
+    metaDb.aggregateMeta.where('tournamentId').equals(id).toArray(),
+    metaDb.aggregateMatchups.where('tournamentId').equals(id).toArray(),
+    metaDb.syncJobs.where('tournamentId').equals(id).toArray(),
+    metaDb.tournamentLinks.where('a').equals(id).or('b').equals(id).toArray(),
+  ])
+  const otherIds = links.filter(l => l.status !== 'rejected').map(l => (l.a === id ? l.b : l.a))
+  const linked = await metaDb.tournaments.bulkGet(otherIds)
+  return {
+    tournament,
+    standings: standings.sort(byPlacing),
+    decklists,
+    pairings: pairings.sort(byRound),
+    aggregates: aggregates.sort((x, y) => y.entries - x.entries),
+    matchups,
+    jobs,
+    links,
+    linkedTournaments: linked.filter((t): t is MetaTournament => t !== undefined),
+  }
+}
+
+/** Every row of one tournament with its period resolution. null = not found, undefined while loading. */
+export function useTournamentDetail(id: string): TournamentDetailData | null | undefined {
+  const rows = useLiveQuery(() => readDetail(id), [id])
+  const { periods, overrides, loading } = useCompetitivePeriods()
+  return useMemo(() => {
+    if (rows === undefined || loading) return undefined
+    if (rows === null) return null
+    const t = rows.tournament
+    const period = resolvePeriod({ id: t.id, date: t.date, setting: t.classification.setting }, periods, overrides)
+    return { ...rows, period }
+  }, [rows, periods, overrides, loading])
 }
