@@ -75,7 +75,7 @@ async function startRun(windowFrom: string): Promise<void> {
     added: 0,
     reachedWindowStart: false,
     error: null,
-    oldestSeen: null,
+    oldestByPage: {},
   }
   await metaDb.discoveryRuns.put(run)
 }
@@ -237,14 +237,35 @@ describe('sync job handlers', () => {
       const page2 = await metaDb.syncJobs.get(jobId(discoverySpec(2, '2026-10-30')))
       expect(page2).toBeDefined()
       const oldest = new Date(Math.min(...tournamentsFixture.map(t => new Date(t.date).getTime()))).toISOString()
-      expect(await metaDb.discoveryRuns.get(RUN)).toMatchObject({ oldestSeen: oldest, finishedAt: null })
+      expect(await metaDb.discoveryRuns.get(RUN)).toMatchObject({ oldestByPage: { '1': oldest }, finishedAt: null })
 
       await runJob(page2 as SyncJob, deps)
       expect(fetchMock).toHaveBeenCalledTimes(2)
       expect(await metaDb.syncJobs.get(jobId(discoverySpec(3, '2026-10-30')))).toBeUndefined()
       const run = await metaDb.discoveryRuns.get(RUN)
-      expect(run).toMatchObject({ pages: 2, reachedWindowStart: false, finishedAt: NOW.toISOString(), oldestSeen: oldest })
+      expect(run).toMatchObject({ pages: 2, reachedWindowStart: false, finishedAt: NOW.toISOString(), oldestByPage: { '1': oldest, '2': oldest } })
       expect(run?.error).toMatch(/no older/i)
+    })
+
+    it('re-running an already counted page neither trips the no-progress guard nor counts twice', async () => {
+      const page2 = [
+        extraRow('fictional-1', '2026-11-20T10:00:00.000Z'),
+        extraRow('fictional-2', '2026-11-19T10:00:00.000Z'),
+      ]
+      const { deps } = setup({ 'discovery:1': tournamentsFixture, 'discovery:2': page2 })
+      await startRun('2026-10-30')
+      const first = await job(discoverySpec(1, '2026-10-30'))
+      await runJob(first, deps)
+      await runJob(first, deps)
+      expect(await metaDb.discoveryRuns.get(RUN)).toMatchObject({ pages: 1, seen: 5, added: 5, error: null, finishedAt: null })
+
+      const last = (await metaDb.syncJobs.get(jobId(discoverySpec(2, '2026-10-30')))) as SyncJob
+      await runJob(last, deps)
+      const done = await metaDb.discoveryRuns.get(RUN)
+      await runJob(last, deps)
+      const rerun = await metaDb.discoveryRuns.get(RUN)
+      expect(rerun).toMatchObject({ pages: 2, seen: 7, added: 7, error: null, reachedWindowStart: true })
+      expect(rerun).toEqual(done)
     })
 
     it('a page that succeeds after a recorded failure clears the error and reopens the run', async () => {

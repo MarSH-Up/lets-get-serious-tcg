@@ -106,7 +106,7 @@ function emptyRun(job: SyncJob, nowIso: string): DiscoveryRun {
     added: 0,
     reachedWindowStart: false,
     error: null,
-    oldestSeen: null,
+    oldestByPage: {},
   }
 }
 
@@ -122,36 +122,45 @@ function hasNextPage(page: TournamentSummary[], oldest: number, windowFrom: stri
   return !Number.isNaN(oldest) && !Number.isNaN(from) && oldest >= from
 }
 
-function toMs(iso: string | null | undefined): number {
-  return iso ? new Date(iso).getTime() : Number.NaN
+/** Oldest date of the pages before `pageNumber`; NaN when none is known. */
+function oldestBefore(oldestByPage: Record<string, string | null>, pageNumber: number): number {
+  const before = Object.entries(oldestByPage).flatMap(([page, iso]) =>
+    Number(page) < pageNumber && iso !== null ? [new Date(iso).getTime()] : [],
+  )
+  const valid = before.filter(t => !Number.isNaN(t))
+  return valid.length === 0 ? Number.NaN : Math.min(...valid)
 }
 
 /**
- * The run after one page. A page whose oldest row is not older than the oldest
- * seen on earlier pages (e.g. the provider ignored `page`) stops the run with
- * an error and without claiming the window start was reached.
+ * The run after one page. A page whose oldest row is not older than the pages
+ * before it (e.g. the provider ignored `page`) stops the run with an error and
+ * without claiming the window start was reached. The same page running again
+ * (lease takeover, a completion that failed after commit) reaches the same
+ * verdict and is not counted twice.
  */
 function nextRun(
   run: DiscoveryRun,
+  pageNumber: number,
   page: TournamentSummary[],
   added: number,
   nowIso: string,
   windowFrom: string | null,
 ): { run: DiscoveryRun; next: boolean } {
+  const oldestByPage = run.oldestByPage ?? {}
+  const counted = String(pageNumber) in oldestByPage
   const oldest = oldestOf(page)
-  const previous = toMs(run.oldestSeen)
-  const lowest = Math.min(...[oldest, previous].filter(t => !Number.isNaN(t)))
+  const previous = oldestBefore(oldestByPage, pageNumber)
   const updated: DiscoveryRun = {
     ...run,
-    pages: run.pages + 1,
-    seen: run.seen + page.length,
+    pages: counted ? run.pages : run.pages + 1,
+    seen: counted ? run.seen : run.seen + page.length,
     added: run.added + added,
-    oldestSeen: Number.isFinite(lowest) ? new Date(lowest).toISOString() : null,
+    oldestByPage: { ...oldestByPage, [pageNumber]: Number.isNaN(oldest) ? null : new Date(oldest).toISOString() },
     error: null,
     finishedAt: null,
   }
   if (!Number.isNaN(oldest) && !Number.isNaN(previous) && oldest >= previous) {
-    const error = `Discovery stopped at page ${updated.pages}: no older tournaments than the previous page`
+    const error = `Discovery stopped at page ${pageNumber}: no older tournaments than the previous page`
     return { run: { ...updated, finishedAt: nowIso, error }, next: false }
   }
   if (hasNextPage(page, oldest, windowFrom)) return { run: updated, next: true }
@@ -192,7 +201,7 @@ async function runDiscovery(job: SyncJob, deps: HandlerDeps): Promise<void> {
     await metaDb.tournaments.bulkPut([...rows.values()])
 
     const stored = (job.runId ? await metaDb.discoveryRuns.get(job.runId) : undefined) ?? emptyRun(job, nowIso)
-    const { run, next } = nextRun(stored, page, rows.size - known.size, nowIso, job.windowFrom)
+    const { run, next } = nextRun(stored, pageNumber, page, rows.size - known.size, nowIso, job.windowFrom)
     await metaDb.discoveryRuns.put(run)
 
     if (next) {

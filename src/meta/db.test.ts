@@ -151,7 +151,7 @@ describe('lgs-meta database', () => {
       added: 2,
       reachedWindowStart: true,
       error: null,
-      oldestSeen: '2026-11-01T10:00:00.000Z',
+      oldestByPage: { '1': '2026-11-01T10:00:00.000Z' },
     }
 
     await metaDb.tournaments.bulkAdd([play1, play2, imported])

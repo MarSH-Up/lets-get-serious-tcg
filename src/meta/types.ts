@@ -144,8 +144,12 @@ export interface DiscoveryRun {
   added: number
   reachedWindowStart: boolean
   error: string | null
-  /** Oldest tournament date seen so far; a page that brings nothing older stops the run. */
-  oldestSeen: string | null
+  /**
+   * Oldest tournament date of each page counted so far, keyed by page number
+   * (null for an empty page). A page that brings nothing older than the pages
+   * before it stops the run; a page already counted is not counted again.
+   */
+  oldestByPage: Record<string, string | null>
 }
 
 /** Queue-wide state. `paused` is the user's Pause downloads: nothing is leased until Resume. */
