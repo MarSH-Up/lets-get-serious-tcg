@@ -12,6 +12,7 @@ import {
 import { Label } from '@/components/ui/label'
 import { db } from '@/db/database'
 import { exportToCsv } from '@/utils/exportCsv'
+import { restoreBundle } from '@/db/restore'
 import { buildExportBundle, parseExportBundle } from '@/utils/exportBundle'
 import type { Session } from '@/types'
 
@@ -39,25 +40,32 @@ export default function ExportCsv() {
   }, [])
 
   async function handleExportAll() {
-    const all = await db.matchLogs.orderBy('createdAt').reverse().toArray()
+    const [all, seriesRows] = await Promise.all([
+      db.matchLogs.orderBy('createdAt').reverse().toArray(),
+      db.series.toArray(),
+    ])
     if (all.length === 0) { toast.error('No matches to export'); return }
-    exportToCsv(all, `pokemon-matches-all-${new Date().toISOString().split('T')[0]}.csv`)
+    exportToCsv(all, `pokemon-matches-all-${new Date().toISOString().split('T')[0]}.csv`, seriesRows)
     toast.success(`Exported ${all.length} matches`)
   }
 
   async function handleExportBySession() {
     if (!selectedSessionId) { toast.error('Select a session'); return }
-    const filtered = await db.matchLogs.where('sessionId').equals(selectedSessionId).reverse().sortBy('createdAt')
+    const [filtered, seriesRows] = await Promise.all([
+      db.matchLogs.where('sessionId').equals(selectedSessionId).reverse().sortBy('createdAt'),
+      db.series.where('sessionId').equals(selectedSessionId).toArray(),
+    ])
     if (filtered.length === 0) { toast.error('No matches in this session'); return }
     const session = sessions.find((s) => s.id === selectedSessionId)
     const filename = `pokemon-matches-${session?.sessionDate ?? 'session'}.csv`
-    exportToCsv(filtered, filename)
+    exportToCsv(filtered, filename, seriesRows)
     toast.success(`Exported ${filtered.length} matches`)
   }
 
   async function handleExportBundle() {
-    const [matches, sessionRows, decks, versions, archetypes] = await Promise.all([
+    const [matches, seriesRows, sessionRows, decks, versions, archetypes] = await Promise.all([
       db.matchLogs.orderBy('createdAt').toArray(),
+      db.series.toArray(),
       db.sessions.orderBy('createdAt').toArray(),
       db.decks.orderBy('createdAt').toArray(),
       db.deckVersions.orderBy('createdAt').toArray(),
@@ -66,7 +74,7 @@ export default function ExportCsv() {
     if (matches.length === 0 && decks.length === 0) { toast.error('Nothing to export yet'); return }
 
     const bundle = buildExportBundle({
-      matches, sessions: sessionRows, decks, versions, archetypes,
+      matches, seriesRows, sessions: sessionRows, decks, versions, archetypes,
       exportedAt: new Date().toISOString(),
       includeGameLogs: includeLogs,
     })
@@ -78,17 +86,9 @@ export default function ExportCsv() {
     setRestoring(true)
     try {
       const payload = parseExportBundle(await file.text())
-      const tables = [db.matchLogs, db.sessions, db.decks, db.deckVersions, db.archetypes]
-      await db.transaction('rw', tables, async () => {
-        // Merge by id: re-importing the same backup is a no-op rather than a duplicate.
-        await db.matchLogs.bulkPut(payload.matches)
-        await db.sessions.bulkPut(payload.sessions)
-        await db.decks.bulkPut(payload.decks)
-        await db.deckVersions.bulkPut(payload.versions)
-        await db.archetypes.bulkPut(payload.archetypes)
-      })
+      const { added, merged } = await restoreBundle(payload)
       setTotalCount(await db.matchLogs.count())
-      toast.success(`Restored ${payload.matches.length} games and ${payload.decks.length} decks`)
+      toast.success(`Restored ${added} new and ${merged} existing records`)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not read that file')
     } finally {
@@ -124,8 +124,8 @@ export default function ExportCsv() {
         <div className="rounded-lg border p-4 flex flex-col gap-2">
           <p className="font-semibold">Restore from a full export</p>
           <p className="text-sm text-muted-foreground">
-            Merges the file into what you already have, matching on id: re-importing the same backup changes nothing,
-            and nothing is deleted.
+            Merges the file into what you already have, matching on id: values in the backup win, anything the backup
+            does not have is kept, and nothing is deleted. Re-importing the same backup changes nothing.
           </p>
           <input
             type="file"

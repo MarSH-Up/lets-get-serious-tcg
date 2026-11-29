@@ -1,8 +1,8 @@
-import type { MatchLog } from '../types'
+import type { MatchLog, SeriesRow } from '../types'
 
 const HEADERS = [
-  'id', 'series_id', 'session_id', 'session_date', 'session_type', 'location',
-  'my_deck', 'my_deck_version', 'best_of',
+  'id', 'series_id', 'series_end', 'session_id', 'session_date', 'session_type', 'location',
+  'my_deck', 'my_deck_version', 'my_deck_version_id', 'best_of',
   'opponent_deck', 'opponent_archetype_id', 'opponent_deck_confidence',
   'format', 'round_number', 'game_number',
   'result', 'first_or_second',
@@ -22,16 +22,18 @@ function escape(value: string | number | boolean | undefined | null): string {
   return str
 }
 
-function matchToRow(m: MatchLog): string {
+function matchToRow(m: MatchLog, endBySeries: Map<string, SeriesRow['end']>): string {
   return [
     m.id,
     m.seriesId ?? '',
+    (m.seriesId && endBySeries.get(m.seriesId)) || '',
     m.sessionId,
     m.sessionDate,
     m.sessionType,
     m.location,
     m.myDeck,
     m.myDeckVersion,
+    m.myDeckVersionId ?? '',
     m.bestOf ?? '',
     m.opponentDeck,
     m.opponentArchetypeId ?? '',
@@ -61,9 +63,14 @@ function matchToRow(m: MatchLog): string {
   ].map(escape).join(',')
 }
 
-export function exportToCsv(matches: MatchLog[], filename = 'pokemon-matches.csv') {
-  const rows = [HEADERS.join(','), ...matches.map(matchToRow)]
-  const content = rows.join('\n')
+/** One row per game. A series with zero games has no game to put in a row. */
+export function buildCsv(matches: MatchLog[], seriesRows: SeriesRow[] = []): string {
+  const endBySeries = new Map(seriesRows.map(r => [r.id, r.end]))
+  return [HEADERS.join(','), ...matches.map(m => matchToRow(m, endBySeries))].join('\n')
+}
+
+export function exportToCsv(matches: MatchLog[], filename = 'pokemon-matches.csv', seriesRows: SeriesRow[] = []) {
+  const content = buildCsv(matches, seriesRows)
   const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')

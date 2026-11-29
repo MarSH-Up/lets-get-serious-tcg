@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { buildExportBundle, parseExportBundle, diffDeckCards, BUNDLE_FORMAT } from './exportBundle'
-import type { Deck, DeckCard, DeckVersion, MatchLog, Session } from '../types'
+import { buildExportBundle, parseExportBundle, diffDeckCards, BUNDLE_FORMAT, BUNDLE_VERSION } from './exportBundle'
+import { buildCsv } from './exportCsv'
+import type { Deck, DeckCard, DeckVersion, MatchLog, SeriesRow, Session } from '../types'
 
 function card(name: string, quantity: number): DeckCard {
   return { pokewalletId: name, name, setCode: 'SV', setName: 'Set', cardNumber: '1', quantity }
@@ -45,7 +46,28 @@ const SESSION: Session = {
   myDeckId: 'd1', myDeckVersionId: 'v1', isActive: false, createdAt: '2026-08-18T09:00:00.000Z',
 }
 
-function bundleOf(matches: MatchLog[], options: { includeGameLogs?: boolean } = {}) {
+function seriesRowOf(overrides: Partial<SeriesRow> = {}): SeriesRow {
+  return {
+    id: 'zero',
+    sessionId: 'sess1',
+    myDeckId: 'd1',
+    myDeckVersionId: 'v1',
+    bestOf: 1,
+    verification: 'verified',
+    end: 'intentional_draw',
+    resultOverride: 'tie',
+    context: {
+      sessionId: 'sess1', sessionDate: '2026-08-18', sessionType: 'league', location: 'store',
+      myDeck: 'Dragapult Dusknoir', myDeckVersion: 'v1.0.0', bestOf: 1,
+      opponentDeck: 'Gardevoir ex', opponentDeckConfidence: 'certain', primaryCause: '',
+    },
+    createdAt: '2026-08-18T09:30:00.000Z',
+    updatedAt: '2026-08-18T09:30:00.000Z',
+    ...overrides,
+  }
+}
+
+function bundleOf(matches: MatchLog[], options: { includeGameLogs?: boolean; seriesRows?: SeriesRow[] } = {}) {
   return buildExportBundle({
     matches,
     sessions: [SESSION],
@@ -189,5 +211,109 @@ describe('parseExportBundle', () => {
   it('refuses a bundle missing its tables', () => {
     const broken = JSON.stringify({ format: BUNDLE_FORMAT, version: 1 })
     expect(() => parseExportBundle(broken)).toThrow(/missing/)
+  })
+})
+
+describe('bundle v2', () => {
+  beforeEach(() => { n = 0 })
+
+  it('writes version 2 with the series rows at the top level', () => {
+    const row = seriesRowOf()
+    const bundle = bundleOf([game()], { seriesRows: [row] })
+    expect(BUNDLE_VERSION).toBe(2)
+    expect(bundle.version).toBe(2)
+    expect(bundle.seriesRows).toEqual([row])
+  })
+
+  it('carries end, status and resultOverride on every exported match', () => {
+    const bundle = bundleOf(
+      [
+        game({ id: 'g1', seriesId: 'timed' }),
+        game({ id: 'g2', seriesId: 'legacy' }),
+      ],
+      {
+        seriesRows: [
+          seriesRowOf({ id: 'timed', end: 'time', resultOverride: undefined }),
+          seriesRowOf({ id: 'conceded', end: 'concession', resultOverride: 'win' }),
+        ],
+      },
+    )
+    const byId = Object.fromEntries(bundle.matches.map(m => [m.seriesId, m]))
+    expect(byId.timed).toMatchObject({ end: 'time', status: 'verified' })
+    expect(byId.conceded).toMatchObject({ end: 'concession', status: 'verified', resultOverride: 'win', result: 'win' })
+    expect(byId.legacy.status).toBe('legacy_assumed_finalized')
+    expect(byId.legacy.end).toBeUndefined()
+  })
+
+  it('documents end, status, myDeckVersionId and legacy_assumed_finalized in the codebook', () => {
+    const fields = bundleOf([game()]).codebook.fields
+    expect(fields.end).toContain('intentional_draw')
+    expect(fields.status).toContain('legacy_assumed_finalized')
+    expect(fields.myDeckVersionId).toBeDefined()
+    expect(fields.legacy_assumed_finalized).toBeDefined()
+  })
+
+  it('reports a null win rate when there are no finalized matches', () => {
+    expect(bundleOf([]).summary.overallWinRate).toBeNull()
+    const abandoned = bundleOf([], { seriesRows: [seriesRowOf({ end: 'abandoned', resultOverride: undefined })] })
+    expect(abandoned.summary.overallWinRate).toBeNull()
+  })
+
+  it('uses match-level win rate, applying result overrides', () => {
+    const bundle = bundleOf(
+      [game({ id: 'g1', seriesId: 'a', result: 'loss' }), game({ id: 'g2', seriesId: 'b', result: 'loss' })],
+      { seriesRows: [seriesRowOf({ id: 'a', end: 'concession', resultOverride: 'win' })] },
+    )
+    const wr = bundle.summary.overallWinRate as Record<string, number>
+    expect(wr.wins).toBe(1)
+    expect(wr.matches).toBe(2)
+    expect(wr.rate).toBe(0.5)
+  })
+
+  it('lists a zero-game series once in matches with no games', () => {
+    const bundle = bundleOf([game({ id: 'g1', seriesId: 'real' })], { seriesRows: [seriesRowOf()] })
+    const zero = bundle.matches.filter(m => m.seriesId === 'zero')
+    expect(zero).toHaveLength(1)
+    expect(zero[0].games).toEqual([])
+    expect(zero[0].result).toBe('tie')
+    expect(zero[0].end).toBe('intentional_draw')
+    expect(bundle.summary.games).toBe(1)
+  })
+
+  it('zero-game series adds no CSV game rows', () => {
+    const games = [game({ id: 'g1', seriesId: 'real' })]
+    const csv = buildCsv(games, [seriesRowOf()])
+    expect(csv.split('\n')).toHaveLength(2)
+  })
+
+  it('adds series_end and my_deck_version_id to the CSV', () => {
+    const games = [game({ id: 'g1', seriesId: 'real', myDeckVersionId: 'v7' })]
+    const [header, row] = buildCsv(games, [seriesRowOf({ id: 'real', end: 'time', resultOverride: undefined })]).split('\n')
+    const columns = header.split(',')
+    const cells = row.split(',')
+    expect(cells[columns.indexOf('series_end')]).toBe('time')
+    expect(cells[columns.indexOf('my_deck_version_id')]).toBe('v7')
+  })
+
+  it('leaves series_end empty for a legacy series', () => {
+    const [header, row] = buildCsv([game({ id: 'g1' })], []).split('\n')
+    expect(row.split(',')[header.split(',').indexOf('series_end')]).toBe('')
+  })
+
+  it('refuses a version 3 bundle', () => {
+    const future = JSON.stringify({ format: BUNDLE_FORMAT, version: 3, matches: [], decks: [] })
+    expect(() => parseExportBundle(future)).toThrow(/newer version/)
+  })
+
+  it('reads series rows back out of a v2 bundle', () => {
+    const row = seriesRowOf()
+    const restored = parseExportBundle(JSON.stringify(bundleOf([game()], { seriesRows: [row] })))
+    expect(restored.series).toEqual([row])
+    expect(restored.matches).toHaveLength(1)
+  })
+
+  it('treats a v1 bundle as having no series rows', () => {
+    const v1 = JSON.stringify({ format: BUNDLE_FORMAT, version: 1, matches: [], decks: [] })
+    expect(parseExportBundle(v1).series).toEqual([])
   })
 })

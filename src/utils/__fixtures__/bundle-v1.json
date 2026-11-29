@@ -1,0 +1,164 @@
+{
+  "format": "lets-get-serious-export",
+  "version": 1,
+  "exportedAt": "2026-08-23T12:00:00.000Z",
+  "codebook": {
+    "about": "Personal Pokémon TCG testing log. One row per game; games of a best-of-three share a seriesId and count as ONE match.",
+    "cautions": ["Sample sizes are small."],
+    "fields": {
+      "seriesId": "Groups the games of one match. A best-of-one is a series of one.",
+      "result": "win | loss | tie, for this GAME."
+    }
+  },
+  "summary": {
+    "matches": 2,
+    "games": 3,
+    "sessions": 1,
+    "decks": 1,
+    "overallWinRate": { "wins": 1, "matches": 2, "rate": 0.5, "low95": 0.0945, "high95": 0.9055 },
+    "importedFromGameLogs": 0
+  },
+  "archetypes": [
+    { "id": "charizard-ex", "name": "Charizard ex", "icons": ["charizard"], "source": "custom", "updatedAt": "2026-08-01T00:00:00.000Z" }
+  ],
+  "decks": [
+    {
+      "id": "sample-deck-1",
+      "name": "Gardevoir ex (sample)",
+      "archetype": "Gardevoir ex",
+      "createdAt": "2026-08-01T00:00:00.000Z",
+      "versions": [
+        {
+          "id": "sample-version-1",
+          "deckId": "sample-deck-1",
+          "versionLabel": "v1.0.0",
+          "createdAt": "2026-08-01T00:00:00.000Z",
+          "hypothesis": "One Boss is enough",
+          "deckCards": [
+            { "pokewalletId": "sample-ralts", "name": "Ralts", "setCode": "SV", "setName": "Scarlet & Violet", "cardNumber": "1", "quantity": 4 }
+          ],
+          "cardCount": 4
+        },
+        {
+          "id": "sample-version-2",
+          "deckId": "sample-deck-1",
+          "versionLabel": "v1.1.0",
+          "createdAt": "2026-08-10T00:00:00.000Z",
+          "deckCards": [
+            { "pokewalletId": "sample-ralts", "name": "Ralts", "setCode": "SV", "setName": "Scarlet & Violet", "cardNumber": "1", "quantity": 4 },
+            { "pokewalletId": "sample-iono", "name": "Iono", "setCode": "SV", "setName": "Scarlet & Violet", "cardNumber": "2", "quantity": 3 }
+          ],
+          "cardCount": 7,
+          "diffFromPrevious": {
+            "fromVersion": "v1.0.0",
+            "added": [{ "name": "Iono", "from": 0, "to": 3 }],
+            "removed": [],
+            "changed": []
+          }
+        }
+      ]
+    }
+  ],
+  "sessions": [
+    {
+      "id": "sample-session-1",
+      "type": "league",
+      "location": "Local League (sample)",
+      "sessionDate": "2026-08-18",
+      "myDeckId": "sample-deck-1",
+      "myDeckVersionId": "sample-version-1",
+      "bestOf": 3,
+      "isActive": false,
+      "createdAt": "2026-08-18T09:00:00.000Z"
+    }
+  ],
+  "matches": [
+    {
+      "seriesId": "sample-series-1",
+      "result": "win",
+      "gamesWon": 1,
+      "gamesLost": 1,
+      "date": "2026-08-18",
+      "opponentDeck": "Charizard ex",
+      "opponentArchetypeId": "charizard-ex",
+      "myDeck": "Gardevoir ex (sample)",
+      "myDeckVersion": "v1.0.0",
+      "games": [
+        {
+          "id": "sample-game-1",
+          "seriesId": "sample-series-1",
+          "sessionId": "sample-session-1",
+          "sessionDate": "2026-08-18",
+          "sessionType": "league",
+          "location": "Local League (sample)",
+          "myDeck": "Gardevoir ex (sample)",
+          "myDeckVersion": "v1.0.0",
+          "bestOf": 3,
+          "opponentDeck": "Charizard ex",
+          "opponentArchetypeId": "charizard-ex",
+          "opponentDeckConfidence": "certain",
+          "result": "win",
+          "firstOrSecond": "first",
+          "setupQuality": 4,
+          "brickLevel": "none",
+          "primaryCause": "",
+          "gameNumber": 1,
+          "createdAt": "2026-08-18T10:00:00.000Z"
+        },
+        {
+          "id": "sample-game-2",
+          "seriesId": "sample-series-1",
+          "sessionId": "sample-session-1",
+          "sessionDate": "2026-08-18",
+          "sessionType": "league",
+          "location": "Local League (sample)",
+          "myDeck": "Gardevoir ex (sample)",
+          "myDeckVersion": "v1.0.0",
+          "bestOf": 3,
+          "opponentDeck": "Charizard ex",
+          "opponentArchetypeId": "charizard-ex",
+          "opponentDeckConfidence": "certain",
+          "result": "loss",
+          "firstOrSecond": "second",
+          "setupQuality": 2,
+          "brickLevel": "moderate",
+          "primaryCause": "",
+          "gameNumber": 2,
+          "createdAt": "2026-08-18T10:08:00.000Z"
+        }
+      ]
+    },
+    {
+      "seriesId": "sample-series-2",
+      "result": "loss",
+      "gamesWon": 0,
+      "gamesLost": 1,
+      "date": "2026-08-18",
+      "opponentDeck": "Dragapult ex",
+      "myDeck": "Gardevoir ex (sample)",
+      "myDeckVersion": "v1.0.0",
+      "games": [
+        {
+          "id": "sample-game-3",
+          "seriesId": "sample-series-2",
+          "sessionId": "sample-session-1",
+          "sessionDate": "2026-08-18",
+          "sessionType": "league",
+          "location": "Local League (sample)",
+          "myDeck": "Gardevoir ex (sample)",
+          "myDeckVersion": "v1.0.0",
+          "bestOf": 1,
+          "opponentDeck": "Dragapult ex",
+          "opponentDeckConfidence": "certain",
+          "result": "loss",
+          "firstOrSecond": "second",
+          "setupQuality": 3,
+          "brickLevel": "mild",
+          "primaryCause": "outpaced",
+          "avoidableLoss": false,
+          "createdAt": "2026-08-18T10:30:00.000Z"
+        }
+      ]
+    }
+  ]
+}

@@ -1,9 +1,10 @@
-import type { Archetype, Deck, DeckCard, DeckVersion, MatchLog, Session } from '../types'
+import type { Archetype, Deck, DeckCard, DeckVersion, MatchLog, MatchResult, SeriesEnd, SeriesRow, Session } from '../types'
+import { matchRecord, matchWinRate } from '../stats/matchStats'
 import { groupIntoSeries } from './series'
-import { winRate } from './wilson'
+import type { SeriesStatus } from './series'
 
 export const BUNDLE_FORMAT = 'lets-get-serious-export'
-export const BUNDLE_VERSION = 1
+export const BUNDLE_VERSION = 2
 
 export interface CardDelta {
   name: string
@@ -62,6 +63,15 @@ export const CODEBOOK = {
   ],
   fields: {
     seriesId: 'Groups the games of one match. A best-of-one is a series of one.',
+    myDeckVersionId:
+      'Id of the deck version played. Absent means the version is unknown (a legacy log with no session to infer it from); never guess it from myDeckVersion, which is only a display label.',
+    end: 'How the match ended: decided | time | concession | administrative | intentional_draw | abandoned. Absent on legacy matches, where it was never recorded.',
+    status:
+      'verified (the end was recorded) | legacy_assumed_finalized (no recorded end; counted as finished with the result taken from the games) | not_finalized (abandoned; excluded from match statistics).',
+    legacy_assumed_finalized:
+      'Status of a match logged before series records existed. It is counted as finished and its result comes from its games, but how it ended was never recorded and is not invented. Treat as lower confidence.',
+    resultOverride:
+      'win | loss | tie. For concession, administrative and intentional_draw ends it replaces the result implied by the games. May exist on a match with zero games.',
     result: 'win | loss | tie — for this GAME. The match result is the majority of its games.',
     firstOrSecond: 'Whether the player took the first turn in this game.',
     setupQuality: '1-5, self-reported. 1 = bricked, 5 = perfect.',
@@ -91,6 +101,8 @@ export interface ExportBundle {
   exportedAt: string
   codebook: typeof CODEBOOK
   summary: Record<string, unknown>
+  /** Series-level records. Matches logged before these existed have no row. */
+  seriesRows: SeriesRow[]
   archetypes: Archetype[]
   decks: (Deck & { versions: (DeckVersion & { cardCount: number; diffFromPrevious?: VersionDiff })[] })[]
   sessions: Session[]
@@ -104,12 +116,17 @@ export interface ExportBundle {
     opponentArchetypeId?: string
     myDeck: string
     myDeckVersion: string
+    end?: SeriesEnd
+    status: SeriesStatus
+    resultOverride?: MatchResult
+    /** Empty for a series recorded with no games (an intentional draw, say). */
     games: MatchLog[]
   }[]
 }
 
 export interface BundleInput {
   matches: MatchLog[]
+  seriesRows?: SeriesRow[]
   sessions: Session[]
   decks: Deck[]
   versions: DeckVersion[]
@@ -119,11 +136,11 @@ export interface BundleInput {
 }
 
 export function buildExportBundle(input: BundleInput): ExportBundle {
-  const { matches, sessions, decks, versions, archetypes, exportedAt, includeGameLogs = true } = input
+  const { matches, seriesRows = [], sessions, decks, versions, archetypes, exportedAt, includeGameLogs = true } = input
 
-  const series = groupIntoSeries(matches)
-  const wins = series.filter(s => s.result === 'win').length
-  const overall = winRate(wins, series.length)
+  const series = groupIntoSeries(matches, seriesRows)
+  const record = matchRecord(series)
+  const overall = matchWinRate(record)
 
   const decksWithVersions = decks.map(deck => {
     // Oldest first, so each diff describes the change that created that version.
@@ -156,15 +173,18 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
       games: matches.length,
       sessions: sessions.length,
       decks: decks.length,
-      overallWinRate: {
-        wins,
-        matches: series.length,
+      notFinalizedMatches: record.notFinalized,
+      legacyAssumedMatches: record.legacyAssumed,
+      overallWinRate: overall && {
+        wins: record.wins,
+        matches: record.n,
         rate: Number(overall.rate.toFixed(4)),
         low95: Number(overall.low.toFixed(4)),
         high95: Number(overall.high.toFixed(4)),
       },
       importedFromGameLogs: matches.filter(m => m.gameLog).length,
     },
+    seriesRows,
     archetypes,
     decks: decksWithVersions,
     sessions,
@@ -178,6 +198,9 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
       opponentArchetypeId: s.context.opponentArchetypeId,
       myDeck: s.context.myDeck,
       myDeckVersion: s.context.myDeckVersion,
+      end: s.end,
+      status: s.status,
+      resultOverride: s.row?.resultOverride,
       games: s.games.map(g => (includeGameLogs ? g : { ...g, gameLog: undefined })),
     })),
   }
@@ -185,6 +208,7 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
 
 export interface RestorePayload {
   matches: MatchLog[]
+  series: SeriesRow[]
   sessions: Session[]
   decks: Deck[]
   versions: DeckVersion[]
@@ -231,6 +255,7 @@ export function parseExportBundle(text: string): RestorePayload {
 
   return {
     matches: bundle.matches.flatMap(m => m.games ?? []),
+    series: bundle.seriesRows ?? [],
     sessions: bundle.sessions ?? [],
     decks,
     versions,

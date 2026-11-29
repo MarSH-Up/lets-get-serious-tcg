@@ -8,7 +8,7 @@ import type { MatchLog } from '../types'
 const NOW = new Date('2026-08-24T12:00:00.000Z')
 
 async function clearAll() {
-  await Promise.all([db.matchLogs.clear(), db.sessions.clear(), db.decks.clear(), db.deckVersions.clear()])
+  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear(), db.decks.clear(), db.deckVersions.clear()])
 }
 
 describe('loadSampleData', () => {
@@ -82,8 +82,51 @@ describe('loadSampleData', () => {
   })
 })
 
+describe('sample series rows', () => {
+  beforeEach(clearAll)
+
+  it('loads series rows including a timed-out match', async () => {
+    await loadSampleData(NOW)
+    const rows = await db.series.toArray()
+    expect(rows).toHaveLength(12)
+    expect(rows.every(r => isSampleId(r.id) && r.verification === 'verified' && r.end !== undefined)).toBe(true)
+    const timed = rows.filter(r => r.end === 'time')
+    expect(timed).toHaveLength(1)
+
+    const games = await db.matchLogs.toArray()
+    expect(games.every(game => rows.some(r => r.id === game.seriesId))).toBe(true)
+    const series = groupIntoSeries(games, rows)
+    expect(series.every(s => s.status === 'verified' && s.suspicious.length === 0)).toBe(true)
+    expect(series.find(s => s.seriesId === timed[0].id)?.end).toBe('time')
+  })
+
+  it('links each series row to its session and deck version', async () => {
+    await loadSampleData(NOW)
+    const sessionIds = new Set((await db.sessions.toArray()).map(s => s.id))
+    const versionIds = new Set((await db.deckVersions.toArray()).map(v => v.id))
+    for (const row of await db.series.toArray()) {
+      expect(sessionIds.has(row.sessionId)).toBe(true)
+      expect(versionIds.has(row.myDeckVersionId ?? '')).toBe(true)
+    }
+  })
+})
+
 describe('removeSampleData', () => {
   beforeEach(clearAll)
+
+  it('removes sample series rows only', async () => {
+    await db.series.put({
+      id: 'my-real-series', sessionId: 's', verification: 'legacy_assumed', createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+      context: {
+        sessionId: 's', sessionDate: '2026-08-24', sessionType: 'league', location: '', myDeck: 'My deck',
+        myDeckVersion: 'v1', opponentDeck: 'Charizard ex', opponentDeckConfidence: 'certain', primaryCause: '',
+      },
+    })
+    await loadSampleData(NOW)
+    await removeSampleData()
+    expect((await db.series.toArray()).map(r => r.id)).toEqual(['my-real-series'])
+  })
 
   it('removes everything it created', async () => {
     await loadSampleData(NOW)

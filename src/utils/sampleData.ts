@@ -1,6 +1,9 @@
 import { v4 as uuidv4 } from 'uuid'
 import { db } from '../db/database'
-import type { BrickLevel, Deck, DeckCard, DeckVersion, MatchLog, MatchResult, Session, SetupQuality } from '../types'
+import { contextFromGame } from './series'
+import type {
+  BrickLevel, Deck, DeckCard, DeckVersion, MatchLog, MatchResult, SeriesEnd, SeriesRow, Session, SetupQuality,
+} from '../types'
 
 /**
  * Sample rows carry this prefix so they can be removed exactly, while the uuid
@@ -66,6 +69,8 @@ interface SampleMatch {
   games: SampleGame[]
   primaryCause?: string
   avoidableLoss?: boolean
+  /** How the match ended; decided unless stated. */
+  end?: SeriesEnd
 }
 
 const g = (
@@ -81,7 +86,8 @@ const LEAGUE_MATCHES: SampleMatch[] = [
   { opponentDeck: 'Raging Bolt ex', opponentArchetypeId: 'raging-bolt-ex', version: 'v1.0.0', round: 2, games: [g('loss', 'second', 2, 'heavy'), g('loss', 'second', 3, 'mild')], primaryCause: 'setup_brick', avoidableLoss: false },
   { opponentDeck: 'Dragapult ex', opponentArchetypeId: 'dragapult-ex', version: 'v1.0.0', round: 3, games: [g('win', 'first', 5, 'none'), g('win', 'first', 4, 'none')] },
   { opponentDeck: 'Gholdengo ex', opponentArchetypeId: 'gholdengo-ex', version: 'v1.0.0', round: 4, games: [g('loss', 'second', 4, 'none'), g('win', 'first', 4, 'mild'), g('loss', 'second', 3, 'mild')], primaryCause: 'prize_trade_lost', avoidableLoss: true },
-  { opponentDeck: 'Charizard ex', opponentArchetypeId: 'charizard-ex', version: 'v1.0.0', round: 5, games: [g('win', 'second', 4, 'none'), g('win', 'first', 4, 'none')] },
+  // Time was called in game 2 with the player a game up: a win by time.
+  { opponentDeck: 'Charizard ex', opponentArchetypeId: 'charizard-ex', version: 'v1.0.0', round: 5, games: [g('win', 'second', 4, 'none'), g('tie', 'first', 3, 'mild')], end: 'time' },
 ]
 
 const ONLINE_MATCHES: SampleMatch[] = [
@@ -177,12 +183,14 @@ export async function loadSampleData(now = new Date()): Promise<SampleDataCounts
   }
 
   const rows: MatchLog[] = []
+  const seriesRows: SeriesRow[] = []
   const build = (session: Session, list: SampleMatch[], daysAgo: number) => {
     list.forEach((m, matchIndex) => {
       const seriesId = sampleId()
       const seriesWins = m.games.filter(x => x.result === 'win').length
       const seriesLosses = m.games.filter(x => x.result === 'loss').length
       const seriesLost = seriesWins <= seriesLosses
+      const firstGame = rows.length
       m.games.forEach((game, gameIndex) => {
         rows.push({
           id: sampleId(),
@@ -209,6 +217,19 @@ export async function loadSampleData(now = new Date()): Promise<SampleDataCounts
           createdAt: iso(daysAgo, matchIndex * 30 + gameIndex * 8),
         })
       })
+      const lead = rows[firstGame]
+      seriesRows.push({
+        id: seriesId,
+        sessionId: session.id,
+        myDeckId: session.myDeckId,
+        myDeckVersionId: session.myDeckVersionId,
+        bestOf: session.bestOf,
+        verification: 'verified',
+        end: m.end ?? 'decided',
+        context: contextFromGame(lead),
+        createdAt: lead.createdAt,
+        updatedAt: lead.createdAt,
+      })
     })
   }
 
@@ -218,7 +239,10 @@ export async function loadSampleData(now = new Date()): Promise<SampleDataCounts
   await db.decks.put(deck)
   await db.deckVersions.bulkPut(versions)
   await db.sessions.bulkPut([leagueSession, onlineSession])
-  await db.matchLogs.bulkPut(rows)
+  await db.transaction('rw', db.matchLogs, db.series, async () => {
+    await db.matchLogs.bulkPut(rows)
+    await db.series.bulkPut(seriesRows)
+  })
 
   return {
     decks: 1,
@@ -231,14 +255,16 @@ export async function loadSampleData(now = new Date()): Promise<SampleDataCounts
 
 /** Removes only what loadSampleData created, leaving real data untouched. */
 export async function removeSampleData(): Promise<SampleDataCounts> {
-  const [matches, sessions, versions, decks] = await Promise.all([
+  const [matches, seriesRows, sessions, versions, decks] = await Promise.all([
     db.matchLogs.filter(m => isSampleId(m.id)).toArray(),
+    db.series.filter(r => isSampleId(r.id)).toArray(),
     db.sessions.filter(s => isSampleId(s.id)).toArray(),
     db.deckVersions.filter(v => isSampleId(v.id)).toArray(),
     db.decks.filter(d => isSampleId(d.id)).toArray(),
   ])
 
   await db.matchLogs.bulkDelete(matches.map(m => m.id))
+  await db.series.bulkDelete(seriesRows.map(r => r.id))
   await db.sessions.bulkDelete(sessions.map(s => s.id))
   await db.deckVersions.bulkDelete(versions.map(v => v.id))
   await db.decks.bulkDelete(decks.map(d => d.id))
