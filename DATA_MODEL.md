@@ -219,13 +219,15 @@ One row per match in `series` (`src/db/seriesRepo.ts`, types in `src/types/index
 
 Validation also refuses more games than the best-of allows and an unknown `end`.
 
-**The single "decided" definition** (`gamesDecideMatch`): a BO1 is decided by **exactly one game, whatever its result, including a tie**; a BO3 is decided when **someone has 2 wins**. Every check (new match, edit, delete, undo guard) uses this one function.
+**The single "decided" definition** (`gamesDecideMatch`): a BO1 is decided by **exactly one game, whatever its result, including a tie**; a BO3 is decided when **someone has 2 wins**. Every check that needs it (new match, game edit, game delete, legacy correction, and the `row_games_mismatch` flag) uses this one function. Undo does not: it restores the exact `before` snapshot and is refused only when the series changed since (see Exact undo).
 
 ### Legacy series
 
 A series with no row, or a row with `verification: 'legacy_assumed'`, is counted as finished with its result taken from its games and carries the derived status **`legacy_assumed_finalized`**. How it ended was never recorded and is not invented. It is shown in History and flagged in analysis footnotes, and it is included in statistics. Reconciliation never creates rows for legacy series. A row is only created when a legacy series is explicitly given one (`materializeLegacyRow`, status stays `legacy_assumed_finalized`; undo deletes it again).
 
-**Suspicions** (flagged, never auto-fixed): `bo3_undecided` (BO3 with no 2-win side), `game_number_gap`, `game_number_duplicate`, `mixed_context` (games disagree on session, opponent or version label), and `row_games_mismatch` (more games than the best-of, or a verified `decided`/`time` row with no games; this is also what an in-flight sync looks like when a row and its games arrive separately, and it clears once both are present).
+**Suspicions** (flagged, never auto-fixed): `bo3_undecided` (BO3 with no 2-win side), `game_number_gap`, `game_number_duplicate`, `mixed_context` (games disagree on session, opponent or version label), and `row_games_mismatch` (more games than the best-of, a verified `decided`/`time` row with no games, or a verified `decided` row whose games do not decide the match).
+
+**Inconsistent series** (`row_games_mismatch`): the row and its games disagree. This is what an old-build device leaves when it deletes the games of a new match (it does not know the `series` table), what clearing data used to leave, and what an in-flight sync looks like when a row arrives before its games. Such a series has `finalized: false` and is **excluded from every statistic** (W/L/T, rates, streak, self-assessments), counted separately as `MatchRecord.inconsistent` and disclosed as "N matches need attention, excluded (see History)". History shows "Check this match" with the reason as visible text; a legacy series offers **Fix**, a verified one offers **Delete** (with undo). The flag is re-evaluated live: it clears as soon as the missing games arrive. Games that arrive before their row have no row yet, so they look like a legacy series (`legacy_assumed_finalized`) until the row lands.
 
 **Manual correction** (`correctLegacySeries`): from History the user picks an `end`, the optional `resultOverride`, and may delete stray games. The result is a `verified` row. Only legacy series can be corrected.
 
@@ -259,7 +261,7 @@ Every repository mutation returns `{ before, after }` snapshots (`row` or `null`
 - Global record `W–L–T`
 - Total session count
 - **Per-deck performance**: grouped by deck id (`myDeckId`): W, L, T, total, win rate %; logs without a resolvable deck id are grouped by name and labeled `(unlinked)`
-- **Top matchups** — grouped by `opponentDeck`: W, L, T, total, win rate %
+- **Top matchups** — grouped by the series context: `opponentArchetypeId` when linked, otherwise the exact `opponentDeck` text: W, L, T, total, win rate %
 - Recent form strip — last 30 results in order
 
 ### Active session panel
@@ -281,7 +283,7 @@ One implementation in `src/stats/matchStats.ts`. The unit is the **match** (a fi
 
 | Metric | Definition |
 |---|---|
-| Match | A finalized series. `abandoned` is excluded (counted separately as not finalized); legacy-assumed series are included and flagged |
+| Match | A finalized series. `abandoned` is excluded (counted separately as not finalized); inconsistent series (`row_games_mismatch`) are excluded and counted separately as `inconsistent`; legacy-assumed series are included and flagged |
 | **Match win rate** | `W / (W + L + T)` |
 | Tie rate | `T / (W + L + T)` |
 | Win rate excl. ties | `W / (W + L)`; only where explicitly labeled, never compared with match win rate |
@@ -305,7 +307,8 @@ These figures moved on purpose; everything else computes as before.
 | Home, deck performance | Grouped by deck name | Grouped by deck **id**; logs without a deck id fall back to the name and show `(unlinked)` |
 | Streak | Counted games | Counts matches |
 | Setup / brick | Counted per game | Counted **once per series** for series-scoped assessments (QuickLog and FullLog BO3), and for legacy BO3 series whose games carry identical values; otherwise per game |
-| History counts | Included every series | Exclude unfinished (abandoned) matches |
+| History counts | Included every series | Exclude unfinished (abandoned) and inconsistent matches |
+| Sessions list | Own win rate, `wins / matches` over games only | Shared match stats per session (rows included: overrides honored, zero-game matches counted, abandoned and inconsistent excluded; No data when n = 0) |
 | BO1 tie | Asked how the match ended | Counts as a decided match (one game, any result); no longer asks |
 
 ---
@@ -432,7 +435,7 @@ Useful for prep: which decks show up at a given store or event?
 - `primaryCause` is required **only on non-wins** → on wins the field is stored as `''`
 - BO3: games are linked by `seriesId` (see `src/utils/series.ts`). Logs written before v3 were backfilled by grouping on session + round + opponent, splitting whenever the game number restarts
 - `prizeImpactLevel`, `prizePlayaroundQuality`, `keyPrizedCards` are only prompted when prize impact ≠ none/undefined
-- `gameNumber` for BO1 is optional; for BO3 it's set automatically (1, 2, 3 in order logged)
+- `gameNumber` is set by the repository on every new match: 1, 2, 3 in play order, so a new BO1 game is always 1. Legacy BO1 logs may lack it
 - `myDeck` / `myDeckVersion` are display snapshots at log time: if the deck is renamed later, historical logs keep the old name. Identity is `myDeckId` / `myDeckVersionId`, undefined (unknown) on logs whose session could not be resolved
 - `primaryCause` / `opponentDeck` and the other series-level fields are repeated on every game of a series; the series edit path keeps the copies in agreement
 - Matches logged before v4 are `legacy_assumed_finalized`: counted, flagged, `end` never recorded
@@ -447,8 +450,8 @@ Useful for prep: which decks show up at a given store or event?
 
 | Part | Content |
 |---|---|
-| Each `matches[]` entry | `seriesId`, `result`, `gamesWon`, `gamesLost`, `date`, opponent, my deck labels, plus `end`, `status` (`verified` \| `legacy_assumed_finalized` \| `not_finalized`) and `resultOverride`; `games` is empty for a series recorded with no games |
-| `summary` | Counts of matches, games, sessions, decks, `notFinalizedMatches`, `legacyAssumedMatches`; `overallWinRate` = match win rate with a Wilson 95% interval, **`null` when there are no matches** |
+| Each `matches[]` entry | `seriesId`, `result`, `gamesWon`, `gamesLost`, `date`, opponent, my deck labels, plus `end`, `status` (`verified` \| `legacy_assumed_finalized` \| `not_finalized`), `resultOverride` and `inconsistent: true` when the series is flagged `row_games_mismatch`; `games` is empty for a series recorded with no games |
+| `summary` | Counts of matches, games, sessions, decks, `notFinalizedMatches`, `inconsistentMatches`, `legacyAssumedMatches`; `overallWinRate` = match win rate with a Wilson 95% interval, **`null` when there are no matches** |
 | `codebook` | Defines every field and states the caveats an analysis would otherwise get wrong: which numbers are self-reported, that `primaryCause` describes the match and is empty on wins, that `unseenCards` means prized *or* still in the deck. Entries added in v2: `myDeckVersionId`, `end`, `status`, `legacy_assumed_finalized`, `resultOverride` |
 
 Raw game logs are optional to keep the file small.
@@ -457,7 +460,7 @@ Raw game logs are optional to keep the file small.
 
 ### Restore merge rule
 
-`restoreBundle` (`src/db/restore.ts`) runs in one transaction and merges **per row** as `{ ...local, ...backup }`: backup fields win, fields the backup does not carry stay as they are locally, missing rows are added, **nothing is deleted**. Re-importing the same backup is a no-op.
+`restoreBundle` (`src/db/restore.ts`) runs in one transaction and merges **per row** as `{ ...local, ...backup }`: backup fields win, fields the backup does not carry stay as they are locally, missing rows are added, **nothing is deleted**. Re-importing the same backup is a no-op only when nothing was edited locally in between; otherwise the backup's values win again for every field it carries.
 
 - For `series` rows, `verification`, `end` and `resultOverride` travel **as a unit**: when the backup states a verification, its `end` and `resultOverride` replace the local ones (a `legacy_assumed` backup row drops a local `end`), so a row never ends up verified without an `end` or the reverse.
 - After the merge, `reconcileLegacyLinks()` runs to link deck versions and series ids.

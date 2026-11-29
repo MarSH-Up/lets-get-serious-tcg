@@ -13,13 +13,14 @@ Mark M1 "done" only after Mario runs this protocol or explicitly defers it.
 1. **Dedicated development database.** Mario creates it: `npx dexie-cloud create`. Use a throwaway email for the sign-in. Credentials (`dexie-cloud.json`, `dexie-cloud.key`) are never committed (they are git-ignored; check `git status`).
 2. Put its URL in `.env.local` as `VITE_DEXIE_CLOUD_URL` (see `ENVIRONMENT.md`). Never use the production URL.
 3. **Two browser profiles = two devices.** Use two separate Chrome profiles (or two different browsers) so IndexedDB is not shared.
-   - **Device A**: runs the **v1.4.0 build** (old code, no `series` table, no reconciliation). Serve it from a checkout of the baseline commit f653776 (app v1.4.0) on its own port.
-   - **Device B**: runs the **M1 build** (this branch) on another port.
+   - **Device A**: runs the **v1.4.0 build** (old code, no `series` table, no reconciliation). Serve it from a checkout of the baseline commit f653776 (app v1.4.0) with `yarn dev --port 5174`.
+   - **Device B**: runs the **M1 build** (this branch) with `yarn dev --port 5175`.
+   - Run both with `yarn dev`, not `yarn build && yarn preview`: the console handle `db` is only defined by the dev server (`import.meta.env.DEV` in `src/db/database.ts`, same in v1.4.0).
 4. Both builds point at the same development database and sign in with the same account.
-5. Seed A with legacy data: at least 6 logs across 2 sessions, including a BO3 with 2 games sharing a `seriesId`, and 1 log whose session has been deleted (unresolvable, must stay "unknown version").
+5. Seed A with legacy data: at least 6 logs across 2 sessions, including a BO3 with 2 games sharing a `seriesId`, a BO3 with only game 1 logged (for S8), and 1 log whose session has been deleted (unresolvable: its `myDeckVersionId` must stay undefined).
 6. Take a full export from A before starting. Keep it.
 
-Notes for every scenario: use the browser console (`db`, exposed in dev builds) or History to inspect rows. Record ids so "identical ids" and "no duplicates" can be checked. Sync with Settings, Sync now, and wait for the state to reach in-sync.
+Notes for every scenario: inspect rows in the browser console with `db` (dev server only, see Setup 3), for example `await db.matchLogs.toArray()` and `await db.series.toArray()`, or in DevTools, Application, IndexedDB, `pokemon-tracker` (works in any build), or in History. Record ids so "identical ids" and "no duplicates" can be checked. Sync with Settings, Sync now, and wait for the state to reach in-sync.
 
 ## Scenarios
 
@@ -29,8 +30,8 @@ Notes for every scenario: use the browser console (`db`, exposed in dev builds) 
 |---|---|
 | Steps | 1. On A, sync. 2. Open B (M1 build), sign in, sync. 3. Wait for in-sync and for reconciliation to run. |
 | Expected detection | B receives A's logs with `myDeckVersionId` undefined. |
-| Expected handling | Reconciliation (after in-sync) writes `myDeckId` / `myDeckVersionId` from the session for every log whose session resolves. The log with no session stays unknown version and shows in the "unknown version" bucket. Legacy series show `legacy_assumed_finalized`. No `series` rows are created. |
-| Check | Counts match A. Linked values equal the session's deck and version. Unknown-version count equals the orphan count. Re-run (reload B): nothing changes. |
+| Expected handling | Reconciliation (after in-sync) writes `myDeckId` / `myDeckVersionId` from the session for every log whose session resolves. The log with no session keeps `myDeckVersionId` undefined (there is no "unknown version" view in the UI; check the field). Legacy series show "Legacy · assumed finished" in History. No `series` rows are created. |
+| Check | Counts match A. Linked values equal the session's deck and version. `await db.matchLogs.filter(m => !m.myDeckVersionId).count()` (or the IndexedDB view) equals the orphan count. `await db.series.count()` is 0. Re-run (reload B): nothing changes. |
 
 ### S2. Legacy row added on A after B reconciled gets linked on the next pass
 
@@ -64,9 +65,9 @@ Notes for every scenario: use the browser console (`db`, exposed in dev builds) 
 | | |
 |---|---|
 | Steps | 1. On B, create a BO3 series (creates the `series` row and its games in one transaction). 2. Reproduce a split arrival: on a third clean M1 profile (or A after upgrading), sync while partially connected, or take the network offline mid-sync with DevTools throttling so the row and the games land in different syncs. If it cannot be forced, record "not reproducible" and rely on the unit test. |
-| Expected detection | `groupIntoSeries` flags the series `inconsistent` while only the row or only some games are present. |
-| Expected handling | Shown as pending / inconsistent, excluded from plan progress until consistent. Re-evaluated live: the flag clears by itself once both arrive, with no reload. |
-| Check | Flag present during the gap, gone after the second sync. Final record matches the source device. |
+| Expected detection | Row first: `groupIntoSeries` adds `row_games_mismatch` to the series' `suspicious` list while the verified row has no games, or (for a `decided` row) while the games present do not decide the match. Games first: there is no row yet, so the games look like a legacy series ("Legacy · assumed finished", possibly `bo3_undecided`); no `row_games_mismatch`. |
+| Expected handling | Row first: History shows "Check this match" with the reason as visible text; the match is left out of every figure and disclosed as "1 match needs attention, excluded (see History)". Games first: counted as a legacy match until the row lands. Re-evaluated live in both cases: once both have arrived the series is verified and counted, with no reload. |
+| Check | During the gap the flag or legacy label is present as described; after the second sync it is gone and the record matches the source device. |
 
 ### S6. Conflicting active sessions
 
@@ -90,10 +91,19 @@ Notes for every scenario: use the browser console (`db`, exposed in dev builds) 
 
 | | |
 |---|---|
-| Steps | 1. On A, change a series (for example set its end to `time`). Do not dismiss the undo. 2. On B (M1 build), sync, then edit the same series or one of its games. Sync B. 3. Sync A, then trigger undo on A. |
+| Steps | Needs the M1 build on both sides: upgrade A to the M1 build first (or use a third M1 profile in place of A). Use a suspicious legacy series: a BO3 with only game 1 logged (1-0) on the old build shows "Check this match" and a Fix button. (A verified series has no UI to change its end; the correction flow on a legacy series is the way to change one.) 1. On A, Fix that series in History: choose "Ended by time" and save. Do not dismiss the Undo toast; it stays 10 seconds, so have step 2 ready before you start. 2. On B, sync, then edit the game of that series (History, open the game, change its note, save) and sync B. 3. Sync A, then press Undo on A. If the 10-second window cannot be met, record "not reproducible" and rely on the undo-conflict unit tests in `src/db/seriesRepo.test.ts`. |
 | Expected detection | The series row's `updatedAt` / game rows no longer match the post-change snapshot. |
 | Expected handling | Undo is refused with an explanation. Nothing is overwritten. |
 | Check | Series on A keeps B's edit; message shown; no partial restore. |
+
+### S10. Old-build device deletes a new-format match
+
+| | |
+|---|---|
+| Steps | 1. On B (M1 build), log a match (BO1 or BO3) so it gets a verified `decided` row. Sync B, then sync A. 2. On A (v1.4.0), delete that match in History; the old build deletes its games only, it does not know the `series` table. Sync A. 3. Sync B. |
+| Expected detection | On B the row is left with no games: `row_games_mismatch`. |
+| Expected handling | History on B shows "Check this match" with the visible reason ("The games do not match how this match ended, so it is left out of your stats ...") and a **Delete** button. The match is excluded from every figure (Home, Stats, History, deck stats, Sessions) and disclosed as "1 match needs attention, excluded (see History)". Delete removes the row; Undo puts it back. |
+| Check | Before the delete: figures on B equal those of A, the footnote shows 1. After Delete on B and a sync: the row is gone (`await db.series.get(id)` is undefined) and the footnote is gone. |
 
 ### S9. Plan deleted on A while B assigns a series (M2 placeholder)
 
@@ -117,7 +127,8 @@ Fill one row per scenario per run. Record the build (git SHA or tag) of each dev
 |  | v1.4.0 / M1 | S5 |  |  |
 |  | v1.4.0 / M1 | S6 |  |  |
 |  | v1.4.0 / M1 | S7 |  |  |
-|  | v1.4.0 / M1 | S8 |  |  |
+|  | M1 / M1 | S8 |  |  |
+|  | v1.4.0 / M1 | S10 |  |  |
 |  | n/a | S9 | deferred to M2 |  |
 
-Outcome: all of S1 to S8 pass (or are explicitly deferred by Mario) AND a full export backup exists, then the schema may be rolled out to the production cloud database.
+Outcome: all of S1 to S8 and S10 pass (or are explicitly deferred by Mario) AND a full export backup exists, then the schema may be rolled out to the production cloud database.
