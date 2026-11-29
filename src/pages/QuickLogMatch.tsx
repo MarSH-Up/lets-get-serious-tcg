@@ -167,6 +167,8 @@ export default function QuickLogMatch() {
   const [searchParams] = useSearchParams()
   const planParam = searchParams.get('plan') ?? undefined
   const archetypeParam = searchParams.get('archetype') ?? undefined
+  // Opened from a plan, the form returns to that plan rather than Home.
+  const exitTo = planParam ? `/testing/${encodeURIComponent(planParam)}` : '/'
   const { activeSession, activeDeck, activeVersion } = useActiveSession()
   const { matches } = useMatches(activeSession?.id)
   const isBO3 = activeSession?.bestOf === 3
@@ -278,7 +280,7 @@ export default function QuickLogMatch() {
   async function handleSave() {
     if (!activeSession || !activeDeck || !activeVersion) {
       toast.error('No active session')
-      navigate('/')
+      navigate(exitTo)
       return
     }
     if (!opponentDeck.trim()) { toast.error('Enter the opponent deck'); return }
@@ -338,7 +340,7 @@ export default function QuickLogMatch() {
     toast.success(isBO3 && newGames.length > 0
       ? `${newGames.length} game${newGames.length > 1 ? 's' : ''} logged!`
       : 'Match logged!')
-    navigate('/')
+    navigate(exitTo)
   }
 
   const optionalFieldCount = [format, secondaryCause, pilotScore !== null, matchupFamiliarity, prizeImpact, turningPoint, keyDecision, deadCard, standoutCard, notes].filter(Boolean).length
@@ -1104,7 +1106,7 @@ export default function QuickLogMatch() {
         <button
           type="button"
           className="flex-1 border border-border bg-card text-foreground/70 rounded-xl py-[15px] text-sm font-medium cursor-pointer hover:bg-muted/50 transition-colors"
-          onClick={() => navigate('/')}
+          onClick={() => navigate(exitTo)}
         >
           Cancel
         </button>

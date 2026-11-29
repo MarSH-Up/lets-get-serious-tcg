@@ -100,9 +100,9 @@ function playBO1Win() {
   chooseSetupAndBrick()
 }
 
-async function saveAndRead() {
+async function saveAndRead(returnTo = '/') {
   fireEvent.click(screen.getByText('Save match'))
-  await waitFor(() => expect(navigate).toHaveBeenCalledWith('/'))
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith(returnTo))
   const rows = await db.series.toArray()
   expect(rows).toHaveLength(1)
   return rows[0]
@@ -203,7 +203,8 @@ describe('Quick log into a testing plan', () => {
 
     fireEvent.click(screen.getByText('Went first'))
     chooseSetupAndBrick()
-    const row = await saveAndRead()
+    const row = await saveAndRead('/testing/p1')
+    expect(navigate).not.toHaveBeenCalledWith('/')
     expect(row.testingPlanId).toBe('p1')
     expect(row.context.opponentArchetypeId).toBe('gardevoir')
     expect(row.context.opponentDeck).toBe('Gardevoir ex')
@@ -223,7 +224,7 @@ describe('Quick log into a testing plan', () => {
     fireEvent.click(screen.getByText('Win'))
     fireEvent.click(screen.getByText('Went first'))
     chooseSetupAndBrick()
-    const row = await saveAndRead()
+    const row = await saveAndRead('/testing/p1')
 
     expect(row.testingPlanId).toBe('p1')
     expect(row.context.opponentArchetypeId).toBeUndefined()
@@ -306,6 +307,23 @@ describe('Quick log into a testing plan', () => {
     expect(row).toMatchObject({ bestOf: 3, testingPlanId: 'mixed' })
   })
 
+  it('a best of three logged from a plan returns to the plan', async () => {
+    await db.testingPlans.add(plan('p3', 'bo3'))
+    const s = session(3)
+    await db.sessions.add(s)
+    renderAt(s, '/quick-log?plan=p3&archetype=gardevoir')
+    await waitForPlan('Plan p3')
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'WIN' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'FIRST' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'WIN' })[1])
+    fireEvent.click(screen.getAllByRole('button', { name: 'SECOND' })[1])
+    chooseSetupAndBrick()
+    const row = await saveAndRead('/testing/p3')
+    expect(row).toMatchObject({ bestOf: 3, testingPlanId: 'p3' })
+    expect(navigate).not.toHaveBeenCalledWith('/')
+  })
+
   it('a session without bestOf decides compatibility from the form\'s own BO1 mode', async () => {
     await db.testingPlans.bulkAdd([plan('one', 'bo1'), plan('three', 'bo3'), plan('mixed', 'mixed')])
     const s = session(undefined)
@@ -360,10 +378,23 @@ describe('Quick log into a testing plan on a phone', () => {
     chooseSetupAndBrick()
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/'))
+    // Logging from the Testing Lab goes back to the plan, not Home.
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/testing/p1'))
+    expect(navigate).not.toHaveBeenCalledWith('/')
     const [row] = await db.series.toArray()
     expect(row.testingPlanId).toBe('p1')
     const [game] = await db.matchLogs.toArray()
     expect(game.result).toBe('win')
+  })
+
+  it('Cancel goes back to the plan it was opened from', async () => {
+    await db.testingPlans.add(plan('p1', 'bo1'))
+    const s = session(1)
+    await db.sessions.add(s)
+    renderAt(s, '/quick-log?plan=p1&archetype=gardevoir&result=win')
+    await waitForPlan('Plan p1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(navigate).toHaveBeenCalledWith('/testing/p1')
   })
 })
