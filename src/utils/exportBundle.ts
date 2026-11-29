@@ -72,7 +72,7 @@ export const CODEBOOK = {
       'Status of a match logged before series records existed. It is counted as finished and its result comes from its games, but how it ended was never recorded and is not invented. Treat as lower confidence.',
     resultOverride:
       'win | loss | tie. For concession, administrative and intentional_draw ends it replaces the result implied by the games. May exist on a match with zero games.',
-    result: 'win | loss | tie — for this GAME. The match result is the majority of its games.',
+    result: 'win | loss | tie — for this GAME. The match result is the majority of its games, unless the series carries a resultOverride (concession, administrative, intentional_draw), which replaces it. In the CSV that is the series_result_override column.',
     firstOrSecond: 'Whether the player took the first turn in this game.',
     setupQuality: '1-5, self-reported. 1 = bricked, 5 = perfect.',
     brickLevel: 'none | mild | moderate | heavy, self-reported.',

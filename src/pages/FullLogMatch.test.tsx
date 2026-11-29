@@ -230,6 +230,34 @@ describe('Editing a log from a past session', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
+  it('shows a generic toast when saving fails for a reason other than validation', async () => {
+    renderEditScreen()
+    await waitForLoaded()
+    fireEvent.change(screen.getByPlaceholderText('Any additional notes'), { target: { value: 'misread the board' } })
+    db.close()
+    try {
+      fireEvent.click(screen.getByText('Update match'))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not save the match'))
+      expect(navigate).not.toHaveBeenCalled()
+    } finally {
+      await db.open()
+    }
+  })
+
+  it('shows a generic toast when deleting fails for a reason other than validation', async () => {
+    renderEditScreen()
+    await waitForLoaded()
+    fireEvent.click(screen.getByText('Delete log'))
+    db.close()
+    try {
+      fireEvent.click(screen.getByText('Delete'))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not delete the log'))
+      expect(navigate).not.toHaveBeenCalled()
+    } finally {
+      await db.open()
+    }
+  })
+
   it('does not delete until the confirmation is accepted', async () => {
     renderEditScreen()
     await waitForLoaded()

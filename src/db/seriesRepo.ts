@@ -201,6 +201,16 @@ function sameSnapshot(a: SeriesSnapshot, b: SeriesSnapshot): boolean {
   return a.seriesId === b.seriesId && deepEqual(a.row, b.row) && deepEqual(a.games, b.games)
 }
 
+/**
+ * A legacy log never given a seriesId is keyed by its own id. Once it has a row,
+ * the log carries that id too, so a later backfill cannot split it from its row.
+ * Runs inside the caller's transaction.
+ */
+async function linkGamesToRow(seriesId: string, games: MatchLog[]): Promise<void> {
+  const unlinked = games.filter(g => g.seriesId === undefined)
+  if (unlinked.length > 0) await db.matchLogs.bulkUpdate(unlinked.map(g => ({ key: g.id, changes: { seriesId } })))
+}
+
 /** Identity of a row built for a series that only had games. */
 function legacyRowBase(seriesId: string, games: MatchLog[]): Omit<SeriesRow, 'verification'> {
   const ordered = [...games].sort(inPlayOrder)
@@ -397,6 +407,7 @@ export async function correctLegacySeries(
     })
     if (removeIds.length > 0) await db.matchLogs.bulkDelete(removeIds)
     await db.series.put(row)
+    await linkGamesToRow(seriesId, remaining)
     return { before, after: await readSeries(seriesId) }
   })
 }
@@ -419,6 +430,7 @@ export async function materializeLegacyRow(
       addedToPlanAt: patch.addedToPlanAt,
     })
     await db.series.add(row)
+    await linkGamesToRow(seriesId, before.games)
     return { before, after: await readSeries(seriesId) }
   })
 }

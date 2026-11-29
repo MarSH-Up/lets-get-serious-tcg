@@ -307,6 +307,17 @@ describe('bundle v2', () => {
     expect(cells[columns.indexOf('my_deck_version_id')]).toBe('v7')
   })
 
+  it('adds series_result_override to the CSV and explains overrides in the codebook', () => {
+    const games = [game({ id: 'g1', seriesId: 'real', result: 'loss' }), game({ id: 'g2', seriesId: 'plain' })]
+    const csv = buildCsv(games, [seriesRowOf({ id: 'real', end: 'concession', resultOverride: 'win' })])
+    const [header, conceded, plain] = csv.split('\n')
+    const column = header.split(',').indexOf('series_result_override')
+    expect(column).toBeGreaterThan(-1)
+    expect(conceded.split(',')[column]).toBe('win')
+    expect(plain.split(',')[column]).toBe('')
+    expect(bundleOf([game()]).codebook.fields.result).toContain('resultOverride')
+  })
+
   it('leaves series_end empty for a legacy series', () => {
     const [header, row] = buildCsv([game({ id: 'g1' })], []).split('\n')
     expect(row.split(',')[header.split(',').indexOf('series_end')]).toBe('')

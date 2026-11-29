@@ -400,8 +400,8 @@ export default function FullLogMatch() {
     try {
       removed = await deleteGame(editId)
     } catch (e) {
-      if (e instanceof SeriesValidationError) { toast.error(e.message); return }
-      throw e
+      toast.error(e instanceof SeriesValidationError ? e.message : 'Could not delete the log')
+      return
     }
     toast.success('Log deleted', {
       duration: 10000,
@@ -459,8 +459,8 @@ export default function FullLogMatch() {
       try {
         await saveEdit(editingMatch, { result, firstOrSecond })
       } catch (e) {
-        if (e instanceof SeriesValidationError) { toast.error(e.message); return }
-        throw e
+        toast.error(e instanceof SeriesValidationError ? e.message : 'Could not save the match')
+        return
       }
       toast.success('Match updated!')
       navigate('/history')
@@ -528,8 +528,8 @@ export default function FullLogMatch() {
         games: newGames,
       })
     } catch (e) {
-      if (e instanceof SeriesValidationError) { toast.error(e.message); return }
-      throw e
+      toast.error(e instanceof SeriesValidationError ? e.message : 'Could not save the match')
+      return
     }
     toast.success(isBO3 && newGames.length > 0
       ? `${newGames.length} game${newGames.length > 1 ? 's' : ''} logged!`

@@ -589,6 +589,35 @@ describe('series repository', () => {
   })
 })
 
+describe('legacy log without a seriesId', () => {
+  beforeEach(async () => {
+    n = 0
+    resetIdFactory()
+    await db.open()
+    await Promise.all([db.matchLogs.clear(), db.sessions.clear(), db.series.clear()])
+    await db.sessions.add(session())
+  })
+
+  it('correcting it also writes the seriesId on the game, so the row and the game stay linked', async () => {
+    await db.matchLogs.put(legacyLog({ id: 'solo', seriesId: undefined, bestOf: 1, gameNumber: undefined }))
+    const before = await dump()
+    const m = await correctLegacySeries('solo', { end: 'time' })
+    expect((await db.matchLogs.get('solo'))?.seriesId).toBe('solo')
+    expect((await db.series.get('solo'))?.verification).toBe('verified')
+    await undo(m)
+    expect(await dump()).toEqual(before)
+  })
+
+  it('materializing its row also writes the seriesId on the game', async () => {
+    await db.matchLogs.put(legacyLog({ id: 'solo', seriesId: undefined, bestOf: 1, gameNumber: undefined }))
+    const before = await dump()
+    const m = await materializeLegacyRow('solo', { testingPlanId: 'plan-1', addedToPlanAt: '2026-08-19T00:00:00.000Z' })
+    expect((await db.matchLogs.get('solo'))?.seriesId).toBe('solo')
+    await undo(m)
+    expect(await dump()).toEqual(before)
+  })
+})
+
 describe('session delete', () => {
   beforeEach(async () => {
     resetIdFactory()

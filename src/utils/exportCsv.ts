@@ -1,7 +1,7 @@
 import type { MatchLog, SeriesRow } from '../types'
 
 const HEADERS = [
-  'id', 'series_id', 'series_end', 'session_id', 'session_date', 'session_type', 'location',
+  'id', 'series_id', 'series_end', 'series_result_override', 'session_id', 'session_date', 'session_type', 'location',
   'my_deck', 'my_deck_version', 'my_deck_version_id', 'best_of',
   'opponent_deck', 'opponent_archetype_id', 'opponent_deck_confidence',
   'format', 'round_number', 'game_number',
@@ -22,11 +22,13 @@ function escape(value: string | number | boolean | undefined | null): string {
   return str
 }
 
-function matchToRow(m: MatchLog, endBySeries: Map<string, SeriesRow['end']>): string {
+function matchToRow(m: MatchLog, rowsById: Map<string, SeriesRow>): string {
+  const row = m.seriesId ? rowsById.get(m.seriesId) : undefined
   return [
     m.id,
     m.seriesId ?? '',
-    (m.seriesId && endBySeries.get(m.seriesId)) || '',
+    row?.end ?? '',
+    row?.resultOverride ?? '',
     m.sessionId,
     m.sessionDate,
     m.sessionType,
@@ -65,8 +67,8 @@ function matchToRow(m: MatchLog, endBySeries: Map<string, SeriesRow['end']>): st
 
 /** One row per game. A series with zero games has no game to put in a row. */
 export function buildCsv(matches: MatchLog[], seriesRows: SeriesRow[] = []): string {
-  const endBySeries = new Map(seriesRows.map(r => [r.id, r.end]))
-  return [HEADERS.join(','), ...matches.map(m => matchToRow(m, endBySeries))].join('\n')
+  const rowsById = new Map(seriesRows.map(r => [r.id, r]))
+  return [HEADERS.join(','), ...matches.map(m => matchToRow(m, rowsById))].join('\n')
 }
 
 export function exportToCsv(matches: MatchLog[], filename = 'pokemon-matches.csv', seriesRows: SeriesRow[] = []) {
