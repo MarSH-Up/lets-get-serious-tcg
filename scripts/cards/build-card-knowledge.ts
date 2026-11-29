@@ -1,5 +1,5 @@
 // Builds public/cards/card-knowledge.v1.json from the TCGdex API.
-// Run: node scripts/cards/build-card-knowledge.ts [--refresh-all] [--refresh me06,me05] [--limit 5] [--out <path>]
+// Run: node scripts/cards/build-card-knowledge.ts [--refresh-all] [--refresh me06,me05] [--limit 5] [--out <path>] [--delay-ms 250]
 // Responses are cached under data/tcgdex-cache/en, so a repeat run only re-requests
 // the two series lists (and whatever --refresh asks for).
 
@@ -10,7 +10,7 @@ import { mapTcgdexCard, mapTcgdexSet } from '../../src/cards/build/mapTcgdex.ts'
 import { TcgdexCard, TcgdexSeries, TcgdexSet } from '../../src/cards/build/tcgdexSchemas.ts'
 import { cardKey } from '../../src/cards/keys.ts'
 import type { CardKnowledgeArtifact, CardRecord, CardScope, CardSet } from '../../src/cards/types.ts'
-import { createFileCache } from './fileCache.ts'
+import { createFileCache, resolvePath, writeTextAtomic } from './fileCache.ts'
 import { createTcgdexClient } from './tcgdexClient.ts'
 import type { TcgdexClient } from './tcgdexClient.ts'
 
@@ -24,6 +24,7 @@ export interface BuildArgs {
   refreshSets: string[]
   limitPerSet: number | null
   out: string
+  delayMs?: number
 }
 
 export interface BuildSummary {
@@ -35,6 +36,8 @@ export interface BuildSummary {
   bytes: number
   requests: number
   cacheHits: number
+  httpErrors: number
+  servedFromCacheAfterFailedRefresh: number
 }
 
 function valueOf(argv: string[], index: number, flag: string): string {
@@ -57,6 +60,11 @@ export function parseArgs(argv: string[]): BuildArgs {
       if (!Number.isInteger(limit) || limit < 1) throw new Error('--limit must be a positive integer')
       args.limitPerSet = limit
       i += 1
+    } else if (flag === '--delay-ms') {
+      const delay = Number(valueOf(argv, i, flag))
+      if (!Number.isInteger(delay) || delay < 0) throw new Error('--delay-ms must be a non-negative integer')
+      args.delayMs = delay
+      i += 1
     } else if (flag === '--out') {
       args.out = valueOf(argv, i, flag)
       i += 1
@@ -74,6 +82,12 @@ export function refreshPredicate(args: BuildArgs): (path: string) => boolean {
     if (args.refreshAll || path.startsWith('/series/')) return true
     return args.refreshSets.some((id) => path === `/sets/${id}` || path.startsWith(`/cards/${id}-`))
   }
+}
+
+const SAFE_ID = /^[A-Za-z0-9._-]+$/
+
+function isSafeId(id: string): boolean {
+  return SAFE_ID.test(id) && id !== '.' && id !== '..'
 }
 
 async function listSetIds(client: TcgdexClient): Promise<string[]> {
@@ -97,6 +111,7 @@ interface SetOutcome {
 }
 
 async function buildSet(client: TcgdexClient, setId: string, limitPerSet: number | null): Promise<SetOutcome> {
+  if (!isSafeId(setId)) return { set: null, cards: [], failures: [{ sourceId: setId, key: null, reason: 'invalid' }] }
   const outcome = await client.get(`/sets/${setId}`)
   if (!outcome.ok) return { set: null, cards: [], failures: [{ sourceId: setId, key: null, reason: outcome.reason }] }
   const parsedSet = TcgdexSet.safeParse(outcome.body)
@@ -104,12 +119,18 @@ async function buildSet(client: TcgdexClient, setId: string, limitPerSet: number
   const set = mapTcgdexSet(parsedSet.data)
   if (!set) return { set: null, cards: [], failures: [{ sourceId: setId, key: null, reason: 'no_set_code' }] }
 
-  const listed = limitPerSet === null ? parsedSet.data.cards : parsedSet.data.cards.slice(0, limitPerSet)
-  const responses = await client.getMany(listed.map((card) => `/cards/${card.id}`))
+  const seen = new Set<string>()
+  const unique = parsedSet.data.cards.filter((card) => !seen.has(card.id) && seen.add(card.id))
+  const listed = limitPerSet === null ? unique : unique.slice(0, limitPerSet)
+  const responses = await client.getMany(listed.filter((card) => isSafeId(card.id)).map((card) => `/cards/${card.id}`))
   const cards: CardRecord[] = []
   const failures: SourceFailure[] = []
   for (const entry of listed) {
     const key = cardKey(set.code, entry.localId)
+    if (!isSafeId(entry.id)) {
+      failures.push({ sourceId: entry.id, key, reason: 'invalid' })
+      continue
+    }
     const response = responses.get(`/cards/${entry.id}`)
     if (!response || !response.ok) {
       failures.push({ sourceId: entry.id, key, reason: response ? response.reason : 'http_error' })
@@ -150,6 +171,8 @@ export async function buildCardKnowledge(
     bytes: new TextEncoder().encode(text).length,
     requests: stats.requests,
     cacheHits: stats.cacheHits,
+    httpErrors: failures.filter((failure) => failure.reason === 'http_error').length,
+    servedFromCacheAfterFailedRefresh: stats.servedFromCacheAfterFailedRefresh,
   }
   return { artifact, text, summary }
 }
@@ -165,8 +188,7 @@ export interface CliDeps {
 }
 
 function sameFile(a: string, b: string): boolean {
-  const normalize = (value: string): string => value.replace(/^\.\//, '')
-  return normalize(a) === normalize(b)
+  return resolvePath(a) === resolvePath(b)
 }
 
 export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
@@ -177,11 +199,18 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       cache: createFileCache(deps.cacheRoot),
       now: deps.now,
       sleep: deps.sleep,
+      ...(args.delayMs === undefined ? {} : { delayMs: args.delayMs }),
       refresh: refreshPredicate(args),
     })
     const { text, summary } = await buildCardKnowledge(client, args)
     for (const [name, value] of Object.entries(summary)) deps.log(`${name}: ${value}`)
 
+    if (summary.httpErrors > 0) {
+      deps.log(
+        `${summary.httpErrors} request(s) still failed with a transient HTTP error, so the artifact was not written. Nothing was lost: a rerun resumes from the cache. If TCGdex keeps failing, rerun later or with a larger --delay-ms.`,
+      )
+      return 1
+    }
     const maxBytes = deps.maxBytes ?? MAX_ARTIFACT_BYTES
     if (summary.bytes > maxBytes) {
       deps.log(`Artifact is ${summary.bytes} bytes, which exceeds ${maxBytes} bytes. Nothing was written.`)
@@ -201,17 +230,12 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
 }
 
 async function main(): Promise<void> {
-  const { mkdir, writeFile } = await import('node:fs/promises')
-  const { dirname } = await import('node:path')
   const code = await runCli(process.argv.slice(2), {
     fetch: globalThis.fetch,
     cacheRoot: CACHE_ROOT,
     now: () => new Date(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    writeText: async (target, text) => {
-      await mkdir(dirname(target), { recursive: true })
-      await writeFile(target, text)
-    },
+    writeText: (target, text) => writeTextAtomic(target, text),
     log: (line) => console.log(line),
   })
   process.exitCode = code

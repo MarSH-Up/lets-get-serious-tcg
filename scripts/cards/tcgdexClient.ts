@@ -5,7 +5,7 @@
 // clock and sleep are injected so tests never touch the network.
 
 export const TCGDEX_API_BASE = 'https://api.tcgdex.net/v2/en'
-export const DEFAULT_DELAY_MS = 150
+export const DEFAULT_DELAY_MS = 250
 export const DEFAULT_CONCURRENCY = 2
 export const MAX_ATTEMPTS = 3
 export const DEFAULT_MAX_REQUESTS = 8000
@@ -35,18 +35,18 @@ export interface TcgdexClientOptions {
 }
 
 export type FetchOutcome =
-  | { ok: true; retrievedAt: string; body: unknown; fromCache: boolean }
+  | { ok: true; retrievedAt: string; body: unknown; fromCache: boolean; afterFailedRefresh?: true }
   | { ok: false; status: number | null; reason: 'not_found' | 'http_error' }
 
 export interface TcgdexClient {
   get(path: string): Promise<FetchOutcome>
   getMany(paths: string[]): Promise<Map<string, FetchOutcome>>
-  stats(): { requests: number; cacheHits: number }
+  stats(): { requests: number; cacheHits: number; servedFromCacheAfterFailedRefresh: number }
 }
 
 export class TcgdexRateLimitError extends Error {
   constructor(path: string) {
-    super(`TCGdex answered HTTP 429 (rate limited) for ${path} after ${MAX_ATTEMPTS} attempts. Stopping the run. Wait a while, then raise DEFAULT_DELAY_MS or lower DEFAULT_CONCURRENCY and run again; cached responses are kept.`)
+    super(`TCGdex answered HTTP 429 (rate limited) for ${path} after ${MAX_ATTEMPTS} attempts. Stopping the run. Wait a while, then run the same command again with a larger --delay-ms (for example --delay-ms 1000); cached responses are kept, so the rerun resumes.`)
     this.name = 'TcgdexRateLimitError'
   }
 }
@@ -76,6 +76,7 @@ export function createTcgdexClient(opts: TcgdexClientOptions): TcgdexClient {
   const maxRequests = opts.maxRequests ?? DEFAULT_MAX_REQUESTS
   let requests = 0
   let cacheHits = 0
+  let staleServed = 0
   let started = false
   let gate: Promise<void> = Promise.resolve()
   let fatal: Error | null = null
@@ -140,23 +141,28 @@ export function createTcgdexClient(opts: TcgdexClientOptions): TcgdexClient {
 
   async function get(path: string): Promise<FetchOutcome> {
     if (fatal) throw fatal
-    if (!opts.refresh?.(path)) {
-      const cached = await opts.cache.get(path)
-      if (cached) {
-        cacheHits += 1
-        return { ok: true, retrievedAt: cached.retrievedAt, body: cached.body, fromCache: true }
-      }
+    const refreshing = opts.refresh?.(path) === true
+    const cached = await opts.cache.get(path)
+    if (cached && !refreshing) {
+      cacheHits += 1
+      return { ok: true, retrievedAt: cached.retrievedAt, body: cached.body, fromCache: true }
     }
-    return fetchWithRetries(path)
+    const outcome = await fetchWithRetries(path)
+    if (!outcome.ok && outcome.reason === 'http_error' && cached) {
+      staleServed += 1
+      return { ok: true, retrievedAt: cached.retrievedAt, body: cached.body, fromCache: true, afterFailedRefresh: true }
+    }
+    return outcome
   }
 
   async function getMany(paths: string[]): Promise<Map<string, FetchOutcome>> {
     const results = new Map<string, FetchOutcome>()
+    const unique = [...new Set(paths)]
     let next = 0
     let failed = false
     async function worker(): Promise<void> {
-      while (!failed && next < paths.length) {
-        const path = paths[next]
+      while (!failed && next < unique.length) {
+        const path = unique[next]
         next += 1
         try {
           results.set(path, await get(path))
@@ -166,9 +172,9 @@ export function createTcgdexClient(opts: TcgdexClientOptions): TcgdexClient {
         }
       }
     }
-    await Promise.all(Array.from({ length: Math.min(concurrency, paths.length) }, worker))
-    return new Map(paths.map((path) => [path, results.get(path) as FetchOutcome]))
+    await Promise.all(Array.from({ length: Math.min(concurrency, unique.length) }, worker))
+    return new Map(unique.map((path) => [path, results.get(path) as FetchOutcome]))
   }
 
-  return { get, getMany, stats: () => ({ requests, cacheHits }) }
+  return { get, getMany, stats: () => ({ requests, cacheHits, servedFromCacheAfterFailedRefresh: staleServed }) }
 }

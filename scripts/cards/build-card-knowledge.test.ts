@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,7 +16,7 @@ import {
   runCli,
 } from './build-card-knowledge.ts'
 import type { BuildArgs } from './build-card-knowledge.ts'
-import { createFileCache } from './fileCache.ts'
+import { createFileCache, writeTextAtomic } from './fileCache.ts'
 import { createTcgdexClient } from './tcgdexClient.ts'
 import type { CachedResponse, ResponseCache } from './tcgdexClient.ts'
 
@@ -103,6 +103,13 @@ describe('parseArgs', () => {
       limitPerSet: 5,
       out: 'data/x.json',
     })
+  })
+
+  it('reads --delay-ms and rejects a bad one', () => {
+    expect(parseArgs(['--delay-ms', '500']).delayMs).toBe(500)
+    expect(parseArgs([]).delayMs).toBeUndefined()
+    expect(() => parseArgs(['--delay-ms', '-1'])).toThrow(/--delay-ms/)
+    expect(() => parseArgs(['--delay-ms', 'x'])).toThrow(/--delay-ms/)
   })
 
   it('rejects unknown flags, missing values and a bad limit', () => {
@@ -217,6 +224,64 @@ describe('buildCardKnowledge', () => {
     await expect(buildCardKnowledge(client, args())).rejects.toThrow(/series me/i)
   })
 
+  it('an unsafe card id becomes an invalid source failure and does not abort the build', async () => {
+    const world = baseWorld()
+    world['/sets/me03'] = {
+      ...setMe03,
+      cards: [
+        { id: 'me03-001', localId: '001', name: 'Spinarak' },
+        { id: 'me03 002', localId: '002', name: 'Ariados' },
+        { id: '../x', localId: '003', name: 'Pineco' },
+      ],
+    }
+    const { client, fetchMock } = clientFor(world)
+    const { artifact } = await buildCardKnowledge(client, args())
+    expect(artifact.cards.map((c) => c.key).sort()).toEqual(['POR|1', 'SSP|57'])
+    expect(artifact.limitations).toContainEqual({ kind: 'source_failure', sourceId: 'me03 002', key: 'POR|2', reason: 'invalid' })
+    expect(artifact.limitations).toContainEqual({ kind: 'source_failure', sourceId: '../x', key: 'POR|3', reason: 'invalid' })
+    expect(paths(fetchMock).some((p) => p.includes(' ') || p.includes('..'))).toBe(false)
+  })
+
+  it('a card id listed twice is fetched once and recorded once', async () => {
+    const world = baseWorld()
+    world['/sets/me03'] = {
+      ...setMe03,
+      cards: [
+        { id: 'me03-001', localId: '001', name: 'Spinarak' },
+        { id: 'me03-001', localId: '001', name: 'Spinarak' },
+      ],
+    }
+    const { client, fetchMock } = clientFor(world)
+    const { artifact } = await buildCardKnowledge(client, args())
+    expect(paths(fetchMock).filter((p) => p === '/cards/me03-001')).toHaveLength(1)
+    expect(artifact.cards.filter((c) => c.key === 'POR|1')).toHaveLength(1)
+  })
+
+  it('a failed refresh keeps the cached card and is counted in the summary', async () => {
+    const cache = memoryCache()
+    const first = clientFor(baseWorld(), args(), cache)
+    const before = await buildCardKnowledge(first.client, args())
+    const world = baseWorld()
+    const refreshArgs = args({ refreshSets: ['me03'] })
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const p = String(url).replace('https://api.tcgdex.net/v2/en', '')
+      return p.startsWith('/series/') ? new Response(JSON.stringify(world[p])) : new Response('', { status: 503 })
+    })
+    const client = createTcgdexClient({
+      fetch: fetchMock as unknown as typeof fetch,
+      cache,
+      now: () => NOW,
+      sleep: vi.fn(async () => {}),
+      refresh: refreshPredicate(refreshArgs),
+    })
+    const after = await buildCardKnowledge(client, refreshArgs)
+    expect(after.artifact.cards.map((c) => c.key)).toEqual(before.artifact.cards.map((c) => c.key))
+    expect(after.summary.failures).toBe(0)
+    expect(after.summary.httpErrors).toBe(0)
+    expect(after.summary.servedFromCacheAfterFailedRefresh).toBe(4)
+    expect(after.text).toBe(before.text)
+  })
+
   it('second build from the same cache is byte-identical and makes no card requests', async () => {
     const cache = memoryCache()
     const first = clientFor(baseWorld(), args(), cache)
@@ -328,5 +393,94 @@ describe('file cache and CLI (temporary directory, stubbed fetch)', () => {
     expect(await runCli(['--out', path.join(dir, 'x.json')], deps)).toBe(1)
     expect(writeText).not.toHaveBeenCalled()
     expect(lines.join('\n')).toMatch(/HTTP 429/)
+  })
+
+  it('refuses to write and exits 1 when a transient http_error remains, saying a rerun resumes from the cache', async () => {
+    const world = baseWorld()
+    const { deps, writeText, lines } = cliDeps(world)
+    deps.fetch = (async (url: string) => {
+      const p = String(url).replace('https://api.tcgdex.net/v2/en', '')
+      if (p === '/cards/me03-002') return new Response('', { status: 503 })
+      return p in world ? new Response(JSON.stringify(world[p])) : new Response('', { status: 404 })
+    }) as unknown as typeof fetch
+    expect(await runCli(['--out', path.join(dir, 'x.json')], deps)).toBe(1)
+    expect(writeText).not.toHaveBeenCalled()
+    expect(lines.join('\n')).toMatch(/rerun resumes from the cache/)
+    expect(lines).toContain('httpErrors: 1')
+  })
+
+  it('legitimate recorded limitations (not_found) still write', async () => {
+    const world = baseWorld()
+    delete world['/cards/me03-002']
+    const { deps, writeText } = cliDeps(world)
+    expect(await runCli(['--out', path.join(dir, 'x.json')], deps)).toBe(0)
+    expect(writeText).toHaveBeenCalledTimes(1)
+  })
+
+  it('--delay-ms sets the spacing between request starts, default 250 ms', async () => {
+    const slow = cliDeps(baseWorld())
+    const slowSleep = vi.fn(async () => {})
+    slow.deps.sleep = slowSleep
+    await runCli(['--limit', '1', '--delay-ms', '777'], slow.deps)
+    expect(slowSleep).toHaveBeenCalledWith(777)
+    const normal = cliDeps(baseWorld())
+    const normalSleep = vi.fn(async () => {})
+    normal.deps.sleep = normalSleep
+    normal.deps.cacheRoot = path.join(dir, 'cache2')
+    await runCli(['--limit', '1'], normal.deps)
+    expect(normalSleep).toHaveBeenCalledWith(250)
+  })
+
+  it.each([
+    'public//cards/card-knowledge.v1.json',
+    './public/cards/card-knowledge.v1.json',
+    'public/cards/../cards/card-knowledge.v1.json',
+    path.resolve(ARTIFACT_PATH),
+  ])('a run with --limit cannot overwrite the committed artifact through the spelling %s', async (spelling) => {
+    const { deps, writeText } = cliDeps(baseWorld())
+    expect(await runCli(['--limit', '1', '--out', spelling], deps)).toBe(0)
+    expect(writeText).not.toHaveBeenCalled()
+  })
+})
+
+describe('writeTextAtomic', () => {
+  let dir: string
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'lgs-atomic-test-'))
+  })
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  it('writes the file and leaves no temporary file behind', async () => {
+    const target = path.join(dir, 'a', 'artifact.json')
+    await writeTextAtomic(target, 'new')
+    expect(await readFile(target, 'utf8')).toBe('new')
+    expect(await readdir(path.join(dir, 'a'))).toEqual(['artifact.json'])
+  })
+
+  it('keeps the previous content intact when the write fails midway', async () => {
+    const target = path.join(dir, 'artifact.json')
+    await writeFile(target, 'previous good artifact')
+    await expect(
+      writeTextAtomic(target, 'new content that never lands', {
+        writeFile: async (file, text) => {
+          await writeFile(file, text.slice(0, 5))
+          throw new Error('disk full')
+        },
+      }),
+    ).rejects.toThrow('disk full')
+    expect(await readFile(target, 'utf8')).toBe('previous good artifact')
+    expect(await readdir(dir)).toEqual(['artifact.json'])
+  })
+
+  it('concurrent cache writes to the same path do not race', async () => {
+    const cache = createFileCache(path.join(dir, 'en'))
+    const value = { retrievedAt: NOW.toISOString(), body: { id: 'x' } }
+    await Promise.all([cache.set('/cards/x', value), cache.set('/cards/x', value), cache.set('/cards/x', value)])
+    expect(await cache.get('/cards/x')).toEqual(value)
+    expect(await readdir(path.join(dir, 'en', 'cards'))).toEqual(['x.json'])
   })
 })

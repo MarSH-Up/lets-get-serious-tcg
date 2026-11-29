@@ -49,7 +49,7 @@ function setup(
 describe('createTcgdexClient', () => {
   it('exposes the documented defaults', () => {
     expect(TCGDEX_API_BASE).toBe('https://api.tcgdex.net/v2/en')
-    expect(DEFAULT_DELAY_MS).toBe(150)
+    expect(DEFAULT_DELAY_MS).toBe(250)
     expect(DEFAULT_CONCURRENCY).toBe(2)
     expect(MAX_ATTEMPTS).toBe(3)
   })
@@ -68,7 +68,7 @@ describe('createTcgdexClient', () => {
     expect(url).toBe('https://api.tcgdex.net/v2/en/sets/me03')
     expect(init?.headers).toEqual({ Accept: 'application/json', 'User-Agent': 'lgs-card-builder' })
     expect(cache.store.get('/sets/me03')).toEqual({ retrievedAt: NOW.toISOString(), body: { id: 'me03' } })
-    expect(client.stats()).toEqual({ requests: 1, cacheHits: 0 })
+    expect(client.stats()).toEqual({ requests: 1, cacheHits: 0, servedFromCacheAfterFailedRefresh: 0 })
   })
 
   it('cache hit sends no request', async () => {
@@ -82,7 +82,7 @@ describe('createTcgdexClient', () => {
       fromCache: true,
     })
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(client.stats()).toEqual({ requests: 0, cacheHits: 1 })
+    expect(client.stats()).toEqual({ requests: 0, cacheHits: 1, servedFromCacheAfterFailedRefresh: 0 })
   })
 
   it('refresh predicate bypasses the cache', async () => {
@@ -163,6 +163,7 @@ describe('createTcgdexClient', () => {
     const { client, fetchMock } = setup(async () => new Response('', { status: 429 }))
     await expect(client.get('/cards/a')).rejects.toBeInstanceOf(TcgdexRateLimitError)
     await expect(client.get('/cards/a')).rejects.toThrow(/HTTP 429/)
+    await expect(client.get('/cards/a')).rejects.toThrow(/--delay-ms/)
     await expect(client.get('/cards/b')).rejects.toBeInstanceOf(TcgdexRateLimitError)
     expect(fetchMock).toHaveBeenCalledTimes(MAX_ATTEMPTS)
   })
@@ -181,6 +182,36 @@ describe('createTcgdexClient', () => {
     expect(sleep).not.toHaveBeenCalled()
     await client.get('/b')
     expect(sleep).toHaveBeenCalledWith(40)
+  })
+
+  it('a failed refresh falls back to the cached copy and counts it', async () => {
+    const { client, cache } = setup(async () => new Response('', { status: 503 }), { refresh: () => true })
+    cache.store.set('/cards/x', { retrievedAt: '2026-11-01T00:00:00.000Z', body: { id: 'old' } })
+    const outcome = await client.get('/cards/x')
+    expect(outcome).toEqual({
+      ok: true,
+      retrievedAt: '2026-11-01T00:00:00.000Z',
+      body: { id: 'old' },
+      fromCache: true,
+      afterFailedRefresh: true,
+    })
+    expect(client.stats()).toEqual({ requests: MAX_ATTEMPTS, cacheHits: 0, servedFromCacheAfterFailedRefresh: 1 })
+    expect(cache.store.get('/cards/x')?.body).toEqual({ id: 'old' })
+  })
+
+  it('a failed refresh without a cached copy is an http_error, and a refreshed 404 stays not_found', async () => {
+    const failing = setup(async () => new Response('', { status: 503 }), { refresh: () => true })
+    expect(await failing.client.get('/cards/x')).toEqual({ ok: false, status: 503, reason: 'http_error' })
+    const missing = setup(async () => new Response('', { status: 404 }), { refresh: () => true })
+    missing.cache.store.set('/cards/y', { retrievedAt: '2026-11-01T00:00:00.000Z', body: {} })
+    expect(await missing.client.get('/cards/y')).toEqual({ ok: false, status: 404, reason: 'not_found' })
+  })
+
+  it('getMany fetches a repeated path once', async () => {
+    const { client, fetchMock } = setup(async () => json({}))
+    const results = await client.getMany(['/a', '/a', '/b'])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect([...results.keys()]).toEqual(['/a', '/b'])
   })
 
   it('getMany never exceeds the concurrency', async () => {
