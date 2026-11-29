@@ -22,6 +22,7 @@
 - No compatible session → sheet "Start a testing session for this plan" (spec 13.1). No session edit path.
 - Plan verdict and `DeckVersion.hypothesisVerdict` are independent and never auto-written (spec 13.2).
 - Schema v5 adds indexes/tables only; no `upgrade()` transforms.
+- **Mobile first, 100% functionality on mobile** (spec section 2): every Testing Lab screen, action (create/edit/duplicate/archive/delete/undo, Win/Loss/Tie, start-session sheet, add/remove plan membership, verdict, template import/export) and every Analysis figure works at 390 px with touch; no hover-only controls; desktop only adds layout density. Each UI task's render tests run at a mobile viewport (the app's `useIsDesktop` false path) and, where the layout differs, also the desktop path.
 
 ## Review Focus
 

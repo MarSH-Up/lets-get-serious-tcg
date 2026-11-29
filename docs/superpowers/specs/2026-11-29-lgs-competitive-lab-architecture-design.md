@@ -52,6 +52,7 @@ Why: today LGS answers "how did I do?" after the fact. Mario wants it to answer 
 | Sync | Dexie Cloud optional (`VITE_DEXIE_CLOUD_URL`); app identical with it off. Follow Dexie Cloud best practices: **no data transformation of synced tables inside `Version.upgrade()`** |
 | Hosting | Vercel (Hobby). Serverless functions only for AI review (M6) |
 | UI language | English. `useLang` is not extended |
+| **Mobile priority (Mario, 2026-11-29)** | Mobile is the primary platform and must expose **100% of the functionality**. Every feature, action, statistic, filter, dialog and correction flow is fully usable at phone width (390 px reference, touch targets, no hover-only affordances). Desktop may add density or side-by-side layouts, never desktop-only features. Every milestone's acceptance includes a mobile check first, then desktop. Applies to Meta Intelligence and Deck Intelligence too (analytical tables become scrollable/stacked views on mobile, not omitted) |
 | Delivery | App fully usable after every milestone; no big-bang refactor |
 | Cost | No paid data services. OpenAI opt-in, usage-based, server-side key only, hard-capped |
 | Acceptance (every milestone) | Regression tests, historical-data integrity and backup compatibility are mandatory acceptance criteria |
