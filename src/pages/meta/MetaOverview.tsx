@@ -70,6 +70,17 @@ function isProvisional(meta: FilteredMeta): boolean {
   return meta.share.provisional || meta.result.awaitingDetails.length > 0
 }
 
+/**
+ * Why the first-download estimate is not ready: it counts only discovered tournaments, so it waits for the
+ * latest discovery run to finish. Null once it has finished without an error.
+ */
+function discoveryWait(status: MetaSyncStatus | undefined): 'finding' | 'paused' | 'failed' | null {
+  if (!status) return 'finding'
+  const run = status.lastDiscovery
+  if (run && run.finishedAt !== null) return run.error ? 'failed' : null
+  return status.paused ? 'paused' : 'finding'
+}
+
 function tournamentCount(specs: JobSpec[]): number {
   return new Set(specs.map(s => s.tournamentId)).size
 }
@@ -139,6 +150,12 @@ export function MetaOverview(): JSX.Element {
     setConsent({ answered: true, granted: true })
     requestDownload(defaultSpecs).catch(() => toast.error('Could not queue the download'))
   }
+  function retryDiscovery() {
+    if (!meta) return
+    startDiscovery(discoveryDays(meta.window, utcToday(Date.now())), new Date(), { force: true }).catch(() =>
+      toast.error('Could not start discovery'),
+    )
+  }
   function declineDefault() {
     setAutoConsent(false)
     setConsent({ answered: true, granted: false })
@@ -149,12 +166,27 @@ export function MetaOverview(): JSX.Element {
 
   if (!meta) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>
 
+  const wait = discoveryWait(status)
+  const consentWaiting =
+    wait === 'finding' ? (
+      <p>Finding tournaments… The estimate appears once the list is in.</p>
+    ) : wait === 'paused' ? (
+      <p>Downloads are paused. Resume them in Coverage to find tournaments.</p>
+    ) : wait === 'failed' ? (
+      <>
+        <p>{`Could not find tournaments: ${status?.lastDiscovery?.error ?? 'unknown error'}`}</p>
+        <Button variant="outline" className="min-h-10" onClick={retryDiscovery}>
+          Retry
+        </Button>
+      </>
+    ) : undefined
   const consentPrompt = !consent.answered && (
     <DownloadPrompt
       specs={defaultSpecs}
       title="Download the default meta?"
       description="Play, last 30 days, ≥64 players. New tournaments in this scope then download on their own while the app is open."
       confirmLabel="Start"
+      waiting={consentWaiting}
       onConfirm={startDefault}
       onCancel={declineDefault}
     />

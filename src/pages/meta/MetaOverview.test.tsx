@@ -129,18 +129,59 @@ describe('Meta overview on a phone', () => {
 
   it('first visit asks before the default download', async () => {
     await metaDb.tournaments.bulkPut([playTournament(0, 3), playTournament(1, 4)])
+    await metaDb.discoveryRuns.put(finishedRun())
     renderOverview()
     const prompt = await screen.findByRole('region', { name: 'Download the default meta?' })
     expect(prompt.textContent).toContain('Play, last 30 days, ≥64 players')
     await waitFor(() => expect(prompt.textContent).toMatch(/2 tournaments · 6 requests · ETA under 1 min/))
-    await waitFor(async () => expect(await metaDb.syncJobs.count()).toBe(1))
-    expect((await metaDb.syncJobs.toArray())[0].endpoint).toBe('discovery')
+    expect(await metaDb.syncJobs.count()).toBe(0)
 
     fireEvent.click(within(prompt).getByRole('button', { name: 'Start' }))
     await waitFor(async () => expect(await nonDiscoveryJobs()).toHaveLength(6))
     expect(localStorage.getItem(AUTO_SYNC_KEY)).toBe('true')
     expect(new Set((await nonDiscoveryJobs()).map(j => j.endpoint))).toEqual(new Set(['standings', 'details', 'pairings']))
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Download the default meta?' })).toBeNull())
+  })
+
+  it('fresh device: Start waits for discovery, so consent is never given against an empty estimate', async () => {
+    renderOverview()
+    const prompt = await screen.findByRole('region', { name: 'Download the default meta?' })
+    await waitFor(async () => expect(await metaDb.discoveryRuns.count()).toBe(1))
+    await waitFor(() => expect(prompt.textContent).toContain('Finding tournaments…'))
+    expect(prompt.textContent).not.toMatch(/0 tournaments/)
+    expect(within(prompt).getByRole('button', { name: 'Start' }).hasAttribute('disabled')).toBe(true)
+    expect(within(prompt).getByRole('button', { name: 'Not now' }).hasAttribute('disabled')).toBe(false)
+
+    const [run] = await metaDb.discoveryRuns.toArray()
+    await metaDb.tournaments.bulkPut([playTournament(0, 3), playTournament(1, 4)])
+    // As the discovery handler does: the run finishes, then its job completes.
+    await metaDb.discoveryRuns.update(run.id, { finishedAt: NOW.toISOString(), reachedWindowStart: true, pages: 1 })
+    await metaDb.syncJobs.filter(j => j.endpoint === 'discovery').modify({ status: 'done' })
+    await waitFor(() => expect(prompt.textContent).toMatch(/2 tournaments · 6 requests · ETA under 1 min/))
+    const start = within(prompt).getByRole('button', { name: 'Start' })
+    await waitFor(() => expect(start.hasAttribute('disabled')).toBe(false))
+    fireEvent.click(start)
+    await waitFor(async () => expect(await nonDiscoveryJobs()).toHaveLength(6))
+  })
+
+  it('a failed discovery offers Retry instead of Start', async () => {
+    await metaDb.discoveryRuns.put(finishedRun({ error: 'Limitless Play discovery request failed with status 500', reachedWindowStart: false }))
+    renderOverview()
+    const prompt = await screen.findByRole('region', { name: 'Download the default meta?' })
+    await waitFor(() => expect(prompt.textContent).toContain('Could not find tournaments'))
+    expect(within(prompt).getByRole('button', { name: 'Start' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Retry' }))
+    await waitFor(async () => expect(await metaDb.syncJobs.filter(j => j.endpoint === 'discovery').count()).toBe(1))
+    await waitFor(() => expect(prompt.textContent).toContain('Finding tournaments…'))
+  })
+
+  it('with downloads paused and no finished discovery, Start stays disabled and says why', async () => {
+    await metaDb.syncState.put({ id: 'queue', paused: true, updatedAt: NOW.getTime() })
+    renderOverview()
+    const prompt = await screen.findByRole('region', { name: 'Download the default meta?' })
+    await waitFor(() => expect(prompt.textContent).toContain('Downloads are paused'))
+    expect(within(prompt).getByRole('button', { name: 'Start' }).hasAttribute('disabled')).toBe(true)
+    expect(await metaDb.syncJobs.count()).toBe(0)
   })
 
   it('declining the first download keeps asking nothing and downloads nothing', async () => {
