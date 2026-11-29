@@ -1,8 +1,10 @@
 import { v4 as uuidv4 } from 'uuid'
 import { db } from '../db/database'
+import { deletePlan } from '../db/testingPlanRepo'
 import { contextFromGame } from './series'
 import type {
   BrickLevel, Deck, DeckCard, DeckVersion, MatchLog, MatchResult, SeriesEnd, SeriesRow, Session, SetupQuality,
+  TestingPlan,
 } from '../types'
 
 /**
@@ -71,6 +73,8 @@ interface SampleMatch {
   avoidableLoss?: boolean
   /** How the match ended; decided unless stated. */
   end?: SeriesEnd
+  /** Logged into the sample testing plan. */
+  inPlan?: boolean
 }
 
 const g = (
@@ -92,18 +96,19 @@ const LEAGUE_MATCHES: SampleMatch[] = [
 
 const ONLINE_MATCHES: SampleMatch[] = [
   { opponentDeck: 'Lost Zone Box', opponentArchetypeId: 'lost-zone-box', version: 'v1.1.0', round: 1, games: [g('win', 'first', 4, 'none')] },
-  { opponentDeck: 'Charizard ex', opponentArchetypeId: 'charizard-ex', version: 'v1.1.0', round: 2, games: [g('win', 'first', 5, 'none')] },
-  { opponentDeck: 'Charizard ex', opponentArchetypeId: 'charizard-ex', version: 'v1.1.0', round: 3, games: [g('loss', 'second', 1, 'heavy')], primaryCause: 'setup_brick', avoidableLoss: false },
-  { opponentDeck: 'Miraidon ex', opponentArchetypeId: 'miraidon-ex', version: 'v1.1.0', round: 4, games: [g('loss', 'second', 3, 'mild')], primaryCause: 'outpaced', avoidableLoss: false },
+  { opponentDeck: 'Charizard ex', opponentArchetypeId: 'charizard-ex', version: 'v1.1.0', round: 2, inPlan: true, games: [g('win', 'first', 5, 'none')] },
+  { opponentDeck: 'Charizard ex', opponentArchetypeId: 'charizard-ex', version: 'v1.1.0', round: 3, inPlan: true, games: [g('loss', 'second', 1, 'heavy')], primaryCause: 'setup_brick', avoidableLoss: false },
+  { opponentDeck: 'Miraidon ex', opponentArchetypeId: 'miraidon-ex', version: 'v1.1.0', round: 4, inPlan: true, games: [g('loss', 'second', 3, 'mild')], primaryCause: 'outpaced', avoidableLoss: false },
   { opponentDeck: 'Dragapult ex', opponentArchetypeId: 'dragapult-ex', version: 'v1.1.0', round: 5, games: [g('win', 'first', 4, 'none')] },
   { opponentDeck: 'Raging Bolt ex', opponentArchetypeId: 'raging-bolt-ex', version: 'v1.1.0', round: 6, games: [g('win', 'second', 4, 'mild')] },
-  { opponentDeck: 'Gholdengo ex', opponentArchetypeId: 'gholdengo-ex', version: 'v1.1.0', round: 7, games: [g('loss', 'first', 4, 'none')], primaryCause: 'misplay', avoidableLoss: true },
+  { opponentDeck: 'Gholdengo ex', opponentArchetypeId: 'gholdengo-ex', version: 'v1.1.0', round: 7, inPlan: true, games: [g('loss', 'first', 4, 'none')], primaryCause: 'misplay', avoidableLoss: true },
 ]
 
 export interface SampleDataCounts {
   decks: number
   versions: number
   sessions: number
+  plans: number
   matches: number
   games: number
 }
@@ -182,6 +187,30 @@ export async function loadSampleData(now = new Date()): Promise<SampleDataCounts
     createdAt: iso(3, 0),
   }
 
+  // Plan targets are Charizard and Gholdengo; the plan also holds one Miraidon match, which is off-plan.
+  const plan: TestingPlan = {
+    id: sampleId(),
+    name: 'Second Boss test (sample)',
+    deckId,
+    deckVersionId: v2Id,
+    deckName: deck.name,
+    versionLabel: 'v1.1.0',
+    baselineVersionId: v1Id,
+    baselineVersionLabel: 'v1.0.0',
+    hypothesis: 'A second Boss plus Counter Catcher fixes the prize trade against Charizard and Gholdengo',
+    format: 'bo1',
+    targets: [
+      { archetypeId: 'charizard-ex', archetypeName: 'Charizard ex', targetMatches: 4 },
+      { archetypeId: 'gholdengo-ex', archetypeName: 'Gholdengo ex', targetMatches: 2, targetWinRate: 50 },
+    ],
+    skillObjectives: [],
+    origin: { kind: 'manual' },
+    revisions: [],
+    status: 'active',
+    createdAt: iso(3, 0),
+    updatedAt: iso(3, 0),
+  }
+
   const rows: MatchLog[] = []
   const seriesRows: SeriesRow[] = []
   const build = (session: Session, list: SampleMatch[], daysAgo: number) => {
@@ -226,6 +255,7 @@ export async function loadSampleData(now = new Date()): Promise<SampleDataCounts
         bestOf: session.bestOf,
         verification: 'verified',
         end: m.end ?? 'decided',
+        ...(m.inPlan ? { testingPlanId: plan.id } : {}),
         context: contextFromGame(lead),
         createdAt: lead.createdAt,
         updatedAt: lead.createdAt,
@@ -239,7 +269,8 @@ export async function loadSampleData(now = new Date()): Promise<SampleDataCounts
   await db.decks.put(deck)
   await db.deckVersions.bulkPut(versions)
   await db.sessions.bulkPut([leagueSession, onlineSession])
-  await db.transaction('rw', db.matchLogs, db.series, async () => {
+  await db.transaction('rw', db.matchLogs, db.series, db.testingPlans, async () => {
+    await db.testingPlans.put(plan)
     await db.matchLogs.bulkPut(rows)
     await db.series.bulkPut(seriesRows)
   })
@@ -248,6 +279,7 @@ export async function loadSampleData(now = new Date()): Promise<SampleDataCounts
     decks: 1,
     versions: versions.length,
     sessions: 2,
+    plans: 1,
     matches: LEAGUE_MATCHES.length + ONLINE_MATCHES.length,
     games: rows.length,
   }
@@ -255,6 +287,10 @@ export async function loadSampleData(now = new Date()): Promise<SampleDataCounts
 
 /** Removes only what loadSampleData created, leaving real data untouched. */
 export async function removeSampleData(): Promise<SampleDataCounts> {
+  // Through the repository, so a real match that joined a sample plan is released, not deleted.
+  const plans = await db.testingPlans.filter(p => isSampleId(p.id)).toArray()
+  for (const plan of plans) await deletePlan(plan.id)
+
   const [matches, seriesRows, sessions, versions, decks] = await Promise.all([
     db.matchLogs.filter(m => isSampleId(m.id)).toArray(),
     db.series.filter(r => isSampleId(r.id)).toArray(),
@@ -273,6 +309,7 @@ export async function removeSampleData(): Promise<SampleDataCounts> {
     decks: decks.length,
     versions: versions.length,
     sessions: sessions.length,
+    plans: plans.length,
     matches: new Set(matches.map(m => m.seriesId)).size,
     games: matches.length,
   }

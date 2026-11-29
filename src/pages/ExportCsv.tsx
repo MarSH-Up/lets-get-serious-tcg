@@ -63,9 +63,10 @@ export default function ExportCsv() {
   }
 
   async function handleExportBundle() {
-    const [matches, seriesRows, sessionRows, decks, versions, archetypes] = await Promise.all([
+    const [matches, seriesRows, testingPlans, sessionRows, decks, versions, archetypes] = await Promise.all([
       db.matchLogs.orderBy('createdAt').toArray(),
       db.series.toArray(),
+      db.testingPlans.orderBy('createdAt').toArray(),
       db.sessions.orderBy('createdAt').toArray(),
       db.decks.orderBy('createdAt').toArray(),
       db.deckVersions.orderBy('createdAt').toArray(),
@@ -74,7 +75,7 @@ export default function ExportCsv() {
     if (matches.length === 0 && decks.length === 0) { toast.error('Nothing to export yet'); return }
 
     const bundle = buildExportBundle({
-      matches, seriesRows, sessions: sessionRows, decks, versions, archetypes,
+      matches, seriesRows, testingPlans, sessions: sessionRows, decks, versions, archetypes,
       exportedAt: new Date().toISOString(),
       includeGameLogs: includeLogs,
     })
@@ -86,9 +87,14 @@ export default function ExportCsv() {
     setRestoring(true)
     try {
       const payload = parseExportBundle(await file.text())
-      const { added, merged } = await restoreBundle(payload)
+      const { added, merged, danglingPlanRefs } = await restoreBundle(payload)
       setTotalCount(await db.matchLogs.count())
       toast.success(`Restored ${added} new and ${merged} existing records`)
+      if (danglingPlanRefs.length > 0) {
+        toast.warning(
+          `${danglingPlanRefs.length} ${danglingPlanRefs.length === 1 ? 'match points' : 'matches point'} to a testing plan that is not on this device. They were kept as they are.`,
+        )
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not read that file')
     } finally {
@@ -108,7 +114,7 @@ export default function ExportCsv() {
         <div className="rounded-lg border p-4 flex flex-col gap-2" style={{ borderColor: 'rgba(20,18,14,0.16)' }}>
           <p className="font-semibold">Full export (JSON)</p>
           <p className="text-sm text-muted-foreground">
-            Matches grouped by series, decklists with roles and version diffs, sessions and archetypes — plus a codebook
+            Matches grouped by series, decklists with roles and version diffs, testing plans, sessions and archetypes — plus a codebook
             defining every field and its caveats. This is the file to hand to an analysis agent, and your only complete backup.
           </p>
           <label className="flex items-center gap-2 text-sm text-muted-foreground mt-1">

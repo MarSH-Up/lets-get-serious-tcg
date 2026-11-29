@@ -1,10 +1,11 @@
-import type { Archetype, Deck, DeckCard, DeckVersion, MatchLog, MatchResult, SeriesEnd, SeriesRow, Session } from '../types'
+import { z } from 'zod'
+import type { Archetype, Deck, DeckCard, DeckVersion, MatchLog, MatchResult, SeriesEnd, SeriesRow, Session, TestingPlan } from '../types'
 import { matchRecord, matchWinRate } from '../stats/matchStats'
 import { groupIntoSeries } from './series'
 import type { SeriesStatus } from './series'
 
 export const BUNDLE_FORMAT = 'lets-get-serious-export'
-export const BUNDLE_VERSION = 2
+export const BUNDLE_VERSION = 3
 
 export interface CardDelta {
   name: string
@@ -92,6 +93,12 @@ export const CODEBOOK = {
     hypothesis: 'What a deck version set out to test.',
     hypothesisVerdict: 'confirmed | rejected | inconclusive — recorded by the player once the version was superseded.',
     diffFromPrevious: 'Cards added, removed or changed relative to the previous version of the same deck.',
+    testingPlans:
+      'Testing plans: a hypothesis for one deck version, a format (bo1 | bo3 | mixed) and per-archetype match targets (targetMatches, optional targetWinRate). Plans store no counters or progress: progress and results are derived from the matches that carry their testingPlanId. status is active | completed | archived; verdict (confirmed | rejected | inconclusive) is always set by the player and is independent of the version hypothesisVerdict. revisions lists earlier hypothesis, target and format values.',
+    testingPlanId:
+      'Id of the testing plan this match belongs to; absent means it is in no plan. Membership is explicit: matches are never assigned to a plan automatically. A matching plan may be missing from testingPlans if it was deleted.',
+    addedToPlanAt:
+      'On a series row: when the match was explicitly added to its plan. A value later than the match date marks a match added retroactively, after it was played.',
   },
 } as const
 
@@ -103,6 +110,7 @@ export interface ExportBundle {
   summary: Record<string, unknown>
   /** Series-level records. Matches logged before these existed have no row. */
   seriesRows: SeriesRow[]
+  testingPlans: TestingPlan[]
   archetypes: Archetype[]
   decks: (Deck & { versions: (DeckVersion & { cardCount: number; diffFromPrevious?: VersionDiff })[] })[]
   sessions: Session[]
@@ -119,6 +127,7 @@ export interface ExportBundle {
     end?: SeriesEnd
     status: SeriesStatus
     resultOverride?: MatchResult
+    testingPlanId?: string
     /** True when the recorded end disagrees with the games; excluded from statistics. */
     inconsistent?: true
     /** Empty for a series recorded with no games (an intentional draw, say). */
@@ -129,6 +138,7 @@ export interface ExportBundle {
 export interface BundleInput {
   matches: MatchLog[]
   seriesRows?: SeriesRow[]
+  testingPlans?: TestingPlan[]
   sessions: Session[]
   decks: Deck[]
   versions: DeckVersion[]
@@ -138,7 +148,7 @@ export interface BundleInput {
 }
 
 export function buildExportBundle(input: BundleInput): ExportBundle {
-  const { matches, seriesRows = [], sessions, decks, versions, archetypes, exportedAt, includeGameLogs = true } = input
+  const { matches, seriesRows = [], testingPlans = [], sessions, decks, versions, archetypes, exportedAt, includeGameLogs = true } = input
 
   const series = groupIntoSeries(matches, seriesRows)
   const record = matchRecord(series)
@@ -175,6 +185,7 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
       games: matches.length,
       sessions: sessions.length,
       decks: decks.length,
+      testingPlans: testingPlans.length,
       notFinalizedMatches: record.notFinalized,
       inconsistentMatches: record.inconsistent,
       legacyAssumedMatches: record.legacyAssumed,
@@ -188,6 +199,7 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
       importedFromGameLogs: matches.filter(m => m.gameLog).length,
     },
     seriesRows,
+    testingPlans,
     archetypes,
     decks: decksWithVersions,
     sessions,
@@ -204,6 +216,7 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
       end: s.end,
       status: s.status,
       resultOverride: s.row?.resultOverride,
+      testingPlanId: s.row?.testingPlanId,
       inconsistent: s.suspicious.includes('row_games_mismatch') || undefined,
       games: s.games.map(g => (includeGameLogs ? g : { ...g, gameLog: undefined })),
     })),
@@ -213,6 +226,7 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
 export interface RestorePayload {
   matches: MatchLog[]
   series: SeriesRow[]
+  testingPlans: TestingPlan[]
   sessions: Session[]
   decks: Deck[]
   versions: DeckVersion[]
@@ -230,6 +244,39 @@ function isSeriesRow(value: unknown): value is SeriesRow {
     isObject(row.context) &&
     (row.verification === 'verified' || row.verification === 'legacy_assumed')
   )
+}
+
+const MALFORMED_PLANS = 'This backup has malformed testing plans and was not restored'
+
+const PlanTargetShape = z.looseObject({
+  archetypeId: z.string(),
+  archetypeName: z.string(),
+  targetMatches: z.number().int().min(1),
+  targetWinRate: z.number().optional(),
+})
+
+// Validation only: the original rows are returned, so fields a newer app added survive.
+const PlanShape = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  deckId: z.string(),
+  deckVersionId: z.string(),
+  deckName: z.string(),
+  versionLabel: z.string(),
+  hypothesis: z.string(),
+  format: z.enum(['bo1', 'bo3', 'mixed']),
+  status: z.enum(['active', 'completed', 'archived']),
+  targets: z.array(PlanTargetShape),
+  revisions: z.array(z.unknown()).optional(),
+  verdict: z.enum(['confirmed', 'rejected', 'inconclusive']).optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+
+function parseTestingPlans(value: unknown): TestingPlan[] {
+  if (value === undefined) return []
+  if (!z.array(PlanShape).safeParse(value).success) throw new Error(MALFORMED_PLANS)
+  return value as TestingPlan[]
 }
 
 function parseSeriesRows(value: unknown): SeriesRow[] {
@@ -279,6 +326,7 @@ export function parseExportBundle(text: string): RestorePayload {
   return {
     matches: bundle.matches.flatMap(m => m.games ?? []),
     series: parseSeriesRows(bundle.seriesRows),
+    testingPlans: parseTestingPlans(bundle.testingPlans),
     sessions: bundle.sessions ?? [],
     decks,
     versions,

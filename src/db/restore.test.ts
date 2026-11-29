@@ -5,12 +5,12 @@ import { restoreBundle } from './restore'
 import { buildExportBundle, parseExportBundle } from '../utils/exportBundle'
 import type { RestorePayload } from '../utils/exportBundle'
 import bundleV1 from '../utils/__fixtures__/bundle-v1.json'
-import type { MatchLog, SeriesRow } from '../types'
+import type { MatchLog, SeriesRow, TestingPlan } from '../types'
 
 async function clearAll() {
   await Promise.all([
     db.matchLogs.clear(), db.series.clear(), db.sessions.clear(),
-    db.decks.clear(), db.deckVersions.clear(), db.archetypes.clear(),
+    db.decks.clear(), db.deckVersions.clear(), db.archetypes.clear(), db.testingPlans.clear(),
   ])
 }
 
@@ -34,7 +34,37 @@ function seriesRow(overrides: Partial<SeriesRow> = {}): SeriesRow {
   }
 }
 
-const emptyPayload: RestorePayload = { matches: [], series: [], sessions: [], decks: [], versions: [], archetypes: [] }
+const emptyPayload: RestorePayload = {
+  matches: [], series: [], testingPlans: [], sessions: [], decks: [], versions: [], archetypes: [],
+}
+
+function plan(overrides: Partial<TestingPlan> = {}): TestingPlan {
+  return {
+    id: 'sample-plan-1',
+    name: 'Second Boss test',
+    deckId: 'sample-deck-1',
+    deckVersionId: 'sample-version-1',
+    deckName: 'Gardevoir ex (sample)',
+    versionLabel: 'v1.0.0',
+    hypothesis: 'A second Boss fixes the prize trade',
+    format: 'mixed',
+    targets: [{ archetypeId: 'charizard-ex', archetypeName: 'Charizard ex', targetMatches: 4 }],
+    skillObjectives: [],
+    origin: { kind: 'manual' },
+    revisions: [],
+    status: 'active',
+    createdAt: '2026-08-18T09:00:00.000Z',
+    updatedAt: '2026-08-18T09:00:00.000Z',
+    ...overrides,
+  }
+}
+
+function bundleOf({ seriesRows = [], testingPlans = [] }: { seriesRows?: SeriesRow[]; testingPlans?: TestingPlan[] }) {
+  return buildExportBundle({
+    matches: [], seriesRows, testingPlans, sessions: [], decks: [], versions: [], archetypes: [],
+    exportedAt: '2026-08-24T12:00:00.000Z',
+  })
+}
 
 describe('restoreBundle', () => {
   beforeEach(clearAll)
@@ -43,7 +73,7 @@ describe('restoreBundle', () => {
     const payload = parseExportBundle(JSON.stringify(bundleV1))
     const result = await restoreBundle(payload)
 
-    expect(result).toEqual({ added: 3 + 1 + 1 + 2 + 1, merged: 0 })
+    expect(result).toEqual({ added: 3 + 1 + 1 + 2 + 1, merged: 0, danglingPlanRefs: [] })
     expect(await db.matchLogs.count()).toBe(3)
     expect(await db.decks.count()).toBe(1)
     expect(await db.deckVersions.count()).toBe(2)
@@ -186,5 +216,89 @@ describe('restoreBundle', () => {
     expect(row?.note).toBe('local note')
     expect(row?.testingPlanId).toBe('plan-1')
     expect(row?.end).toBe('decided')
+  })
+
+  it('v1 and v2 bundles still restore', async () => {
+    const v2 = bundleOf({ seriesRows: [seriesRow()] })
+    const asV2: Record<string, unknown> = { ...v2, version: 2 }
+    delete asV2.testingPlans
+
+    const fromV2 = await restoreBundle(parseExportBundle(JSON.stringify(asV2)))
+    expect(fromV2.danglingPlanRefs).toEqual([])
+    expect(await db.series.count()).toBe(1)
+    expect(await db.testingPlans.count()).toBe(0)
+
+    await clearAll()
+    const fromV1 = await restoreBundle(parseExportBundle(JSON.stringify(bundleV1)))
+    expect(fromV1.added).toBeGreaterThan(0)
+    expect(await db.testingPlans.count()).toBe(0)
+  })
+
+  describe('testing plans', () => {
+    it('bundle v3 round trip includes plans', async () => {
+      await db.testingPlans.put(plan({ verdict: 'confirmed', verdictNotes: 'held up', status: 'completed', completedAt: '2026-08-20T00:00:00.000Z' }))
+      await db.series.put(seriesRow({ testingPlanId: 'sample-plan-1', addedToPlanAt: '2026-08-19T10:00:00.000Z' }))
+      const before = { plans: await db.testingPlans.toArray(), series: await db.series.toArray() }
+
+      const bundle = bundleOf({ seriesRows: before.series, testingPlans: before.plans })
+      await clearAll()
+      const result = await restoreBundle(parseExportBundle(JSON.stringify(bundle)))
+
+      expect(await db.testingPlans.toArray()).toEqual(before.plans)
+      expect(await db.series.toArray()).toEqual(before.series)
+      expect(result.danglingPlanRefs).toEqual([])
+    })
+
+    it('merges plans by id: backup fields win, fields it lacks are kept, nothing is deleted', async () => {
+      await db.testingPlans.bulkPut([
+        plan({ notes: 'local notes', verdict: 'inconclusive', hypothesis: 'local hypothesis' }),
+        plan({ id: 'local-only', name: 'Only here' }),
+      ])
+      const result = await restoreBundle({ ...emptyPayload, testingPlans: [plan({ hypothesis: 'backup hypothesis' })] })
+
+      const merged = await db.testingPlans.get('sample-plan-1')
+      expect(merged?.hypothesis).toBe('backup hypothesis')
+      expect(merged?.notes).toBe('local notes')
+      expect(merged?.verdict).toBe('inconclusive')
+      expect(await db.testingPlans.get('local-only')).toBeDefined()
+      expect(result).toMatchObject({ added: 0, merged: 1 })
+    })
+
+    it('lets a backup status replace the local completion date', async () => {
+      await db.testingPlans.put(plan({ status: 'completed', completedAt: '2026-08-20T00:00:00.000Z' }))
+      await restoreBundle({ ...emptyPayload, testingPlans: [plan({ status: 'active' })] })
+
+      const row = await db.testingPlans.get('sample-plan-1')
+      expect(row?.status).toBe('active')
+      expect(row).not.toHaveProperty('completedAt')
+    })
+
+    it('restoring the same plans twice changes nothing', async () => {
+      const payload = { ...emptyPayload, testingPlans: [plan()] }
+      await restoreBundle(payload)
+      const first = await db.testingPlans.toArray()
+      const result = await restoreBundle(payload)
+
+      expect(await db.testingPlans.toArray()).toEqual(first)
+      expect(result).toMatchObject({ added: 0, merged: 1 })
+    })
+
+    it('keeps a series whose plan is missing and reports it', async () => {
+      await db.testingPlans.put(plan())
+      const dangling = seriesRow({ id: 'sample-series-dangling', testingPlanId: 'deleted-elsewhere' })
+      const linked = seriesRow({ testingPlanId: 'sample-plan-1' })
+
+      const result = await restoreBundle({ ...emptyPayload, series: [linked, dangling] })
+
+      expect(result.danglingPlanRefs).toEqual(['sample-series-dangling'])
+      expect((await db.series.get('sample-series-dangling'))?.testingPlanId).toBe('deleted-elsewhere')
+    })
+
+    it('writes nothing when the backup has malformed plans', async () => {
+      const bad = JSON.stringify({ ...bundleOf({ seriesRows: [seriesRow()] }), testingPlans: [{ id: 'x' }] })
+      expect(() => parseExportBundle(bad)).toThrow('malformed testing plans')
+      expect(await db.series.count()).toBe(0)
+      expect(await db.testingPlans.count()).toBe(0)
+    })
   })
 })

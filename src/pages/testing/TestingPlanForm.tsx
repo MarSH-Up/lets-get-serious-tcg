@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { toast } from 'sonner'
 import { v4 as uuidv4 } from 'uuid'
-import { Plus, Trash2 } from 'lucide-react'
+import { Download, Plus, Trash2 } from 'lucide-react'
 import { BentoGrid, BentoTile } from '@/components/bento'
 import { OpponentDeckField } from '@/components/OpponentDeckField'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,7 @@ import {
   PlanLockedError, PlanValidationError, createPlan, deletePlan, duplicatePlan, restorePlan, setPlanStatus,
   updatePlan, validatePlanInput, type PlanInput, type PlanPatch,
 } from '@/db/testingPlanRepo'
+import { exportPlanTemplate } from '@/utils/planJson'
 import { cn } from '@/lib/utils'
 import type { DeckVersion, PlanFormat, PlanRevision, PlanStatus, PlanTarget, TestingPlan } from '@/types'
 
@@ -80,6 +81,18 @@ function describeRevision(r: PlanRevision): string {
     return `Format was: ${FORMATS.find(f => f.value === r.previous)?.label ?? String(r.previous)}`
   }
   return `Hypothesis was: ${String(r.previous)}`
+}
+
+/** Hands the template to the browser as a file; works with a tap on mobile. */
+function downloadTemplate(plan: TestingPlan): void {
+  const blob = new Blob([JSON.stringify(exportPlanTemplate(plan), null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  const slug = plan.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  a.download = `testing-plan-${slug || 'template'}.json`
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
 function formatDate(iso: string): string {
@@ -464,6 +477,18 @@ function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
                       </Button>
                     ))}
                   </div>
+                </div>
+              </BentoTile>
+
+              <BentoTile size="2x1" title="Template">
+                <div className="mt-2 flex flex-col gap-3">
+                  <p className="text-sm text-muted-foreground">
+                    A file with the hypothesis, format and targets, to share or import elsewhere. It has no results or ids.
+                  </p>
+                  <Button type="button" variant="outline" className="h-11" onClick={() => downloadTemplate(plan)}>
+                    <Download aria-hidden />
+                    Export template
+                  </Button>
                 </div>
               </BentoTile>
 

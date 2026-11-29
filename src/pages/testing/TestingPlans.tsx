@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { FlaskConical, Plus } from 'lucide-react'
+import { FlaskConical, Plus, Upload } from 'lucide-react'
 import { BentoGrid, BentoTile } from '@/components/bento'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
+import { PlanImportDialog } from '@/components/testing/PlanImportDialog'
 import { SegmentedResultBar } from '@/components/testing/SegmentedResultBar'
 import { useArchetypes } from '@/hooks/useArchetypes'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
@@ -185,19 +187,31 @@ export default function TestingPlans() {
   const { plans, loading } = useTestingPlans()
   const { getArchetype } = useArchetypes()
   const heroId = plans.find(p => p.status === 'active')?.id
+  const [importOpen, setImportOpen] = useState(false)
 
   return (
     <div className={cn('min-h-svh bg-background', desktop ? 'mx-auto max-w-6xl px-8 py-6' : 'px-4 pb-6')}>
-      <header className={cn('flex items-center justify-between gap-3', desktop ? 'pb-5' : 'pt-2.5 pb-3')}>
+      <header className={cn('flex flex-wrap items-center justify-between gap-3', desktop ? 'pb-5' : 'pt-2.5 pb-3')}>
         <h1 className="text-xl font-semibold tracking-tight">Testing Lab</h1>
-        <Link
-          to="/testing/new"
-          className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground no-underline"
-        >
-          <Plus aria-hidden className="size-4" />
-          New plan
-        </Link>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="inline-flex h-11 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-sm font-medium"
+          >
+            <Upload aria-hidden className="size-4" />
+            Import template
+          </button>
+          <Link
+            to="/testing/new"
+            className="inline-flex h-11 items-center gap-1.5 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground no-underline"
+          >
+            <Plus aria-hidden className="size-4" />
+            New plan
+          </Link>
+        </div>
       </header>
+      <PlanImportDialog open={importOpen} onOpenChange={setImportOpen} />
 
       {loading ? (
         <p className="py-8 text-center text-sm text-muted-foreground" aria-label="Loading plans">Loading...</p>
