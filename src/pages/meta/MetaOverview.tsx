@@ -10,7 +10,7 @@ import { FilterSheet } from '@/components/meta/FilterSheet'
 import { MetaSheet } from '@/components/meta/MetaSheet'
 import { OfficialImportDialog } from '@/components/meta/OfficialImportDialog'
 import { PeriodsSheet } from '@/components/meta/PeriodsSheet'
-import { basedOn, clockTime, filterSummary, plural } from '@/components/meta/format'
+import { basedOn, clockTime, countdown, filterSummary, plural } from '@/components/meta/format'
 import { Button } from '@/components/ui/button'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useMetaFilters } from '@/meta/filters'
@@ -27,9 +27,11 @@ import {
   utcToday,
   type FilteredMeta,
 } from '@/meta/hooks'
+import { MIN_REQUEST_SPACING_MS } from '@/meta/limits'
 import { useCompetitivePeriods } from '@/meta/periods'
 import { etaMs, formatEta } from '@/meta/sync/budget'
 import { jobId, type JobSpec } from '@/meta/sync/jobs'
+import { holds } from '@/meta/sync/planner'
 import {
   getAutoConsent,
   requestDownload,
@@ -79,6 +81,28 @@ function coverageLine(meta: FilteredMeta): string {
   const withData = meta.share.tournamentsWithData
   const pending = total - withData
   return `${basedOn(withData, total)}${pending > 0 ? ` · ${pending} pending` : ''}`
+}
+
+/** Downloaded endpoints of the matching Limitless Play tournaments; null when nothing is missing. */
+function progressLine(meta: FilteredMeta): string | null {
+  const ts = [...meta.deduped, ...meta.result.awaitingDetails].filter(t => t.provider === 'limitless-play')
+  const counts = (['standings', 'details', 'pairings'] as const).map(e => ts.filter(t => holds(t, e)).length)
+  if (counts.every(n => n === ts.length)) return null
+  const [standings, details, pairings] = counts
+  return `Standings ${standings} of ${ts.length} · details ${details} of ${ts.length} · pairings ${pairings} of ${ts.length}`
+}
+
+/**
+ * While downloads run but the request budget (or a rate-limit pause) holds the next request back, a live
+ * countdown: a spent window otherwise looks frozen for minutes.
+ */
+function RequestLimitWait({ status }: { status: MetaSyncStatus | undefined }) {
+  const running = status?.running ?? false
+  const now = useNow(1000, running)
+  if (!status || !running) return null
+  const left = status.budget.nextFreeAt - now
+  if (left <= MIN_REQUEST_SPACING_MS) return null
+  return <span className="text-xs text-muted-foreground tabular-nums">{`Waiting for the request limit · resumes in ${countdown(left)}`}</span>
 }
 
 function isProvisional(meta: FilteredMeta): boolean {
@@ -254,9 +278,12 @@ export function MetaOverview(): JSX.Element {
       )}
     </>
   )
+  const progress = progressLine(meta)
   const coverageBody = (
     <>
       <span className="text-sm">{coverageLine(meta)}</span>
+      {progress && <span className="text-xs tabular-nums">{progress}</span>}
+      <RequestLimitWait status={status} />
       {isProvisional(meta) && <span className="text-xs text-muted-foreground">Provisional</span>}
     </>
   )

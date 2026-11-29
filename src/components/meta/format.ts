@@ -83,3 +83,9 @@ export function failureReason(lastError: string | null): string {
   if (status) return `Limitless Play answered with an error (status ${status}).`
   return 'The download failed for an unexpected reason.'
 }
+
+/** A countdown as m:ss, rounded up to the next whole second. */
+export function countdown(ms: number): string {
+  const seconds = Math.max(0, Math.ceil(ms / 1000))
+  return `${Math.floor(seconds / 60)}:${pad(seconds % 60)}`
+}

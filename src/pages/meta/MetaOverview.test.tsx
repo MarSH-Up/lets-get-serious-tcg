@@ -96,6 +96,26 @@ async function downloadDetailsNow([S1, S2]: MetaTournament[]) {
   await waitFor(() => expect(screen.getByTestId('search').textContent).toBe(''))
 }
 
+/** A spent request budget: 40 requests in the last minute, so the next one is free in 4:00. */
+async function spentBudget() {
+  const requests = Array.from({ length: 40 }, (_, i) => NOW.getTime() - 60_000 + i * 1000)
+  await metaDb.rateBudget.put({ id: 'limitless-play', requests, pausedUntil: null, lastSuccessAt: null, last429At: null })
+}
+
+async function downloadInProgress() {
+  localStorage.setItem(AUTO_SYNC_KEY, 'true')
+  const S2 = standingsOnly(1)
+  await metaDb.tournaments.bulkPut([A, S2])
+  await metaDb.standings.bulkPut([...tenStandings(A), ...tenStandings(S2)])
+  await metaDb.syncJobs.put(queuedDetails(S2))
+  await metaDb.discoveryRuns.put(finishedRun())
+  await spentBudget()
+  renderOverview()
+  const tile = await screen.findByRole('button', { name: 'Coverage' })
+  await waitFor(() => expect(tile.textContent).toContain('Standings 2 of 2 · details 1 of 2 · pairings 1 of 2'))
+  await waitFor(() => expect(tile.textContent).toContain('Waiting for the request limit · resumes in 4:00'))
+}
+
 let desktop = false
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
@@ -447,6 +467,10 @@ describe('Meta overview on a phone', () => {
     await waitFor(() => expect(screen.getByTestId('search').textContent).toBe(''))
   })
 
+  it('a running download shows progress per endpoint and the request-limit wait on the Coverage tile', async () => {
+    await downloadInProgress()
+  })
+
   it('rate-limit pause is shown with its resume time', async () => {
     localStorage.setItem(AUTO_SYNC_KEY, 'true')
     const until = NOW.getTime() + 4 * 60_000
@@ -467,6 +491,10 @@ describe('Meta overview on a phone', () => {
 })
 
 describe('Meta overview on desktop', () => {
+  it('desktop: the Coverage tile shows download progress and the request-limit wait', async () => {
+    desktop = true
+    await downloadInProgress()
+  })
   it('desktop: official without imports offers the import and the Limitless Play data', async () => {
     desktop = true
     localStorage.setItem(AUTO_SYNC_KEY, 'true')
