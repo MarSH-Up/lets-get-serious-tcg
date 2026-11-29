@@ -1,5 +1,6 @@
 import React from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { FlaskConical } from 'lucide-react'
 import { LGSWordmark } from './LGSWordmark'
 import { APP_VERSION } from '../constants/version'
 import { useActiveSession } from '../store/useActiveSession'
@@ -88,6 +89,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'History', to: '/history', activeFor: ['/history', '/history/'], icon: <IconList /> },
   { label: 'Decks', to: '/decks', activeFor: ['/decks', '/deck-view'], icon: <IconLayers /> },
   { label: 'Stats', to: '/stats', activeFor: ['/stats'], icon: <IconChart /> },
+  { label: 'Testing Lab', to: '/testing', activeFor: ['/testing'], icon: <FlaskConical size={16} strokeWidth={2} /> },
   { label: 'Sessions', to: '/sessions', activeFor: ['/sessions', '/create-session'], icon: <IconCal /> },
   { label: 'Export', to: '/export', activeFor: ['/export'], icon: <IconDownload /> },
 ]

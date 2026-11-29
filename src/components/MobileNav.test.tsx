@@ -29,6 +29,7 @@ function renderNav(path = '/') {
 const MORE_DESTINATIONS: Array<[string, string]> = [
   ['Decks', '/decks'],
   ['Sessions', '/sessions'],
+  ['Testing Lab', '/testing'],
   ['Export & backup', '/export'],
   ['Import game log', '/import-log'],
   ['Settings', '/settings'],
@@ -129,7 +130,7 @@ describe('More sheet as a bento grid', () => {
       expect(tile.getAttribute('data-size')).toBe('1x1')
       expect(tile.querySelector('[aria-hidden] svg')).toBeTruthy()
     }
-    expect(within(sheet).getAllByRole('link')).toHaveLength(6)
+    expect(within(sheet).getAllByRole('link')).toHaveLength(7)
   })
 
   it('marks the tile for the current screen', () => {
