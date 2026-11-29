@@ -322,12 +322,25 @@ describe('Meta overview on a phone', () => {
     await screen.findByRole('heading', { name: 'Source not configured' })
     const tile = tileOf('Source not configured')
     expect(tile.getAttribute('data-size')).toBe('2x2')
-    expect(tile.textContent).toContain('Limitless Labs has no public API. Import an official dataset.')
+    expect(tile.textContent).toContain('Official events are not downloaded automatically. Import a dataset to see them.')
     expect(screen.queryByRole('heading', { name: 'Top archetypes' })).toBeNull()
     expect(screen.queryByText(/Based on/)).toBeNull()
 
     fireEvent.click(within(tile).getByRole('button', { name: 'Import official dataset' }))
     expect(await screen.findByRole('dialog', { name: 'Import official results' })).toBeTruthy()
+  })
+
+  it('official without imports switches to the Limitless Play data in one tap', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await seedTwo()
+    renderOverview('/meta?src=official')
+    await screen.findByRole('heading', { name: 'Source not configured' })
+    const show = within(tileOf('Source not configured')).getByRole('button', { name: 'Show Limitless Play data' })
+    expect(show.className).toMatch(/min-h-1[01]/)
+    fireEvent.click(show)
+    await waitFor(() => expect(screen.getByTestId('search').textContent).not.toContain('src=official'))
+    expect(await screen.findByRole('heading', { name: 'Top archetypes' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Source not configured' })).toBeNull()
   })
 
   it('filter sheet writes URL params', async () => {
@@ -454,6 +467,17 @@ describe('Meta overview on a phone', () => {
 })
 
 describe('Meta overview on desktop', () => {
+  it('desktop: official without imports offers the import and the Limitless Play data', async () => {
+    desktop = true
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await seedTwo()
+    renderOverview('/meta?src=official')
+    await screen.findByRole('heading', { name: 'Source not configured' })
+    const tile = tileOf('Source not configured')
+    expect(within(tile).getByRole('button', { name: 'Import official dataset' })).toBeTruthy()
+    fireEvent.click(within(tile).getByRole('button', { name: 'Show Limitless Play data' }))
+    expect(await screen.findByRole('heading', { name: 'Top archetypes' })).toBeTruthy()
+  })
   it('desktop: filters waiting on details explain the empty result and download the details now', async () => {
     desktop = true
     const ts = await awaitingDetailsCase()

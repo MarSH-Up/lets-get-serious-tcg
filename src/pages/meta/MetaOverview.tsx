@@ -222,11 +222,19 @@ export function MetaOverview(): JSX.Element {
   )
   const notConfigured = (
     <>
-      <p className="text-sm">Limitless Labs has no public API. Import an official dataset.</p>
-      <p className="mt-1 text-xs text-muted-foreground">Official events are a separate category: no data here does not mean there were no official events.</p>
-      <Button className="mt-auto min-h-11 self-start" onClick={() => setSheet('import')}>
-        Import official dataset
-      </Button>
+      <p className="text-sm">Official events are not downloaded automatically. Import a dataset to see them.</p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Limitless Labs has no public API, and official events are a separate category: no data here does not mean there
+        were no official events. The Limitless Play data downloaded so far is one tap away.
+      </p>
+      <div className="mt-auto flex flex-wrap gap-2 pt-3">
+        <Button className="min-h-11" onClick={() => setSheet('import')}>
+          Import official dataset
+        </Button>
+        <Button variant="outline" className="min-h-11" onClick={() => setFilters({ source: 'play' })}>
+          Show Limitless Play data
+        </Button>
+      </div>
     </>
   )
   const topArchetypes = (variant: 'list' | 'table') => (
