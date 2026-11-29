@@ -127,7 +127,7 @@ describe('Meta trends on a phone', () => {
     expect(within(chips).getByRole('button', { name: 'Gamma Toolbox' }).getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('mirror matches are not counted until the toggle is on, and are disclosed', async () => {
+  it('mirror matches are not counted until the toggle is on, and the sample counts matches', async () => {
     const T = held(playTournament(0, 3))
     await metaDb.tournaments.put(T)
     await metaDb.standings.bulkPut(tenStandings(T))
@@ -137,13 +137,80 @@ describe('Meta trends on a phone', () => {
     const tile = await waitFor(() => tileOf('Win rate by week (valid pairing record)'))
     await waitFor(() => expect(tile.textContent).toContain('100%'))
     const row = within(tile).getByText(/Week of Nov 23/).closest('li') as HTMLElement
-    expect(row.textContent).toContain('n=1')
+    expect(row.textContent).toContain('1-0-0 · n=1')
     expect(row.textContent).toContain('1 mirror match not counted')
 
     fireEvent.click(within(tile).getByRole('button', { name: 'Include mirrors' }))
-    await waitFor(() => expect(row.textContent).toContain('n=3'))
-    expect(row.textContent).toContain('2-1-0')
+    await waitFor(() => expect(row.textContent).toContain('n=2'))
+    expect(row.textContent).not.toContain('n=3')
+    expect(row.textContent).toContain('Includes 1 mirror match')
     expect(row.textContent).not.toContain('not counted')
+    expect(localStorage.getItem('lgs.meta.matrix.mirrors')).toBe('true')
+  })
+
+  it('reads the mirror toggle the matrix page saved', async () => {
+    localStorage.setItem('lgs.meta.matrix.mirrors', 'true')
+    const T = held(playTournament(0, 3))
+    await metaDb.tournaments.put(T)
+    await metaDb.standings.bulkPut(tenStandings(T))
+    await metaDb.pairings.bulkPut([pairing(T, 1, 1, 2, 'player1Win'), pairing(T, 2, 1, 6, 'player1Win')])
+    renderTrends()
+    const tile = await waitFor(() => tileOf('Win rate by week (valid pairing record)'))
+    expect(within(tile).getByRole('button', { name: 'Include mirrors' }).getAttribute('aria-pressed')).toBe('true')
+    await waitFor(() => expect(tile.textContent).toContain('Includes 1 mirror match'))
+  })
+
+  it('labels small samples and not larger ones', async () => {
+    const T = held(playTournament(0, 3))
+    await metaDb.tournaments.put(T)
+    await metaDb.standings.bulkPut(tenStandings(T))
+    // Ten matches of ext-zeta (player-01) against ext-gamma (player-06).
+    await metaDb.pairings.bulkPut(Array.from({ length: 10 }, (_, i) => pairing(T, i + 1, 1, 6, 'player1Win')))
+    const small = held(playTournament(1, 12))
+    await metaDb.tournaments.put(small)
+    await metaDb.standings.bulkPut([standing(small, 1, 'ext-zeta'), standing(small, 2, 'ext-gamma'), standing(small, 3, 'ext-gamma')])
+    await metaDb.pairings.bulkPut([pairing(small, 1, 1, 2, 'player1Win')])
+    renderTrends()
+    const rates = await waitFor(() => tileOf('Win rate by week (valid pairing record)'))
+    await waitFor(() => expect(rates.textContent).toContain('n=10'))
+    const big = within(rates).getByText(/Week of Nov 23/).closest('li') as HTMLElement
+    expect(big.textContent).not.toContain('Small sample')
+    const few = within(rates).getByText(/Week of Nov 16/).closest('li') as HTMLElement
+    expect(few.textContent).toContain('n=1')
+    expect(few.textContent).toContain('Small sample')
+
+    const shares = tileOf('Meta share by week')
+    const bigShare = within(shares).getByText(/Week of Nov 23/).closest('li') as HTMLElement
+    expect(bigShare.textContent).not.toContain('Small sample')
+    const fewShare = within(shares).getByText(/Week of Nov 16/).closest('li') as HTMLElement
+    expect(fewShare.textContent).toContain('1 of 3 entries')
+    expect(fewShare.textContent).toContain('Small sample')
+  })
+
+  it('a week whose tournaments await details is not shown as an empty week', async () => {
+    const waiting = playTournament(0, 3, { granularity: ['tournamentMetadata', 'standings'] })
+    await metaDb.tournaments.put(waiting)
+    await metaDb.standings.bulkPut(tenStandings(waiting))
+    const T = held(playTournament(1, 12, { classification: { setting: 'in_person', official: 'unknown', status: 'unknown' } }))
+    await metaDb.tournaments.put(T)
+    await metaDb.standings.bulkPut(tenStandings(T))
+    renderTrends('/meta/trends?setting=in_person')
+    const tile = await waitFor(() => tileOf('Meta share by week'))
+    await waitFor(() => expect(tile.textContent).toContain('50.0%'))
+    const week = within(tile).getByText(/Week of Nov 23/).closest('li') as HTMLElement
+    expect(week.textContent).toContain('No data')
+    expect(week.textContent).toContain('1 awaiting details')
+    expect(week.textContent).toContain('Provisional')
+  })
+
+  it('names the year when the window crosses a year boundary', async () => {
+    const T = held(playTournament(0, 328))
+    await metaDb.tournaments.put(T)
+    await metaDb.standings.bulkPut(tenStandings(T))
+    renderTrends('/meta/trends?date=custom&from=2025-12-29&to=2026-01-11&period=any')
+    const tile = await waitFor(() => tileOf('Meta share by week'))
+    expect(await within(tile).findByText(/Week of Dec 29, 2025/)).toBeTruthy()
+    expect(within(tile).getByText(/Week of Jan 5, 2026/)).toBeTruthy()
   })
 
   it('More opens the full archetype list when there are more than six', async () => {
@@ -207,7 +274,7 @@ describe('Meta trends on desktop', () => {
     const share = await screen.findByRole('table', { name: 'Meta share by week' })
     await waitFor(() => expect(within(share).getAllByRole('row').length).toBeGreaterThan(1))
     const head = within(share).getAllByRole('columnheader').map(h => h.textContent)
-    expect(head).toEqual(['Archetype', 'Oct 26', 'Nov 2', 'Nov 9', 'Nov 16', 'Nov 23'])
+    expect(head).toEqual(['Archetype', 'Oct 26Partial week: Oct 31 to Nov 1', 'Nov 2', 'Nov 9', 'Nov 16', 'Nov 23'])
     const zeta = within(share).getByRole('link', { name: 'Zeta Box' }).closest('tr') as HTMLElement
     const cells = within(zeta).getAllByRole('cell').map(c => c.textContent)
     expect(cells[1]).toBe('No data')
@@ -222,5 +289,29 @@ describe('Meta trends on desktop', () => {
     expect(rateCells[5]).toContain('1-0-1')
     expect(rateCells[5]).toContain('n=2')
     expect(rateCells[4]).toBe('No data')
+  })
+
+  it('a no-data win-rate cell keeps its Provisional and mirror notes', async () => {
+    desktop = true
+    const T = held(playTournament(0, 3))
+    const noPairings = playTournament(1, 4, { granularity: ['tournamentMetadata', 'standings'] })
+    await metaDb.tournaments.bulkPut([T, noPairings])
+    await metaDb.standings.bulkPut([...tenStandings(T), ...tenStandings(noPairings)])
+    renderTrends()
+    const rates = await screen.findByRole('table', { name: 'Win rate by week (valid pairing record)' })
+    const zeta = (await within(rates).findByRole('link', { name: 'Zeta Box' })).closest('tr') as HTMLElement
+    const last = within(zeta).getAllByRole('cell')[5]
+    expect(last.textContent).toContain('No data')
+    expect(last.textContent).toContain('Provisional')
+  })
+
+  it('desktop cells label small samples and awaiting weeks', async () => {
+    desktop = true
+    await seedWeeks()
+    renderTrends()
+    const rates = await screen.findByRole('table', { name: 'Win rate by week (valid pairing record)' })
+    const zeta = (await within(rates).findByRole('link', { name: 'Zeta Box' })).closest('tr') as HTMLElement
+    await waitFor(() => expect(within(zeta).getAllByRole('cell')[5].textContent).toContain('n=2'))
+    expect(within(zeta).getAllByRole('cell')[5].textContent).toContain('Small sample')
   })
 })

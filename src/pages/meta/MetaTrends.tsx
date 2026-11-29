@@ -17,23 +17,53 @@ import { useMetaTournaments } from '@/meta/hooks'
 import { archetypeHref } from '@/meta/paths'
 import { useCompetitivePeriods } from '@/meta/periods'
 import type { MetaTournament } from '@/meta/types'
-import { shareTrend, winRateTrend, type ShareTrendPoint, type TrendBucket, type WinRateTrendPoint } from '@/meta/trends'
+import { shareTrend, tournamentsPerWeek, winRateTrend, type ShareTrendPoint, type TrendBucket, type WinRateTrendPoint } from '@/meta/trends'
+import { winRate } from '@/utils/wilson'
 
 const TOP_ARCHETYPES = 6
 const SHARE_TITLE = 'Meta share by week'
 const RATE_TITLE = 'Win rate by week (valid pairing record)'
 const DAY_MS = 86_400_000
 
-function dayLabel(day: string): string {
-  return new Date(`${day}T00:00:00.000Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+/** Same key as the matchup matrix page, same 'true' / 'false' format, so both pages share the toggle. */
+const MIRRORS_KEY = 'lgs.meta.matrix.mirrors'
+
+function readMirrors(): boolean {
+  try {
+    return localStorage.getItem(MIRRORS_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function writeMirrors(on: boolean): void {
+  try {
+    localStorage.setItem(MIRRORS_KEY, String(on))
+  } catch {
+    return
+  }
+}
+
+/** What the week labels need beyond the bucket: the year when the window spans two. */
+interface LabelStyle {
+  years: boolean
+}
+
+function dayLabel(day: string, { years }: LabelStyle): string {
+  return new Date(`${day}T00:00:00.000Z`).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(years ? { year: 'numeric' } : {}),
+    timeZone: 'UTC',
+  })
 }
 
 /** "Oct 31 to Nov 1" when the window clips the week, else null. */
-function partialRange(bucket: TrendBucket): string | null {
+function partialRange(bucket: TrendBucket, style: LabelStyle): string | null {
   const monday = Date.parse(`${bucket.key}T00:00:00.000Z`)
   const sunday = new Date(monday + 6 * DAY_MS).toISOString().slice(0, 10)
   if (bucket.from === bucket.key && bucket.to === sunday) return null
-  return `${dayLabel(bucket.from)} to ${dayLabel(bucket.to)}`
+  return `${dayLabel(bucket.from, style)} to ${dayLabel(bucket.to, style)}`
 }
 
 /**
@@ -60,42 +90,67 @@ interface ShareCell {
   entries: string
   fraction: number
   tournaments: number
-  provisional: boolean
+  /** Short notes after the figure: small sample, tournaments awaiting details, provisional. */
+  notes: string[]
 }
 
-function shareCell(point: ShareTrendPoint, archetypeId: string): ShareCell {
+function shareCell(point: ShareTrendPoint, archetypeId: string, awaiting: number): ShareCell {
   const { share } = point
-  const base = { tournaments: point.tournaments, provisional: share.provisional && point.tournaments > 0 }
-  if (share.classifiedEntries === 0) return { ...base, value: null, entries: '', fraction: 0 }
+  const provisional = (share.provisional && point.tournaments > 0) || awaiting > 0
+  const waiting = awaiting > 0 ? `${awaiting} awaiting details` : null
+  if (share.classifiedEntries === 0) {
+    return { value: null, entries: '', fraction: 0, tournaments: point.tournaments, notes: [waiting, provisional ? 'Provisional' : null].filter(isText) }
+  }
   const row = share.rows.find(r => r.archetypeId === archetypeId)
   const numerator = row?.share.numerator ?? 0
   const denominator = share.classifiedEntries
+  const small = winRate(numerator, denominator).small
   return {
-    ...base,
     value: formatShare(numerator, denominator),
     entries: `${numerator} of ${denominator} entries`,
     fraction: numerator / denominator,
+    tournaments: point.tournaments,
+    notes: [small ? 'Small sample' : null, waiting, provisional ? 'Provisional' : null].filter(isText),
   }
+}
+
+function isText(value: string | null): value is string {
+  return value !== null
 }
 
 interface RateCell {
   value: string
+  /** Record and sample; null at n = 0. */
   detail: string | null
-  mirrorNote: string | null
-  provisional: boolean
+  /** Short notes after the figure: small sample, the mirror contribution, awaiting details, provisional. */
+  notes: string[]
 }
 
-function rateCell(point: WinRateTrendPoint): RateCell {
+/**
+ * The sample is matches: the non-mirror matches plus, when mirrors are on, the mirror cell's match count.
+ * The mirror cell's own W-L-T are player observations (two per match) and never form a record or a sample.
+ */
+function rateCell(point: WinRateTrendPoint, awaiting: number): RateCell {
   const { overall } = point
-  const mirror = overall.mirror
-  const counted = overall.includeMirrors && mirror ? { W: overall.nonMirror.W + mirror.W, L: overall.nonMirror.L + mirror.L, T: overall.nonMirror.T + mirror.T } : overall.nonMirror
-  const n = counted.W + counted.L + counted.T
-  const mirrorNote = mirror && !overall.includeMirrors ? `${plural(mirror.n, 'mirror match', 'mirror matches')} not counted` : null
+  const { mirror, nonMirror } = overall
+  const mirrorCounted = overall.includeMirrors && mirror !== null
+  const n = nonMirror.n + (mirrorCounted ? mirror.n : 0)
+  const record = recordText({ wins: nonMirror.W, losses: nonMirror.L, ties: nonMirror.T })
+  const mirrorNote = !mirror
+    ? null
+    : mirrorCounted
+      ? `Includes ${plural(mirror.n, 'mirror match', 'mirror matches')}`
+      : `${plural(mirror.n, 'mirror match', 'mirror matches')} not counted`
+  const hasRate = overall.rate !== null
   return {
     value: rateText(overall.rate),
-    detail: overall.rate === null ? null : `${recordText({ wins: counted.W, losses: counted.L, ties: counted.T })} · n=${n}`,
-    mirrorNote,
-    provisional: point.provisional,
+    detail: hasRate ? `${record}${mirrorCounted ? ' non-mirror' : ''} · n=${n}` : null,
+    notes: [
+      hasRate && winRate(nonMirror.W, n).small ? 'Small sample' : null,
+      mirrorNote,
+      awaiting > 0 ? `${awaiting} awaiting details` : null,
+      point.provisional || awaiting > 0 ? 'Provisional' : null,
+    ].filter(isText),
   }
 }
 
@@ -128,7 +183,8 @@ function useTrendData(data: MetaDataset | undefined, archetypeIds: string[], inc
         }),
       ]),
     )
-    return { shares, rates }
+    const awaiting = tournamentsPerWeek(data.meta.result.awaitingDetails, window)
+    return { shares, rates, awaiting }
   }, [data, archetypeIds, includeMirrors, phase])
 }
 
@@ -143,18 +199,19 @@ function ArchetypeName(props: { id: string; name: string; icons: string[] }): JS
   )
 }
 
-function WeekLabel({ bucket }: { bucket: TrendBucket }): JSX.Element {
-  const partial = partialRange(bucket)
+function WeekLabel({ bucket, style }: { bucket: TrendBucket; style: LabelStyle }): JSX.Element {
+  const partial = partialRange(bucket, style)
   return (
     <span className="min-w-0 text-sm font-medium">
-      <span>{`Week of ${dayLabel(bucket.key)}`}</span>
+      <span>{`Week of ${dayLabel(bucket.key, style)}`}</span>
       {partial && <span className="ml-1 text-xs font-normal text-muted-foreground">{`Partial week: ${partial}`}</span>}
     </span>
   )
 }
 
-function ShareRows({ points, archetypeId }: { points: ShareTrendPoint[]; archetypeId: string }): JSX.Element {
-  const cells = points.map(p => shareCell(p, archetypeId))
+function ShareRows(props: { points: ShareTrendPoint[]; archetypeId: string; awaiting: Map<string, number>; style: LabelStyle }): JSX.Element {
+  const { points, archetypeId, awaiting, style } = props
+  const cells = points.map(p => shareCell(p, archetypeId, awaiting.get(p.bucket.key) ?? 0))
   const max = Math.max(0, ...cells.map(c => c.fraction))
   return (
     <ul className="grid min-w-0 gap-3">
@@ -163,14 +220,14 @@ function ShareRows({ points, archetypeId }: { points: ShareTrendPoint[]; archety
         return (
           <li key={point.bucket.key} className="grid min-w-0 gap-1">
             <div className="flex min-w-0 items-baseline justify-between gap-3">
-              <WeekLabel bucket={point.bucket} />
+              <WeekLabel bucket={point.bucket} style={style} />
               <span className="font-mono text-base font-semibold tabular-nums">{cell.value ?? 'No data'}</span>
             </div>
             <div aria-hidden className="h-2 overflow-hidden rounded-full bg-muted">
               <div className="h-full rounded-full bg-primary" style={{ width: max > 0 ? `${(cell.fraction / max) * 100}%` : '0%' }} />
             </div>
             <span className="text-xs text-muted-foreground">
-              {[cell.entries || null, plural(cell.tournaments, 'tournament'), cell.provisional ? 'Provisional' : null].filter(Boolean).join(' · ')}
+              {[cell.entries || null, plural(cell.tournaments, 'tournament'), ...cell.notes].filter(Boolean).join(' · ')}
             </span>
           </li>
         )
@@ -179,19 +236,20 @@ function ShareRows({ points, archetypeId }: { points: ShareTrendPoint[]; archety
   )
 }
 
-function RateRows({ points }: { points: WinRateTrendPoint[] }): JSX.Element {
+function RateRows(props: { points: WinRateTrendPoint[]; awaiting: Map<string, number>; style: LabelStyle }): JSX.Element {
+  const { points, awaiting, style } = props
   return (
     <ul className="grid min-w-0 gap-3">
       {points.map(point => {
-        const cell = rateCell(point)
+        const cell = rateCell(point, awaiting.get(point.bucket.key) ?? 0)
         return (
           <li key={point.bucket.key} className="grid min-w-0 gap-0.5">
             <div className="flex min-w-0 items-baseline justify-between gap-3">
-              <WeekLabel bucket={point.bucket} />
+              <WeekLabel bucket={point.bucket} style={style} />
               <span className="font-mono text-base font-semibold tabular-nums">{cell.value}</span>
             </div>
             <span className="text-xs text-muted-foreground">
-              {[cell.detail, cell.mirrorNote, cell.provisional ? 'Provisional' : null].filter(Boolean).join(' · ')}
+              {[cell.detail, ...cell.notes].filter(Boolean).join(' · ')}
             </span>
           </li>
         )
@@ -200,8 +258,8 @@ function RateRows({ points }: { points: WinRateTrendPoint[] }): JSX.Element {
   )
 }
 
-function WeekTable(props: { title: string; buckets: TrendBucket[]; rows: Array<{ id: string; name: string; icons: string[]; cells: ReactNode[] }> }): JSX.Element {
-  const { title, buckets, rows } = props
+function WeekTable(props: { title: string; buckets: TrendBucket[]; style: LabelStyle; rows: Array<{ id: string; name: string; icons: string[]; cells: ReactNode[] }> }): JSX.Element {
+  const { title, buckets, style, rows } = props
   return (
     <div className="overflow-x-auto">
       <table aria-label={title} className="w-full text-sm">
@@ -209,8 +267,9 @@ function WeekTable(props: { title: string; buckets: TrendBucket[]; rows: Array<{
           <tr>
             <th scope="col" className="py-2 pr-3 font-medium">Archetype</th>
             {buckets.map(b => (
-              <th key={b.key} scope="col" title={`Week of ${dayLabel(b.key)}`} className="px-2 py-2 text-right font-medium">
-                {dayLabel(b.key)}
+              <th key={b.key} scope="col" title={`Week of ${dayLabel(b.key, style)}`} className="px-2 py-2 text-right font-medium">
+                <div>{dayLabel(b.key, style)}</div>
+                {partialRange(b, style) && <div className="text-xs font-normal">{`Partial week: ${partialRange(b, style)}`}</div>}
               </th>
             ))}
           </tr>
@@ -246,7 +305,7 @@ export function MetaTrends(): JSX.Element {
   const { periods } = useCompetitivePeriods()
   const { getArchetype } = useArchetypes()
   const [picked, setPicked] = useState<string | null>(null)
-  const [includeMirrors, setIncludeMirrors] = useState(false)
+  const [includeMirrors, setIncludeMirrors] = useState(readMirrors)
   const [sheet, setSheet] = useState<'filters' | 'archetypes' | null>(null)
 
   const shareRows = useMemo(() => data?.meta.share.rows ?? [], [data])
@@ -271,6 +330,8 @@ export function MetaTrends(): JSX.Element {
     return { id, name: archetype?.name ?? id, icons: archetype?.icons ?? [] }
   }
   const buckets = trend.shares.map(p => p.bucket)
+  const style: LabelStyle = { years: meta.window.from.slice(0, 4) !== meta.window.to.slice(0, 4) }
+  const awaitingOf = (b: TrendBucket) => trend.awaiting.get(b.key) ?? 0
   const close = (open: boolean) => {
     if (!open) setSheet(null)
   }
@@ -328,7 +389,10 @@ export function MetaTrends(): JSX.Element {
   )
 
   const mirrorToggle = (
-    <Chip pressed={includeMirrors} onClick={() => setIncludeMirrors(v => !v)}>
+    <Chip pressed={includeMirrors} onClick={() => {
+        writeMirrors(!includeMirrors)
+        setIncludeMirrors(!includeMirrors)
+      }}>
       Include mirrors
     </Chip>
   )
@@ -339,12 +403,13 @@ export function MetaTrends(): JSX.Element {
       return {
         ...a,
         cells: trend.shares.map(p => {
-          const cell = shareCell(p, id)
-          if (cell.value === null) return 'No data'
+          const cell = shareCell(p, id, awaitingOf(p.bucket))
+          const lines = [cell.entries.replace(' entries', '') || null, ...cell.notes].filter(Boolean).join(' · ')
+          if (cell.value === null && cell.notes.length === 0) return 'No data'
           return (
             <>
-              <div className="font-mono font-semibold">{cell.value}</div>
-              <Small>{`${cell.entries.replace(' entries', '')}${cell.provisional ? ' · Provisional' : ''}`}</Small>
+              <div className="font-mono font-semibold">{cell.value ?? 'No data'}</div>
+              <Small>{lines}</Small>
             </>
           )
         }),
@@ -355,12 +420,12 @@ export function MetaTrends(): JSX.Element {
       return {
         ...a,
         cells: (trend.rates.get(id) ?? []).map(p => {
-          const cell = rateCell(p)
-          if (cell.detail === null) return cell.value
+          const cell = rateCell(p, awaitingOf(p.bucket))
+          if (cell.detail === null && cell.notes.length === 0) return cell.value
           return (
             <>
               <div className="font-mono font-semibold">{cell.value}</div>
-              <Small>{[cell.detail, cell.mirrorNote, cell.provisional ? 'Provisional' : null].filter(Boolean).join(' · ')}</Small>
+              <Small>{[cell.detail, ...cell.notes].filter(Boolean).join(' · ')}</Small>
             </>
           )
         }),
@@ -385,7 +450,7 @@ export function MetaTrends(): JSX.Element {
           <>
             <section className="grid gap-2 rounded-2xl border border-border bg-card p-4 shadow-(--lgs-shadow1)">
               <h2 className="text-sm font-semibold tracking-tight">{SHARE_TITLE}</h2>
-              <WeekTable title={SHARE_TITLE} buckets={buckets} rows={shareTable} />
+              <WeekTable title={SHARE_TITLE} buckets={buckets} style={style} rows={shareTable} />
               <p className="text-xs text-muted-foreground">Share of classified entries in tournaments that started that week (UTC).</p>
             </section>
             <section className="grid gap-2 rounded-2xl border border-border bg-card p-4 shadow-(--lgs-shadow1)">
@@ -393,7 +458,7 @@ export function MetaTrends(): JSX.Element {
                 <h2 className="text-sm font-semibold tracking-tight">{RATE_TITLE}</h2>
                 {mirrorToggle}
               </div>
-              <WeekTable title={RATE_TITLE} buckets={buckets} rows={rateTable} />
+              <WeekTable title={RATE_TITLE} buckets={buckets} style={style} rows={rateTable} />
             </section>
           </>
         )}
@@ -439,7 +504,7 @@ export function MetaTrends(): JSX.Element {
             </BentoTile>
             <BentoTile size="2x2" title={SHARE_TITLE}>
               <ArchetypeName {...selectedArchetype} />
-              <ShareRows points={trend.shares} archetypeId={selectedArchetype.id} />
+              <ShareRows points={trend.shares} archetypeId={selectedArchetype.id} awaiting={trend.awaiting} style={style} />
               <p className="mt-3 text-xs text-muted-foreground">Share of classified entries in tournaments that started that week (UTC). Bars scale to the highest week.</p>
             </BentoTile>
             <BentoTile size="2x2" title={RATE_TITLE}>
@@ -447,7 +512,7 @@ export function MetaTrends(): JSX.Element {
                 <ArchetypeName {...selectedArchetype} />
                 {mirrorToggle}
               </div>
-              <RateRows points={selectedRates ?? []} />
+              <RateRows points={selectedRates ?? []} awaiting={trend.awaiting} style={style} />
             </BentoTile>
           </>
         )}

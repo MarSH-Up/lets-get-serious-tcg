@@ -70,6 +70,13 @@ function tournamentsByBucket(tournaments: MetaTournament[], buckets: TrendBucket
   })
 }
 
+/** How many of `tournaments` start in each week (by bucket key); weeks without one count 0. */
+export function tournamentsPerWeek(tournaments: MetaTournament[], window: { from: string; to: string }): Map<string, number> {
+  const buckets = weekBuckets(window)
+  const groups = tournamentsByBucket(tournaments, buckets)
+  return new Map(buckets.map((bucket, i) => [bucket.key, groups[i].length]))
+}
+
 function rowsOf<T extends { tournamentId: string }>(rows: T[], tournaments: MetaTournament[]): T[] {
   const ids = new Set(tournaments.map(t => t.id))
   return rows.filter(r => ids.has(r.tournamentId))

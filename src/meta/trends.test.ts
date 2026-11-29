@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { NOW, held, pairing, playTournament, standing } from './__fixtures__/metaRows'
-import { shareTrend, weekBuckets, winRateTrend } from './trends'
+import { shareTrend, tournamentsPerWeek, weekBuckets, winRateTrend } from './trends'
 import type { ArchetypeResolver, MetaStanding } from './types'
 
 const identity: ArchetypeResolver = (_provider, externalId) => externalId
@@ -26,6 +26,12 @@ describe('weekBuckets', () => {
       const previousEnd = Date.parse(`${buckets[i - 1].to}T00:00:00Z`)
       expect(Date.parse(`${buckets[i].from}T00:00:00Z`) - previousEnd).toBe(86_400_000)
     }
+  })
+
+  it('crosses a year boundary by Monday keys', () => {
+    const buckets = weekBuckets({ from: '2026-12-28', to: '2027-01-10' })
+    expect(buckets.map(b => b.key)).toEqual(['2026-12-28', '2027-01-04'])
+    expect(buckets[1]).toEqual({ key: '2027-01-04', from: '2027-01-04', to: '2027-01-10' })
   })
 
   it('a one day window is one bucket, and an inverted window has none', () => {
@@ -80,6 +86,18 @@ describe('shareTrend', () => {
     expect(points[4].tournaments).toBe(1)
     expect(points[4].share.provisional).toBe(true)
     expect(points[4].share.classifiedEntries).toBe(0)
+  })
+})
+
+describe('tournamentsPerWeek', () => {
+  it('counts tournaments by bucket key, with the same UTC day rule', () => {
+    const lateSunday = playTournament(2, 3, { date: '2026-11-22T23:30:00.000Z' })
+    const monday = playTournament(3, 3, { date: '2026-11-23T00:00:00.000Z' })
+    const outside = playTournament(0, 40)
+    const counts = tournamentsPerWeek([lateSunday, monday, playTournament(1, 3), outside], WINDOW)
+    expect(counts.get('2026-11-16')).toBe(1)
+    expect(counts.get('2026-11-23')).toBe(2)
+    expect(counts.get('2026-10-26')).toBe(0)
   })
 })
 
