@@ -326,7 +326,7 @@ describe('Testing plan detail on a phone', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Analysis' }))
 
     expect(screen.getByRole('tab', { name: 'Analysis' }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByText('Analysis coming in this release')).toBeTruthy()
+    expect(await screen.findByText('Intervals are descriptive and assume independent matches.')).toBeTruthy()
     expect(screen.queryByRole('group', { name: 'Gardevoir ex' })).toBeNull()
   })
 

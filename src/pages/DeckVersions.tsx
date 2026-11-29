@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -18,7 +18,8 @@ import { useMatches } from '@/hooks/useMatches'
 import { useSeriesRows } from '@/hooks/useSeriesRows'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { PokemonIconsInput } from '@/components/PokemonIconsInput'
-import { HypothesisVerdict } from '@/components/HypothesisVerdict'
+import { HypothesisVerdict, VerdictLabel } from '@/components/HypothesisVerdict'
+import { useTestingPlans } from '@/hooks/useTestingPlans'
 import { resolveDeckListLocal } from '@/services/localResolver'
 import { parseDeckList } from '@/utils/parseDeckList'
 import { computeDeckAnalysis } from '@/utils/deckStats'
@@ -26,7 +27,7 @@ import { groupIntoSeries } from '@/utils/series'
 import type { MatchSeries } from '@/utils/series'
 import { matchRecord, matchWinRate, needsAttentionText, selfAssessments, tieRate } from '@/stats/matchStats'
 import { CARD_ROLES } from '@/constants/enums'
-import type { CardRole, Deck, DeckCard, DeckVersion, HypothesisVerdict as HypothesisVerdictValue } from '@/types'
+import type { CardRole, Deck, DeckCard, DeckVersion, HypothesisVerdict as HypothesisVerdictValue, PlanStatus, TestingPlan } from '@/types'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -201,6 +202,35 @@ function DeckVersionStats({ deckCards, series }: { deckCards: DeckCard[]; series
 const TOUCH_LINK: CSSProperties = { minHeight: 40, padding: '0 8px', display: 'inline-flex', alignItems: 'center', fontSize: 13, color: '#5A554C', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, fontFamily: 'inherit' }
 const TOUCH_CONFIRM: CSSProperties = { minHeight: 40, padding: '0 14px', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }
 
+const PLAN_STATUS: Record<PlanStatus, string> = { active: 'Active', completed: 'Completed', archived: 'Archived' }
+
+/**
+ * A version's testing plans with their own verdicts, under the version verdict.
+ * The two verdicts are independent (spec 13.2): this list only reads them.
+ */
+function VersionPlans({ version, plans }: { version: DeckVersion; plans: TestingPlan[] }) {
+  if (plans.length === 0) return null
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div style={{ fontSize: 11, color: '#8C857A' }}>Testing plans</div>
+      <ul aria-label={`Testing plans for ${version.versionLabel}`} style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+        {plans.map(p => (
+          <li key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
+            <Link
+              to={`/testing/${p.id}`}
+              style={{ minHeight: 40, display: 'inline-flex', alignItems: 'center', flex: '1 1 auto', minWidth: 0, fontSize: 13, fontWeight: 500, color: '#1A1814', textDecoration: 'none', overflowWrap: 'anywhere' }}
+            >
+              {p.name}
+            </Link>
+            <span style={{ fontSize: 11, color: '#8C857A' }}>{PLAN_STATUS[p.status]}</span>
+            <VerdictLabel verdict={p.verdict} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function CardRoleRow({
   card,
   meta,
@@ -259,6 +289,7 @@ function DeckRow({
   onDeleteDeck,
   onSetVerdict,
   versionSeriesMap,
+  versionPlans,
 }: {
   deck: Deck
   versions: ReturnType<typeof useDecks>['versions']
@@ -268,6 +299,7 @@ function DeckRow({
   onDeleteDeck: (deckId: string) => void
   onSetVerdict: (versionId: string, verdict: HypothesisVerdictValue | undefined) => void
   versionSeriesMap: Record<string, MatchSeries[]>
+  versionPlans: Record<string, TestingPlan[]>
 }) {
   const [open, setOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -315,6 +347,7 @@ function DeckRow({
                     onChange={(verdict) => onSetVerdict(v.id, verdict)}
                   />
                 )}
+                <VersionPlans version={v} plans={versionPlans[v.id] ?? []} />
                 {v.intendedMeta && <div style={{ fontSize: 11, color: '#8C857A', marginTop: 4 }}>Meta: {v.intendedMeta}</div>}
                 {v.deckCards && v.deckCards.length > 0 && (
                   <details style={{ marginTop: 6 }}>
@@ -374,6 +407,7 @@ function DesktopDeckRow({
   onDeleteDeck,
   onSetVerdict,
   versionSeriesMap,
+  versionPlans,
 }: {
   deck: Deck
   versions: ReturnType<typeof useDecks>['versions']
@@ -384,6 +418,7 @@ function DesktopDeckRow({
   onDeleteDeck: (deckId: string) => void
   onSetVerdict: (versionId: string, verdict: HypothesisVerdictValue | undefined) => void
   versionSeriesMap: Record<string, MatchSeries[]>
+  versionPlans: Record<string, TestingPlan[]>
 }) {
   const [open, setOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -445,6 +480,7 @@ function DesktopDeckRow({
                     onChange={(verdict) => onSetVerdict(v.id, verdict)}
                   />
                 )}
+                <VersionPlans version={v} plans={versionPlans[v.id] ?? []} />
                 {v.intendedMeta && <div style={{ fontSize: 12, color: '#8C857A', marginTop: 4 }}>Meta: {v.intendedMeta}</div>}
                 {v.deckCards && v.deckCards.length > 0 && (
                   <details style={{ marginTop: 8 }}>
@@ -521,6 +557,10 @@ export default function DeckVersions() {
     const versionId = s.row?.myDeckVersionId ?? s.lead?.myDeckVersionId
     if (versionId) (versionSeriesMap[versionId] ??= []).push(s)
   }
+
+  const { plans } = useTestingPlans()
+  const versionPlans: Record<string, TestingPlan[]> = {}
+  for (const p of plans) (versionPlans[p.deckVersionId] ??= []).push(p)
 
   const [showDeckDialog, setShowDeckDialog] = useState(false)
   const [showVersionDialog, setShowVersionDialog] = useState(false)
@@ -737,6 +777,7 @@ export default function DeckVersions() {
                 onDeleteDeck={handleDeleteDeck}
                 onSetVerdict={handleSetVerdict}
                 versionSeriesMap={versionSeriesMap}
+                versionPlans={versionPlans}
               />
             )
           })}
@@ -998,6 +1039,7 @@ export default function DeckVersions() {
             onDeleteDeck={handleDeleteDeck}
                 onSetVerdict={handleSetVerdict}
             versionSeriesMap={versionSeriesMap}
+            versionPlans={versionPlans}
           />
         ))}
       </div>
