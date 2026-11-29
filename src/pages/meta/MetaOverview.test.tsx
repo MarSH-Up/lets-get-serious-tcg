@@ -8,7 +8,7 @@ import { metaDb } from '@/meta/db'
 import { ensurePeriodSeed } from '@/meta/periods'
 import { AUTO_SYNC_KEY } from '@/meta/sync/useMetaSync'
 import { NOW, held, playTournament, seedArchetypeMappings, tenStandings } from '@/meta/__fixtures__/metaRows'
-import type { DiscoveryRun } from '@/meta/types'
+import type { DiscoveryRun, MetaTournament, SyncJob } from '@/meta/types'
 import { toast } from 'sonner'
 import { MetaOverview } from './MetaOverview'
 
@@ -31,6 +31,18 @@ function finishedRun(overrides: Partial<DiscoveryRun> = {}): DiscoveryRun {
     id: 'run-1', provider: 'limitless-play', startedAt: new Date(NOW.getTime() - 120_000).toISOString(),
     finishedAt: new Date(NOW.getTime() - 60_000).toISOString(), windowFrom: '2026-10-30', pages: 1, seen: 2, added: 2,
     reachedWindowStart: true, error: null, oldestByPage: {}, ...overrides,
+  }
+}
+
+const INVALID_DECK = 'invalid_payload: 0.deck.id: Invalid input: expected string, received undefined'
+
+/** A standings job that failed for good, as the runner leaves an invalid payload. */
+function failedStandings(t: MetaTournament, lastError = INVALID_DECK): SyncJob {
+  return {
+    id: `limitless-play:${t.id}:standings`, provider: 'limitless-play', endpoint: 'standings', tournamentId: t.id,
+    page: null, windowFrom: null, runId: null, status: 'failed', priority: 300, reason: 'recent64', attempts: 1,
+    leaseOwner: null, leaseUntil: null, nextAttemptAt: NOW.getTime(), lastError, fetchedAt: null,
+    createdAt: NOW.getTime(), updatedAt: NOW.getTime(),
   }
 }
 
@@ -334,6 +346,27 @@ describe('Meta overview on a phone', () => {
     expect(second?.windowFrom).toBe('2026-08-31')
   })
 
+  it('an invalid-payload failure reads as a reason behind the Sync tile and Retry re-queues it', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await metaDb.tournaments.bulkPut([B])
+    await metaDb.syncJobs.put(failedStandings(B))
+    renderOverview()
+    const sync = await screen.findByRole('button', { name: 'Sync' })
+    await waitFor(() => expect(sync.textContent).toContain('1 download failed · open to see why and retry'))
+
+    fireEvent.click(sync)
+    const panel = await screen.findByRole('dialog', { name: 'Coverage' })
+    const failed = await within(panel).findByRole('list', { name: 'Failed downloads' })
+    await waitFor(() => expect(failed.textContent).toContain('Fictional Cup 2'))
+    expect(failed.textContent).toContain('Limitless Play sent data this app could not read')
+    expect(failed.textContent).toContain('0.deck.id')
+    const retry = within(panel).getByRole('button', { name: 'Retry failed downloads' })
+    expect(retry.className).toMatch(/min-h-1[01]/)
+    fireEvent.click(retry)
+    await waitFor(async () => expect((await metaDb.syncJobs.get(failedStandings(B).id))?.status).toBe('pending'))
+    expect((await metaDb.syncJobs.get(failedStandings(B).id))?.attempts).toBe(0)
+  })
+
   it('rate-limit pause is shown with its resume time', async () => {
     localStorage.setItem(AUTO_SYNC_KEY, 'true')
     const until = NOW.getTime() + 4 * 60_000
@@ -354,6 +387,27 @@ describe('Meta overview on a phone', () => {
 })
 
 describe('Meta overview on desktop', () => {
+  it('desktop: the Sync tile leads to the failure reason and Retry re-queues it', async () => {
+    desktop = true
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await metaDb.tournaments.bulkPut([B])
+    await metaDb.syncJobs.put(failedStandings(B))
+    renderOverview()
+    const sync = await screen.findByRole('button', { name: 'Sync' })
+    await waitFor(() => expect(sync.textContent).toContain('1 download failed · open to see why and retry'))
+
+    fireEvent.click(sync)
+    const panel = await screen.findByRole('dialog', { name: 'Coverage' })
+    const failed = await within(panel).findByRole('list', { name: 'Failed downloads' })
+    await waitFor(() => expect(failed.textContent).toContain('Fictional Cup 2'))
+    expect(failed.textContent).toContain('Limitless Play sent data this app could not read')
+    expect(failed.textContent).toContain('0.deck.id')
+    const retry = within(panel).getByRole('button', { name: 'Retry failed downloads' })
+    expect(retry.className).toMatch(/min-h-1[01]/)
+    fireEvent.click(retry)
+    await waitFor(async () => expect((await metaDb.syncJobs.get(failedStandings(B).id))?.status).toBe('pending'))
+    expect((await metaDb.syncJobs.get(failedStandings(B).id))?.attempts).toBe(0)
+  })
   it('desktop renders the same figures', async () => {
     desktop = true
     localStorage.setItem(AUTO_SYNC_KEY, 'true')

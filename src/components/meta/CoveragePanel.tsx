@@ -8,7 +8,7 @@ import { etaMs, formatEta } from '@/meta/sync/budget'
 import { retryFailed, setQueuePaused } from '@/meta/sync/jobs'
 import { startDiscovery, useMetaSyncStatus, type MetaSyncStatus } from '@/meta/sync/useMetaSync'
 import type { DiscoveryRun, MetaTournament, SyncJob } from '@/meta/types'
-import { clockTime, plural } from './format'
+import { clockTime, failureReason, plural } from './format'
 import { MetaSheet } from './MetaSheet'
 
 /** Ticks while the panel is open so countdowns and the ETA stay current between DB changes. */
@@ -53,6 +53,7 @@ function FailedJobs({ jobs }: { jobs: SyncJob[] }) {
         <li key={j.id} className="rounded-lg border border-border p-2 text-sm break-words">
           <span className="font-medium">{j.tournamentId ? (names.get(j.tournamentId) ?? j.tournamentId) : 'Tournament list'}</span>
           {` · ${j.endpoint === 'discovery' ? `page ${j.page}` : j.endpoint}`}
+          <span className="block">{failureReason(j.lastError)}</span>
           {j.lastError && <span className="block text-xs text-muted-foreground">{j.lastError}</span>}
         </li>
       ))}
@@ -138,6 +139,16 @@ function CoverageBody({ meta }: { meta: FilteredMeta }) {
 
   return (
     <div className="grid min-w-0 gap-4">
+      {summary.failedJobs.length > 0 && (
+        <div className="grid gap-2">
+          <h3 className="text-sm font-semibold">{plural(summary.failedJobs.length, 'failed download')}</h3>
+          <FailedJobs jobs={summary.failedJobs} />
+          <Button variant="outline" className="min-h-11" onClick={retryFailedDownloads}>
+            Retry failed downloads
+          </Button>
+        </div>
+      )}
+
       <dl className="min-w-0">
         <Figure label="Discovered" value={String(discovered)} />
         <Figure label="Matching filters" value={String(ts.length)} />
@@ -161,16 +172,6 @@ function CoverageBody({ meta }: { meta: FilteredMeta }) {
           {discoveryRefused && (
             <p className="text-sm text-muted-foreground">Discovery could not start: resume downloads, or wait for the current run.</p>
           )}
-        </div>
-      )}
-
-      {summary.failedJobs.length > 0 && (
-        <div className="grid gap-2">
-          <h3 className="text-sm font-semibold">{plural(summary.failedJobs.length, 'failed download')}</h3>
-          <FailedJobs jobs={summary.failedJobs} />
-          <Button variant="outline" className="min-h-11" onClick={retryFailedDownloads}>
-            Retry failed downloads
-          </Button>
         </div>
       )}
 

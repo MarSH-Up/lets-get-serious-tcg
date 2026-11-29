@@ -49,14 +49,28 @@ function syncLine(status: MetaSyncStatus | undefined, now: number): string {
   if (!status) return 'Loading…'
   const { budget, summary, paused } = status
   const left = summary.pendingRequests
-  const failed = summary.failed > 0 ? ` · ${summary.failed} failed` : ''
   if (budget.pausedUntil !== null && budget.pausedUntil > now) {
-    return `Paused by the rate limit until ${clockTime(budget.pausedUntil, now)}${failed}`
+    return `Paused by the rate limit until ${clockTime(budget.pausedUntil, now)}`
   }
-  if (paused) return `Downloads paused${left > 0 ? ` · ${plural(left, 'request')} left` : ''}${failed}`
-  if (left > 0) return `Downloading · ${plural(left, 'request')} left · ${formatEta(etaMs(left, budget, now))}${failed}`
+  if (paused) return `Downloads paused${left > 0 ? ` · ${plural(left, 'request')} left` : ''}`
+  if (left > 0) return `Downloading · ${plural(left, 'request')} left · ${formatEta(etaMs(left, budget, now))}`
   const last = budget.lastSuccessAt ? `last success ${clockTime(Date.parse(budget.lastSuccessAt), now)}` : 'nothing downloaded yet'
-  return `Up to date · ${last}${failed}`
+  return `Up to date · ${last}`
+}
+
+/** Failed downloads never retry on their own, so the tile says where the reason and the retry are. */
+function syncBody(status: MetaSyncStatus | undefined, now: number): JSX.Element {
+  const failed = status?.summary.failed ?? 0
+  return (
+    <>
+      <span className="text-sm">{syncLine(status, now)}</span>
+      {failed > 0 && (
+        <span className="mt-1 text-xs font-medium text-destructive">
+          {`${plural(failed, 'download')} failed · open to see why and retry`}
+        </span>
+      )}
+    </>
+  )
 }
 
 function coverageLine(meta: FilteredMeta): string {
@@ -301,7 +315,7 @@ export function MetaOverview(): JSX.Element {
         )}
         <div className="grid grid-cols-4 gap-3">
           <BentoTile size="2x1" title="Sync" onClick={() => setSheet('coverage')}>
-            <span className="text-sm">{syncLine(status, now)}</span>
+            {syncBody(status, now)}
           </BentoTile>
           <BentoTile size="1x1" title="Tournaments" to="/meta/tournaments">
             <span className="text-xs text-muted-foreground">Browse and download</span>
@@ -344,7 +358,7 @@ export function MetaOverview(): JSX.Element {
           </>
         )}
         <BentoTile size="2x1" title="Sync" onClick={() => setSheet('coverage')}>
-          <span className="text-sm">{syncLine(status, now)}</span>
+          {syncBody(status, now)}
         </BentoTile>
         <BentoTile size="1x1" title="Filters" onClick={() => setSheet('filters')}>
           <span className="text-xs text-muted-foreground">Source, dates, players and more</span>

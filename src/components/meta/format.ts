@@ -70,3 +70,16 @@ export function tournamentDay(date: string): string {
 export function playersLabel(players: number | null): string {
   return players === null ? 'Players unknown' : plural(players, 'player')
 }
+
+/** A failed download's stored error in plain words; the raw text stays available as the detail. */
+export function failureReason(lastError: string | null): string {
+  if (lastError === null) return 'The download failed for an unknown reason.'
+  if (lastError.startsWith('invalid_payload')) return 'Limitless Play sent data this app could not read.'
+  if (lastError.includes('could not reach the network')) return 'Could not reach Limitless Play (offline or blocked).'
+  if (lastError.includes('gave no response')) return 'Limitless Play did not answer in time.'
+  const status = /failed with status (\d{3})/.exec(lastError)?.[1]
+  if (status === '404') return 'Limitless Play no longer has this data (not found).'
+  if (status === '429') return 'Limitless Play asked us to slow down.'
+  if (status) return `Limitless Play answered with an error (status ${status}).`
+  return 'The download failed for an unexpected reason.'
+}
