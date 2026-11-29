@@ -215,6 +215,25 @@ export interface RestorePayload {
   archetypes: Archetype[]
 }
 
+const MALFORMED_SERIES = 'This backup has malformed match data and was not restored'
+
+function isSeriesRow(value: unknown): value is SeriesRow {
+  if (typeof value !== 'object' || value === null) return false
+  const row = value as Record<string, unknown>
+  const isObject = (v: unknown) => typeof v === 'object' && v !== null && !Array.isArray(v)
+  return (
+    ['id', 'sessionId', 'createdAt', 'updatedAt'].every(key => typeof row[key] === 'string') &&
+    isObject(row.context) &&
+    (row.verification === 'verified' || row.verification === 'legacy_assumed')
+  )
+}
+
+function parseSeriesRows(value: unknown): SeriesRow[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || !value.every(isSeriesRow)) throw new Error(MALFORMED_SERIES)
+  return value
+}
+
 /**
  * Turns a bundle back into flat tables. Throws on anything that is not a
  * bundle this app wrote, rather than half-importing a stranger's file.
@@ -255,7 +274,7 @@ export function parseExportBundle(text: string): RestorePayload {
 
   return {
     matches: bundle.matches.flatMap(m => m.games ?? []),
-    series: bundle.seriesRows ?? [],
+    series: parseSeriesRows(bundle.seriesRows),
     sessions: bundle.sessions ?? [],
     decks,
     versions,

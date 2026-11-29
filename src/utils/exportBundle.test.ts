@@ -316,4 +316,34 @@ describe('bundle v2', () => {
     const v1 = JSON.stringify({ format: BUNDLE_FORMAT, version: 1, matches: [], decks: [] })
     expect(parseExportBundle(v1).series).toEqual([])
   })
+
+  describe('series row validation', () => {
+    const parseWith = (seriesRows: unknown) =>
+      parseExportBundle(JSON.stringify({ ...bundleOf([game()]), seriesRows }))
+
+    it('accepts well-formed rows', () => {
+      expect(parseWith([seriesRowOf()]).series).toHaveLength(1)
+    })
+
+    it('refuses seriesRows that is not an array', () => {
+      expect(() => parseWith({ id: 'x' })).toThrow(/malformed match data/)
+      expect(() => parseWith(null)).toThrow(/malformed match data/)
+    })
+
+    it('refuses a null element', () => {
+      expect(() => parseWith([seriesRowOf(), null])).toThrow(/malformed match data/)
+    })
+
+    it('refuses a row without an id', () => {
+      expect(() => parseWith([{ ...seriesRowOf(), id: undefined }])).toThrow(/malformed match data/)
+    })
+
+    it('refuses a row without context', () => {
+      expect(() => parseWith([{ ...seriesRowOf(), context: undefined }])).toThrow(/malformed match data/)
+    })
+
+    it('refuses an unknown verification', () => {
+      expect(() => parseWith([{ ...seriesRowOf(), verification: 'maybe' }])).toThrow(/malformed match data/)
+    })
+  })
 })

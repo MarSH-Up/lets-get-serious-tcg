@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto'
 import { db } from './database'
 import { restoreBundle } from './restore'
 import { buildExportBundle, parseExportBundle } from '../utils/exportBundle'
+import type { RestorePayload } from '../utils/exportBundle'
 import bundleV1 from '../utils/__fixtures__/bundle-v1.json'
 import type { MatchLog, SeriesRow } from '../types'
 
@@ -32,6 +33,8 @@ function seriesRow(overrides: Partial<SeriesRow> = {}): SeriesRow {
     ...overrides,
   }
 }
+
+const emptyPayload: RestorePayload = { matches: [], series: [], sessions: [], decks: [], versions: [], archetypes: [] }
 
 describe('restoreBundle', () => {
   beforeEach(clearAll)
@@ -152,5 +155,36 @@ describe('restoreBundle', () => {
     expect(await db.matchLogs.orderBy('id').toArray()).toEqual(first)
     expect(result.added).toBe(0)
     expect(result.merged).toBeGreaterThan(0)
+  })
+
+  it('merges verification, end and resultOverride as a unit: backup legacy_assumed clears the local end', async () => {
+    await db.series.put(seriesRow({ end: 'concession', resultOverride: 'win' }))
+    const legacy = seriesRow({ verification: 'legacy_assumed', end: undefined, resultOverride: undefined })
+    await restoreBundle({ ...emptyPayload, series: [legacy] })
+
+    const row = await db.series.get('sample-series-1')
+    expect(row?.verification).toBe('legacy_assumed')
+    expect(row).not.toHaveProperty('end')
+    expect(row).not.toHaveProperty('resultOverride')
+    expect(row?.note).toBeUndefined()
+  })
+
+  it('backup verified with an end replaces a local legacy_assumed row', async () => {
+    await db.series.put(seriesRow({ verification: 'legacy_assumed', end: undefined }))
+    await restoreBundle({ ...emptyPayload, series: [seriesRow({ end: 'time' })] })
+
+    const row = await db.series.get('sample-series-1')
+    expect(row?.verification).toBe('verified')
+    expect(row?.end).toBe('time')
+  })
+
+  it('keeps other series fields on the generic merge rule', async () => {
+    await db.series.put(seriesRow({ note: 'local note', testingPlanId: 'plan-1' }))
+    await restoreBundle({ ...emptyPayload, series: [seriesRow({ end: 'decided' })] })
+
+    const row = await db.series.get('sample-series-1')
+    expect(row?.note).toBe('local note')
+    expect(row?.testingPlanId).toBe('plan-1')
+    expect(row?.end).toBe('decided')
   })
 })
