@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatShare } from './format'
+import { formatShare, rateText, recordText } from './format'
 
 describe('formatShare', () => {
   it('shows one decimal', () => {
@@ -17,5 +17,20 @@ describe('formatShare', () => {
     expect(formatShare(4, 10_000)).toBe('<0.1%')
     expect(formatShare(1, 13_477)).toBe('<0.1%')
     expect(formatShare(5, 10_000)).toBe('0.1%')
+  })
+})
+
+describe('recordText', () => {
+  it('joins wins, losses and ties', () => {
+    expect(recordText({ wins: 6, losses: 3, ties: 1 })).toBe('6-3-1')
+    expect(recordText({ wins: 0, losses: 0, ties: 0 })).toBe('0-0-0')
+  })
+})
+
+describe('rateText', () => {
+  it('reads No data for a missing rate and a rounded percentage otherwise', () => {
+    expect(rateText(null)).toBe('No data')
+    expect(rateText(0.375)).toBe('38%')
+    expect(rateText(0)).toBe('0%')
   })
 })

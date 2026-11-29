@@ -83,6 +83,8 @@ export interface FilteredMeta {
   /** planSelection(matching ∪ awaitingDetails, 'window'): what the selection still lacks. */
   missingSpecs: JobSpec[]
   currentPeriod: CompetitivePeriod | null
+  /** Standings and aggregate metagame rows of `deduped`, as read for `share`. */
+  rows: { standings: MetaStanding[]; aggregates: MetaAggregateMeta[] }
 }
 
 /** Rows of `tournamentIds` (joined by newlines, '' = none); undefined while the ids are loading. */
@@ -140,6 +142,7 @@ export function useFilteredMeta(filters: MetaFilters): FilteredMeta | undefined 
       share,
       missingSpecs: base.missingSpecs,
       currentPeriod: base.period,
+      rows,
     }
   }, [base, rows, mappingsLoading, resolve, filters, now])
 }

@@ -4,7 +4,7 @@ import { backfillSeriesIds } from '../utils/series'
 
 /**
  * Every schema version, in one place so the app database and the migration
- * tests declare exactly the same thing. v4, v5 and v6 carry no upgrade function: with
+ * tests declare exactly the same thing. v4, v5, v6 and v7 carry no upgrade function: with
  * Dexie Cloud, rows are never rewritten during a schema upgrade. Missing links
  * are filled afterwards by the idempotent reconciliation instead.
  */
@@ -42,5 +42,8 @@ export function applySchema(db: Dexie): void {
     archetypeMappings: '&id, archetypeId, provider',
     competitivePeriods: '&id, effectiveFrom',
     tournamentPeriodOverrides: '&id, tournamentId',
+  })
+  db.version(7).stores({
+    metaSnapshots: '&id, createdAt',
   })
 }

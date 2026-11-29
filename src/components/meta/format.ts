@@ -1,5 +1,6 @@
 import type { MetaTournament } from '@/meta/types'
 import type { MetaFilters } from '@/meta/filters'
+import { formatPct } from '@/utils/wilson'
 
 export function plural(n: number, word: string, many = `${word}s`): string {
   return `${n} ${n === 1 ? word : many}`
@@ -95,4 +96,14 @@ export function formatShare(numerator: number, denominator: number): string {
   const pct = (numerator / denominator) * 100
   if (pct > 0 && pct < 0.05) return '<0.1%'
   return `${pct.toFixed(1)}%`
+}
+
+/** A W-L-T record, e.g. "6-3-1". */
+export function recordText(r: { wins: number; losses: number; ties: number }): string {
+  return `${r.wins}-${r.losses}-${r.ties}`
+}
+
+/** A rate as a whole percentage; a missing rate (n = 0) reads "No data", never 0% or 50%. */
+export function rateText(rate: number | null): string {
+  return rate === null ? 'No data' : formatPct(rate)
 }

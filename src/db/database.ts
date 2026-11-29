@@ -11,6 +11,7 @@ import type {
   ArchetypeMapping,
   CompetitivePeriod,
   TournamentPeriodOverride,
+  MetaSnapshot,
 } from '../types'
 import { applySchema } from './schema'
 
@@ -35,6 +36,7 @@ export class PokemonTrackerDB extends Dexie {
   archetypeMappings!: Table<ArchetypeMapping>
   competitivePeriods!: Table<CompetitivePeriod>
   tournamentPeriodOverrides!: Table<TournamentPeriodOverride>
+  metaSnapshots!: Table<MetaSnapshot>
 
   constructor() {
     super('pokemon-tracker', cloudEnabled ? { addons: [dexieCloud] } : undefined)

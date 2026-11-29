@@ -1,7 +1,7 @@
 import tournamentsFixture from '../../providers/__fixtures__/tournaments.json'
 import { db } from '../../db/database'
-import type { DatasetGranularity, TournamentPhase } from '../../providers/types'
-import type { MetaStanding, MetaTournament } from '../types'
+import type { DatasetGranularity, PairingOutcome, TournamentPhase } from '../../providers/types'
+import type { MetaPairing, MetaStanding, MetaTournament } from '../types'
 
 /** Test rows built from the committed provider fixtures. Fictional names only, no network. */
 
@@ -70,6 +70,26 @@ export function standing(t: MetaTournament, n: number, externalArchetype: string
     archetype: externalArchetype
       ? { provider: P, externalId: externalArchetype, name: externalArchetype, icons: [] }
       : null,
+    provenance: { provider: P, externalId: t.externalId, sourceUrl: null, sourceName: 'Limitless Play' },
+  }
+}
+
+function playerName(n: number): string {
+  return `player-${String(n).padStart(2, '0')}`
+}
+
+/** One phase-1 pairing between `player-NN` rows; `p2` null is a bye. */
+export function pairing(t: MetaTournament, round: number, p1: number, p2: number | null, outcome: PairingOutcome): MetaPairing {
+  const player1 = playerName(p1)
+  return {
+    id: `${t.id}:1:${round}:${player1}`,
+    tournamentId: t.id,
+    round,
+    phase: 1,
+    table: null,
+    player1,
+    player2: p2 === null ? null : playerName(p2),
+    outcome,
     provenance: { provider: P, externalId: t.externalId, sourceUrl: null, sourceName: 'Limitless Play' },
   }
 }

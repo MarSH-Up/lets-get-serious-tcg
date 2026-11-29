@@ -1,4 +1,5 @@
-import type { ProviderId } from '../providers/types'
+import type { MetaFilters } from '../meta/filters'
+import type { DatasetGranularity, OfficialRecord, ProviderId } from '../providers/types'
 
 export type SessionType =
   | 'testing'
@@ -57,6 +58,8 @@ export interface Deck {
   name: string
   archetype: string
   pokemon?: string[]
+  /** Competitive archetype this deck plays (spec 6.10); a version may override it. */
+  archetypeId?: string
   createdAt: string
 }
 
@@ -85,6 +88,8 @@ export interface DeckVersion {
   hypothesisNotes?: string
   intendedMeta?: string
   notes?: string
+  /** Overrides the deck's archetypeId for this version. */
+  archetypeId?: string
   createdAt: string
 }
 
@@ -174,7 +179,7 @@ export interface TestingPlan {
   targets: PlanTarget[]
   /** Reserved for M8; always empty until then. */
   skillObjectives: never[]
-  origin: { kind: 'manual' }
+  origin: PlanOrigin
   revisions: PlanRevision[]
   status: PlanStatus
   verdict?: HypothesisVerdict
@@ -185,6 +190,24 @@ export interface TestingPlan {
   updatedAt: string
   completedAt?: string
 }
+
+export type MetaPlanStrategyKind = 'share' | 'matchup_risk'
+
+export interface MetaPlanParams {
+  budget: number
+  topN: number | null
+  minShare: number
+  minPerTarget: number
+  deckArchetypeId?: string
+  minCellMatches?: number
+  unknownCells?: 'minimum' | 'exclude'
+  allocation: { archetypeId: string; matches: number }[]
+}
+
+/** Where a plan came from. A meta plan copies the snapshot's methodology (spec 6.9). */
+export type PlanOrigin =
+  | { kind: 'manual' }
+  | { kind: 'meta'; snapshotId: string; strategy: MetaPlanStrategyKind; params: MetaPlanParams; methodology: MethodologyVersion }
 
 export interface MatchLog {
   id: string
@@ -275,4 +298,85 @@ export interface TournamentPeriodOverride {
   periodId: string
   createdAt: string
   updatedAt: string
+}
+
+// M4 connected testing (personal, synced).
+
+/**
+ * One matrix cell from a's side. Non-mirror: n = W + L + T. Mirror (a === b, D decided,
+ * T tied): { W: D, L: D, T: 2T, n: D + T }, so W / (W + L + T) is the 6.3 mirror rate
+ * and n is matchCount.
+ */
+export interface MatchupCell {
+  a: string
+  b: string
+  W: number
+  L: number
+  T: number
+  n: number
+}
+
+/** Versions of every rule a figure was computed with (spec 6.9). */
+export interface MethodologyVersion {
+  statsDefinitions: string
+  aggregationRules: string
+  exclusionRules: string
+  allocationAlgorithm: string
+  period: { id: string; version: number } | null
+  mappingSet: string
+}
+
+export interface FrozenMapping {
+  provider: ProviderId
+  externalId: string
+  archetypeId: string
+}
+
+export interface SnapshotSource {
+  provider: ProviderId
+  externalId: string
+  name: string
+  date: string
+  granularity: DatasetGranularity[]
+}
+
+export interface SnapshotArchetype {
+  archetypeId: string
+  nameAtTime: string
+  iconsAtTime: string[]
+  entries: number
+  record: OfficialRecord
+  officialRecordEntries: number
+}
+
+export interface SnapshotCoverage {
+  tournaments: number
+  tournamentsWithData: number
+  totalEntries: number
+  classifiedEntries: number
+  pairingTournamentsWithData: number
+  totalPairings: number
+  validPairings: number
+  exclusions: Record<string, number>
+  provisional: boolean
+}
+
+/** Immutable once saved: rendering it never reads lgs-meta, mappings or the live catalog. */
+export interface MetaSnapshot {
+  id: string
+  name: string
+  createdAt: string
+  methodology: MethodologyVersion
+  filters: MetaFilters
+  /** Sorted by date, then provider:externalId. */
+  sources: SnapshotSource[]
+  period: { id: string; name: string; version: number } | null
+  coverage: SnapshotCoverage
+  /** Entries desc, then archetypeId; matrix-only ids with entries 0. */
+  archetypes: SnapshotArchetype[]
+  /** n > 0 only. */
+  matchupCells: MatchupCell[]
+  /** Sorted by provider, externalId. */
+  frozenMappings: FrozenMapping[]
+  dataRange: { from: string; to: string; firstEvent: string | null; lastEvent: string | null }
 }
