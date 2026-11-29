@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest'
 import 'fake-indexeddb/auto'
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
@@ -36,6 +36,17 @@ vi.mock('react-router-dom', async () => {
   return { ...actual, useNavigate: () => navigate }
 })
 
+// Desktop by default; the mobile tests flip this to the phone layout.
+const viewport = { desktop: true }
+
+beforeAll(() => {
+  window.matchMedia = ((query: string) => ({
+    matches: viewport.desktop, media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {},
+    addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+})
+
 const DECK: Deck = { id: 'd1', name: 'Dragapult Dusknoir', archetype: 'Dragapult', createdAt: '2026-08-01T00:00:00.000Z' }
 const VERSION: DeckVersion = { id: 'v1', deckId: 'd1', versionLabel: 'v1.0.0', createdAt: '2026-08-01T00:00:00.000Z' }
 function session(bestOf: 1 | 3): Session {
@@ -64,6 +75,8 @@ async function pasteLog(bestOf: 1 | 3) {
 }
 
 beforeEach(async () => {
+  viewport.desktop = true
+  active.current = { activeSession: null, activeDeck: null, activeVersion: null }
   navigate.mockClear()
   toast.error.mockClear()
   localStorage.setItem('ptcg_live_username', 'PlayerOne')
@@ -103,5 +116,81 @@ describe('Importing a PTCG Live log', () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/history'))
     const [row] = await db.series.toArray()
     expect(row).toMatchObject({ end: 'time', bestOf: 3 })
+  })
+})
+
+const minHeight = (el: HTMLElement) => parseFloat(el.style.minHeight || '0')
+
+describe('Importing a PTCG Live log on mobile', () => {
+  beforeEach(() => { viewport.desktop = false })
+
+  it('has a back header and 16 px gutters', async () => {
+    await pasteLog(1)
+
+    expect(screen.getByRole('heading', { name: 'Import PTCG Live log' })).toBeTruthy()
+    const back = screen.getByRole('button', { name: 'Back' })
+    expect(minHeight(back)).toBeGreaterThanOrEqual(40)
+    fireEvent.click(back)
+    expect(navigate).toHaveBeenCalledWith(-1)
+    expect(screen.getByTestId('import-log-body').style.padding).toBe('16px 16px 0px 16px')
+  })
+
+  it('shows setup quality and brick level as wrapping touch targets that fit 390 px', async () => {
+    await pasteLog(1)
+
+    for (const name of ['1', '2', '3', '4', '5', 'none', 'mild', 'moderate', 'heavy']) {
+      expect(minHeight(screen.getByRole('button', { name }))).toBeGreaterThanOrEqual(40)
+    }
+    expect(screen.getByTestId('game-fields-0').style.gridTemplateColumns).toBe('1fr')
+    expect(screen.getByTestId('brick-options-0').style.gridTemplateColumns).toBe('repeat(2, 1fr)')
+  })
+
+  it('stacks the footer so nothing overflows', async () => {
+    const s = session(3)
+    await db.sessions.add(s)
+    active.current = { activeSession: s, activeDeck: DECK, activeVersion: VERSION }
+    render(<MemoryRouter><ImportLog /></MemoryRouter>)
+    fireEvent.change(screen.getByPlaceholderText(/Paste one game log/), {
+      target: { value: `${SAMPLE_GAME_LOG}\n${SAMPLE_GAME_LOG}` },
+    })
+
+    const footer = screen.getByTestId('import-footer')
+    expect(footer.style.flexWrap).toBe('wrap')
+    expect(minHeight(screen.getByPlaceholderText('Round #'))).toBeGreaterThanOrEqual(40)
+    expect(minHeight(screen.getByRole('button', { name: 'Cancel' }))).toBeGreaterThanOrEqual(40)
+    expect(minHeight(screen.getByRole('button', { name: 'Review and save' }))).toBeGreaterThanOrEqual(40)
+  })
+
+  it('keeps the no-username guard usable', () => {
+    localStorage.removeItem('ptcg_live_username')
+    render(<MemoryRouter><ImportLog /></MemoryRouter>)
+
+    expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy()
+    const go = screen.getByRole('button', { name: 'Go to Settings' })
+    expect(minHeight(go)).toBeGreaterThanOrEqual(40)
+    expect(screen.getByTestId('import-log-guard').style.padding).toBe('16px')
+    fireEvent.click(go)
+    expect(navigate).toHaveBeenCalledWith('/settings')
+  })
+
+  it('keeps the no-session guard usable', () => {
+    render(<MemoryRouter><ImportLog /></MemoryRouter>)
+
+    const go = screen.getByRole('button', { name: 'New session' })
+    expect(minHeight(go)).toBeGreaterThanOrEqual(40)
+    expect(screen.getByTestId('import-log-guard').style.padding).toBe('16px')
+    fireEvent.click(go)
+    expect(navigate).toHaveBeenCalledWith('/create-session')
+  })
+})
+
+describe('Importing a PTCG Live log on desktop', () => {
+  it('keeps the wide page layout', async () => {
+    await pasteLog(1)
+
+    expect(screen.getByTestId('import-log-page').style.padding).toBe('24px 32px 60px')
+    expect(screen.getByTestId('game-fields-0').style.gridTemplateColumns).toBe('1fr 1fr')
+    expect(screen.getByTestId('brick-options-0').style.gridTemplateColumns).toBe('repeat(4, 1fr)')
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
   })
 })

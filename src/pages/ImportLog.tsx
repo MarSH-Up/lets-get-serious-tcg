@@ -6,6 +6,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 import { useActiveSession } from '@/store/useActiveSession'
+import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useArchetypes } from '@/hooks/useArchetypes'
 import { createSeries, SeriesValidationError, type NewGame } from '@/db/seriesRepo'
 import { endTakesOverride, gamesDecideMatch } from '@/utils/series'
@@ -50,8 +51,54 @@ function resultTone(r: MatchResult | null) {
   return r === 'win' ? T.win : r === 'loss' ? T.loss : r === 'tie' ? T.tie : T.ink3
 }
 
+const TOUCH_MIN = 44
+
+function BackHeader({ onBack }: { onBack: () => void }) {
+  return (
+    <header style={{ position: 'sticky', top: 0, zIndex: 10, background: '#FAF8F3', padding: '10px 16px 12px', display: 'flex', alignItems: 'center', gap: 12, borderBottom: `1px solid ${T.hairline}` }}>
+      <button
+        type="button"
+        aria-label="Back"
+        onClick={onBack}
+        style={{ width: 40, height: 40, minHeight: 40, borderRadius: 999, display: 'flex', alignItems: 'center', justifyContent: 'center', background: T.surface, border: `1px solid ${T.hairline}`, color: T.ink2, cursor: 'pointer', flexShrink: 0 }}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="m15 18-6-6 6-6" /></svg>
+      </button>
+      <h1 style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em', color: T.ink, margin: 0 }}>Import PTCG Live log</h1>
+    </header>
+  )
+}
+
+function GuardScreen({ isDesktop, message, action, onAction, onBack }: {
+  isDesktop: boolean
+  message: string
+  action: string
+  onAction: () => void
+  onBack: () => void
+}) {
+  return (
+    <div>
+      {!isDesktop && <BackHeader onBack={onBack} />}
+      <div data-testid="import-log-guard" style={isDesktop ? { padding: '32px', maxWidth: 640 } : { padding: 16 }}>
+        {isDesktop && (
+          <h1 style={{ fontSize: 24, fontWeight: 600, color: T.ink, marginBottom: 8 }}>Import PTCG Live log</h1>
+        )}
+        <p style={{ fontSize: 14, color: T.ink2, marginBottom: 16 }}>{message}</p>
+        <button
+          type="button"
+          onClick={onAction}
+          style={{ padding: '11px 18px', minHeight: isDesktop ? undefined : TOUCH_MIN, background: T.ink, color: '#fff', border: 'none', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+        >
+          {action}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export default function ImportLog() {
   const navigate = useNavigate()
+  const isDesktop = useIsDesktop()
   const { activeSession, activeDeck, activeVersion } = useActiveSession()
   const { archetypes } = useArchetypes()
 
@@ -175,44 +222,44 @@ export default function ImportLog() {
 
   if (!username) {
     return (
-      <div style={{ padding: '32px', maxWidth: 640 }}>
-        <h1 style={{ fontSize: 24, fontWeight: 600, color: T.ink, marginBottom: 8 }}>Import PTCG Live log</h1>
-        <p style={{ fontSize: 14, color: T.ink2, marginBottom: 16 }}>
-          Set your PTCG Live username first — it is how the parser knows which side of the log is you.
-        </p>
-        <button type="button" onClick={() => navigate('/settings')} style={{ padding: '11px 18px', background: T.ink, color: '#fff', border: 'none', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
-          Go to Settings
-        </button>
-      </div>
+      <GuardScreen
+        isDesktop={isDesktop}
+        message="Set your PTCG Live username first — it is how the parser knows which side of the log is you."
+        action="Go to Settings"
+        onAction={() => navigate('/settings')}
+        onBack={() => navigate(-1)}
+      />
     )
   }
 
   if (!activeSession) {
     return (
-      <div style={{ padding: '32px', maxWidth: 640 }}>
-        <h1 style={{ fontSize: 24, fontWeight: 600, color: T.ink, marginBottom: 8 }}>Import PTCG Live log</h1>
-        <p style={{ fontSize: 14, color: T.ink2, marginBottom: 16 }}>
-          Start a session first so the import knows which deck and event these games belong to.
-        </p>
-        <button type="button" onClick={() => navigate('/create-session')} style={{ padding: '11px 18px', background: T.ink, color: '#fff', border: 'none', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
-          New session
-        </button>
-      </div>
+      <GuardScreen
+        isDesktop={isDesktop}
+        message="Start a session first so the import knows which deck and event these games belong to."
+        action="New session"
+        onAction={() => navigate('/create-session')}
+        onBack={() => navigate(-1)}
+      />
     )
   }
 
   // ── Page ─────────────────────────────────────────────────────────────────────
 
   return (
-    <div style={{ padding: '24px 32px 60px', maxWidth: 780 }}>
+    <div data-testid="import-log-page" style={isDesktop ? { padding: '24px 32px 60px', maxWidth: 780 } : { padding: '0 0 60px' }}>
+      {!isDesktop && <BackHeader onBack={() => navigate(-1)} />}
+      <div data-testid="import-log-body" style={isDesktop ? undefined : { padding: '16px 16px 0' }}>
       <div style={{ fontSize: 13, color: T.ink3 }}>
         {activeDeck?.name} {activeVersion?.versionLabel} · playing as {username}
       </div>
-      <h1 style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-0.025em', margin: '4px 0 20px', color: T.ink }}>
-        Import PTCG Live log
-      </h1>
+      {isDesktop && (
+        <h1 style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-0.025em', margin: '4px 0 20px', color: T.ink }}>
+          Import PTCG Live log
+        </h1>
+      )}
 
-      <div style={{ background: T.surface, borderRadius: 16, boxShadow: T.shadow1, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ background: T.surface, borderRadius: 16, boxShadow: T.shadow1, padding: isDesktop ? 20 : 14, display: 'flex', flexDirection: 'column', gap: 14, marginTop: isDesktop ? 0 : 12 }}>
         <div>
           <div style={{ fontSize: 14, fontWeight: 600, color: T.ink, marginBottom: 8 }}>Paste the log</div>
           <Textarea
@@ -260,7 +307,7 @@ export default function ImportLog() {
           const critical = unseen.filter(c => c.isCritical)
           const input = inputs[i] ?? { setupQuality: null, brickLevel: null }
           return (
-            <div key={i} style={{ background: '#FAF8F3', borderRadius: 12, padding: 16 }}>
+            <div key={i} style={{ background: '#FAF8F3', borderRadius: 12, padding: isDesktop ? 16 : 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
                 <span style={{ fontFamily: T.mono, fontSize: 11, fontWeight: 700, color: T.ink3, letterSpacing: '0.1em' }}>
                   {games.length > 1 ? `GAME ${i + 1}` : 'GAME'}
@@ -307,7 +354,7 @@ export default function ImportLog() {
               )}
 
               {/* The two fields the log cannot know */}
-              <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+              <div data-testid={`game-fields-${i}`} style={{ marginTop: 12, display: 'grid', gridTemplateColumns: isDesktop ? '1fr 1fr' : '1fr', gap: 14 }}>
                 <div>
                   <div style={{ fontSize: 12, fontWeight: 600, color: T.ink, marginBottom: 6 }}>Setup quality *</div>
                   <div style={{ display: 'flex', gap: 5 }}>
@@ -317,7 +364,7 @@ export default function ImportLog() {
                         type="button"
                         onClick={() => setGameInput(i, { setupQuality: n as SetupQuality })}
                         style={{
-                          flex: 1, padding: '9px 0', borderRadius: 8, cursor: 'pointer',
+                          flex: 1, padding: '9px 0', minHeight: isDesktop ? undefined : TOUCH_MIN, borderRadius: 8, cursor: 'pointer',
                           fontFamily: T.mono, fontSize: 13, fontWeight: 700,
                           background: input.setupQuality === n ? T.ink : '#FFFFFF',
                           color: input.setupQuality === n ? '#fff' : T.ink2,
@@ -331,14 +378,14 @@ export default function ImportLog() {
                 </div>
                 <div>
                   <div style={{ fontSize: 12, fontWeight: 600, color: T.ink, marginBottom: 6 }}>Brick level *</div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+                  <div data-testid={`brick-options-${i}`} style={{ display: 'grid', gridTemplateColumns: isDesktop ? 'repeat(4, 1fr)' : 'repeat(2, 1fr)', gap: 5 }}>
                     {(['none', 'mild', 'moderate', 'heavy'] as BrickLevel[]).map(b => (
                       <button
                         key={b}
                         type="button"
                         onClick={() => setGameInput(i, { brickLevel: b })}
                         style={{
-                          padding: '9px 2px', borderRadius: 8, cursor: 'pointer', fontSize: 11, fontWeight: 500,
+                          padding: '9px 2px', minHeight: isDesktop ? undefined : TOUCH_MIN, borderRadius: 8, cursor: 'pointer', fontSize: isDesktop ? 11 : 13, fontWeight: 500,
                           background: input.brickLevel === b ? T.bg2 : '#FFFFFF',
                           color: input.brickLevel === b ? T.ink : T.ink2,
                           border: `1px solid ${input.brickLevel === b ? T.ink : T.hairline}`,
@@ -366,11 +413,11 @@ export default function ImportLog() {
         )}
 
         {needsCause && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isDesktop ? '1fr 1fr' : '1fr', gap: 14 }}>
             <div>
               <div style={{ fontSize: 13, fontWeight: 500, color: T.ink, marginBottom: 6 }}>Primary cause *</div>
               <Select value={primaryCause} onValueChange={setPrimaryCause}>
-                <SelectTrigger className="py-2 text-xs"><SelectValue placeholder="Select…" /></SelectTrigger>
+                <SelectTrigger className={isDesktop ? 'py-2 text-xs' : 'min-h-11 text-sm'}><SelectValue placeholder="Select…" /></SelectTrigger>
                 <SelectContent>
                   {PRIMARY_CAUSES.map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
                 </SelectContent>
@@ -385,7 +432,7 @@ export default function ImportLog() {
                     type="button"
                     onClick={() => setAvoidableLoss(opt.val)}
                     style={{
-                      flex: 1, padding: '9px', borderRadius: 8, cursor: 'pointer',
+                      flex: 1, padding: '9px', minHeight: isDesktop ? undefined : TOUCH_MIN, borderRadius: 8, cursor: 'pointer',
                       fontFamily: T.mono, fontSize: 12, fontWeight: 600,
                       background: avoidableLoss === opt.val ? T.bg2 : '#FFFFFF',
                       color: avoidableLoss === opt.val ? T.ink : T.ink2,
@@ -401,9 +448,12 @@ export default function ImportLog() {
         )}
       </div>
 
-      <div style={{ display: 'flex', gap: 10, marginTop: 18, justifyContent: 'flex-end', alignItems: 'center' }}>
+      <div
+        data-testid="import-footer"
+        style={{ display: 'flex', flexWrap: isDesktop ? 'nowrap' : 'wrap', gap: 10, marginTop: 18, justifyContent: 'flex-end', alignItems: 'center' }}
+      >
         {games.length > 1 && (
-          <span style={{ marginRight: 'auto', fontSize: 13, color: T.ink2 }}>
+          <span style={{ marginRight: 'auto', fontSize: 13, color: T.ink2, flexBasis: isDesktop ? undefined : '100%' }}>
             {games.length} games → one match, series {wins}–{losses}
           </span>
         )}
@@ -413,12 +463,15 @@ export default function ImportLog() {
           placeholder="Round #"
           value={roundNumber}
           onChange={(e) => setRoundNumber(e.target.value)}
-          style={{ width: 100, padding: '11px 12px', borderRadius: 12, border: `1px solid ${T.hairline}`, fontSize: 14, fontFamily: 'inherit' }}
+          style={{
+            width: isDesktop ? 100 : undefined, flex: isDesktop ? undefined : '1 1 100%', minHeight: isDesktop ? undefined : TOUCH_MIN,
+            padding: '11px 12px', borderRadius: 12, border: `1px solid ${T.hairline}`, fontSize: 14, fontFamily: 'inherit',
+          }}
         />
         <button
           type="button"
           onClick={() => navigate(-1)}
-          style={{ padding: '12px 20px', borderRadius: 12, background: '#FFFFFF', color: T.ink2, border: `1px solid ${T.hairline}`, fontSize: 14, fontWeight: 500, cursor: 'pointer' }}
+          style={{ padding: '12px 20px', flex: isDesktop ? undefined : '1 1 0', minHeight: isDesktop ? undefined : TOUCH_MIN, borderRadius: 12, background: '#FFFFFF', color: T.ink2, border: `1px solid ${T.hairline}`, fontSize: 14, fontWeight: 500, cursor: 'pointer' }}
         >
           Cancel
         </button>
@@ -427,13 +480,15 @@ export default function ImportLog() {
           onClick={handleSave}
           disabled={games.length === 0 || saving}
           style={{
-            padding: '12px 22px', borderRadius: 12, background: T.ink, color: '#fff', border: 'none',
+            padding: '12px 22px', flex: isDesktop ? undefined : '2 1 0', minHeight: isDesktop ? undefined : TOUCH_MIN,
+            borderRadius: 12, background: T.ink, color: '#fff', border: 'none',
             fontSize: 14, fontWeight: 600, cursor: games.length === 0 ? 'not-allowed' : 'pointer',
             opacity: games.length === 0 || saving ? 0.5 : 1,
           }}
         >
           {saving ? 'Saving…' : 'Review and save'}
         </button>
+      </div>
       </div>
     </div>
   )
