@@ -116,6 +116,21 @@ async function downloadInProgress() {
   await waitFor(() => expect(tile.textContent).toContain('Waiting for the request limit · resumes in 4:00'))
 }
 
+/** An action tile: an icon chip, then a title and a subtitle that each stay on one line. */
+function expectActionTile(name: string, kind: 'button' | 'link', size = '1x1') {
+  const tile = screen.getByRole(kind, { name })
+  expect(tile.getAttribute('data-size')).toBe(size)
+  expect(tile.querySelector('svg[aria-hidden], [aria-hidden] svg')).not.toBeNull()
+  const title = within(tile).getByText(name)
+  expect(title.className).toContain('truncate')
+  expect(title.className).toContain('whitespace-nowrap')
+  const sub = title.nextElementSibling as HTMLElement
+  expect(sub.className).toContain('truncate')
+  expect(tile.className).toMatch(/hover:/)
+  expect(tile.className).toMatch(/active:/)
+  return tile
+}
+
 let desktop = false
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
@@ -435,7 +450,7 @@ describe('Meta overview on a phone', () => {
     await metaDb.syncJobs.put(failedStandings(B))
     renderOverview()
     const sync = await screen.findByRole('button', { name: 'Sync' })
-    await waitFor(() => expect(sync.textContent).toContain('1 download failed · open to see why and retry'))
+    await waitFor(() => expect(sync.textContent).toContain('1 failed · see why and retry'))
 
     fireEvent.click(sync)
     const panel = await screen.findByRole('dialog', { name: 'Coverage' })
@@ -488,6 +503,24 @@ describe('Meta overview on a phone', () => {
     expect([...select.options].map(o => o.textContent)).toEqual(['Any', 'Fictional Org', 'Zeta Events', 'Organizer 42'])
   })
 
+  it('action tiles share one two-column grid with icons and one-line titles', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await seedTwo()
+    renderOverview()
+    await screen.findByRole('button', { name: 'Sync' })
+    const sync = expectActionTile('Sync', 'button', '2x1')
+    const tiles = [
+      sync,
+      expectActionTile('Filters', 'button'),
+      expectActionTile('Tournaments', 'link'),
+      expectActionTile('Import official data', 'button'),
+      expectActionTile('Periods', 'button'),
+    ]
+    const grid = sync.parentElement as HTMLElement
+    expect(grid.className).toContain('grid-cols-2')
+    for (const tile of tiles) expect(tile.parentElement).toBe(grid)
+  })
+
   it('rate-limit pause is shown with its resume time', async () => {
     localStorage.setItem(AUTO_SYNC_KEY, 'true')
     const until = NOW.getTime() + 4 * 60_000
@@ -508,6 +541,25 @@ describe('Meta overview on a phone', () => {
 })
 
 describe('Meta overview on desktop', () => {
+  it('desktop: four equal action tiles in one four-column grid, title kept with its summary', async () => {
+    desktop = true
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await seedTwo()
+    renderOverview()
+    await screen.findByRole('button', { name: 'Sync' })
+    const tiles = [
+      expectActionTile('Sync', 'button'),
+      expectActionTile('Tournaments', 'link'),
+      expectActionTile('Import official data', 'button'),
+      expectActionTile('Periods', 'button'),
+    ]
+    const grid = tiles[0].parentElement as HTMLElement
+    expect(grid.className).toContain('grid-cols-4')
+    for (const tile of tiles) expect(tile.parentElement).toBe(grid)
+    const page = screen.getByRole('heading', { level: 1, name: 'Meta' }).closest('header')?.parentElement as HTMLElement
+    expect(page.className).toContain('content-start')
+    expect(screen.queryByRole('button', { name: 'Filters' })).toBeNull()
+  })
   it('desktop: the Coverage tile shows download progress and the request-limit wait', async () => {
     desktop = true
     await downloadInProgress()
@@ -535,7 +587,7 @@ describe('Meta overview on desktop', () => {
     await metaDb.syncJobs.put(failedStandings(B))
     renderOverview()
     const sync = await screen.findByRole('button', { name: 'Sync' })
-    await waitFor(() => expect(sync.textContent).toContain('1 download failed · open to see why and retry'))
+    await waitFor(() => expect(sync.textContent).toContain('1 failed · see why and retry'))
 
     fireEvent.click(sync)
     const panel = await screen.findByRole('dialog', { name: 'Coverage' })

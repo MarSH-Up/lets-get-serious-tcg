@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
 import { toast } from 'sonner'
+import { CalendarDays, FileInput, RefreshCw, SlidersHorizontal, Trophy } from 'lucide-react'
 import { BentoGrid, BentoTile, StatTile } from '@/components/bento'
 import { ArchetypeShareList } from '@/components/meta/ArchetypeShareList'
 import { CoveragePanel } from '@/components/meta/CoveragePanel'
@@ -61,18 +62,34 @@ function syncLine(status: MetaSyncStatus | undefined, now: number): string {
   return `Up to date · ${last}`
 }
 
-/** Failed downloads never retry on their own, so the tile says where the reason and the retry are. */
-function syncBody(status: MetaSyncStatus | undefined, now: number): JSX.Element {
+/** Failed downloads never retry on their own, so the Sync tile says where the reason and the retry are. */
+function failedLine(status: MetaSyncStatus | undefined): ReactNode {
   const failed = status?.summary.failed ?? 0
+  if (failed === 0) return null
+  return <span className="mt-1 truncate text-xs font-medium whitespace-nowrap text-destructive">{`${failed} failed · see why and retry`}</span>
+}
+
+type ActionTileProps = {
+  title: string
+  sub: string
+  icon: ReactNode
+  size?: '1x1' | '2x1'
+  extra?: ReactNode
+} & ({ to: string; onClick?: never } | { onClick: () => void; to?: never })
+
+/**
+ * One Meta action, shaped like the Home action tiles: an icon chip, a title and a muted subtitle that each
+ * stay on one line (the full subtitle is its tooltip), equal widths in the grid.
+ */
+function ActionTile({ title, sub, icon, size = '1x1', extra, ...action }: ActionTileProps) {
   return (
-    <>
-      <span className="text-sm">{syncLine(status, now)}</span>
-      {failed > 0 && (
-        <span className="mt-1 text-xs font-medium text-destructive">
-          {`${plural(failed, 'download')} failed · open to see why and retry`}
-        </span>
-      )}
-    </>
+    <BentoTile size={size} icon={icon} label={title} className="hover:border-foreground/20 hover:shadow-(--lgs-shadow2)" {...action}>
+      <span className="truncate text-sm font-semibold tracking-tight whitespace-nowrap">{title}</span>
+      <span className="mt-0.5 truncate text-xs whitespace-nowrap text-muted-foreground" title={sub}>
+        {sub}
+      </span>
+      {extra}
+    </BentoTile>
   )
 }
 
@@ -317,11 +334,33 @@ export function MetaOverview(): JSX.Element {
     </>
   )
   const summary = filterSummary(filters, meta.window)
+  const syncTile = (size: '1x1' | '2x1') => (
+    <ActionTile
+      title="Sync"
+      sub={syncLine(status, now)}
+      icon={<RefreshCw />}
+      size={size}
+      extra={failedLine(status)}
+      onClick={() => setSheet('coverage')}
+    />
+  )
+  const tournamentsTile = <ActionTile title="Tournaments" sub="Browse and download" icon={<Trophy />} to="/meta/tournaments" />
+  const importTile = (
+    <ActionTile title="Import official data" sub="Official datasets" icon={<FileInput />} onClick={() => setSheet('import')} />
+  )
+  const periodsTile = (
+    <ActionTile
+      title="Periods"
+      sub={meta.currentPeriod?.name ?? 'No current period'}
+      icon={<CalendarDays />}
+      onClick={() => setSheet('periods')}
+    />
+  )
 
   if (isDesktop) {
     return (
-      <div className="mx-auto grid max-w-6xl gap-6 p-8">
-        <header className="grid gap-1">
+      <div className="mx-auto grid max-w-6xl content-start gap-6 p-8">
+        <header className="grid content-start gap-1">
           <h1 className="text-2xl font-semibold tracking-tight">Meta</h1>
           <p className="text-sm text-muted-foreground">{summary}</p>
         </header>
@@ -351,18 +390,10 @@ export function MetaOverview(): JSX.Element {
           </>
         )}
         <div className="grid grid-cols-4 gap-3">
-          <BentoTile size="2x1" title="Sync" onClick={() => setSheet('coverage')}>
-            {syncBody(status, now)}
-          </BentoTile>
-          <BentoTile size="1x1" title="Tournaments" to="/meta/tournaments">
-            <span className="text-xs text-muted-foreground">Browse and download</span>
-          </BentoTile>
-          <BentoTile size="1x1" title="Import official data" onClick={() => setSheet('import')}>
-            <span className="text-xs text-muted-foreground">Official datasets</span>
-          </BentoTile>
-          <BentoTile size="1x1" title="Periods" onClick={() => setSheet('periods')}>
-            <span className="text-xs text-muted-foreground">{meta.currentPeriod?.name ?? 'No current period'}</span>
-          </BentoTile>
+          {syncTile('1x1')}
+          {tournamentsTile}
+          {importTile}
+          {periodsTile}
         </div>
         {sheets}
       </div>
@@ -394,21 +425,11 @@ export function MetaOverview(): JSX.Element {
             <StatTile label="Entries" value={meta.share.totalEntries} sub={entriesSub} />
           </>
         )}
-        <BentoTile size="2x1" title="Sync" onClick={() => setSheet('coverage')}>
-          {syncBody(status, now)}
-        </BentoTile>
-        <BentoTile size="1x1" title="Filters" onClick={() => setSheet('filters')}>
-          <span className="text-xs text-muted-foreground">Source, dates, players and more</span>
-        </BentoTile>
-        <BentoTile size="1x1" title="Tournaments" to="/meta/tournaments">
-          <span className="text-xs text-muted-foreground">Browse and download</span>
-        </BentoTile>
-        <BentoTile size="1x1" title="Import official data" onClick={() => setSheet('import')}>
-          <span className="text-xs text-muted-foreground">Official datasets</span>
-        </BentoTile>
-        <BentoTile size="1x1" title="Periods" onClick={() => setSheet('periods')}>
-          <span className="text-xs text-muted-foreground">{meta.currentPeriod?.name ?? 'No current period'}</span>
-        </BentoTile>
+        {syncTile('2x1')}
+        <ActionTile title="Filters" sub="Source, dates, players and more" icon={<SlidersHorizontal />} onClick={() => setSheet('filters')} />
+        {tournamentsTile}
+        {importTile}
+        {periodsTile}
       </BentoGrid>
       {sheets}
     </div>
