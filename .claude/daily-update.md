@@ -88,6 +88,6 @@ Developer: Mario
 - Tournament page: standings with the official record, metagame share, pairings by round (byes and double losses counted apart), decklists and top cut. You can change an archetype mapping or the tournament's period, and confirm or reject "same event" suggestions. Going back keeps your filters
 - Live tournaments keep updating: an event still being played is downloaded again every hour until it finishes, plus once after, can be refreshed by hand, and its metagame reads "Provisional"
 - Competitive periods (rotations) can be viewed and edited, and a tournament can be pinned to a period by hand
-- Official results can be imported by hand from a JSON file. The import screen now lists past imports and can delete one after you confirm, which removes it from every view and from backups
+- Official results can be imported by hand from a JSON file. The import screen now lists past imports and can delete one after you confirm, which removes it from every view and from future backups
 - A connection that drops in the middle of a download is now retried on its own instead of failing for good
 - App version is now v1.7.0 (not deployed)
