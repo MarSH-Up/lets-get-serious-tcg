@@ -83,11 +83,11 @@ function summarize(series: MatchSeries[]): RateSummary {
   return { record, winRate: matchWinRate(record) }
 }
 
-/** Defensive: the series row names this plan, and the version, when known, is the plan's. */
+/** Defensive: the series row names this plan and its deck version is the plan's. Unknown versions are excluded (spec 6.1). */
 function belongsToPlan(plan: TestingPlan, s: MatchSeries): boolean {
   if (s.row?.testingPlanId !== plan.id) return false
   const versionId = s.row.myDeckVersionId ?? s.lead?.myDeckVersionId
-  return versionId === undefined || versionId === plan.deckVersionId
+  return versionId === plan.deckVersionId
 }
 
 function targetProgress(target: PlanTarget, series: MatchSeries[]): TargetProgress {
@@ -175,7 +175,7 @@ function applyBaselineFilter(series: MatchSeries[], filter: BaselineFilter): Mat
 }
 
 function rateOf(record: MatchRecord): number {
-  return record.wins / record.n
+  return matchWinRate(record)?.rate ?? 0
 }
 
 function adjustedComparison(

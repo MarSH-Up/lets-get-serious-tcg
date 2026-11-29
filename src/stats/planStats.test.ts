@@ -23,6 +23,7 @@ interface Spec {
   scope?: 'game' | 'series'
   gameOverrides?: Partial<MatchLog>[]
   verification?: 'verified' | 'legacy_assumed'
+  noVersion?: boolean
 }
 
 function build(spec: Spec = {}): MatchSeries {
@@ -41,7 +42,7 @@ function build(spec: Spec = {}): MatchSeries {
     location: 'home',
     myDeck: 'Dragapult',
     myDeckVersion: 'v1',
-    myDeckVersionId: versionId,
+    ...(spec.noVersion ? {} : { myDeckVersionId: versionId }),
     bestOf,
     opponentDeck: spec.archetype ?? 'dragapult',
     opponentArchetypeId: spec.archetype ?? 'dragapult',
@@ -59,7 +60,7 @@ function build(spec: Spec = {}): MatchSeries {
   const row: SeriesRow = {
     id,
     sessionId: 'sess',
-    myDeckVersionId: versionId,
+    ...(spec.noVersion ? {} : { myDeckVersionId: versionId }),
     bestOf,
     verification: spec.verification ?? 'verified',
     ...(spec.verification === 'legacy_assumed' ? {} : { end }),
@@ -153,6 +154,12 @@ describe('planProgress', () => {
 
   it('ignores a series of another deck version even with the same plan id', () => {
     const p = planProgress(plan(), [build({ versionId: 'other' }), build()])
+    expect(p.targets[0].completed).toBe(1)
+    expect(p.overall.n).toBe(1)
+  })
+
+  it('excludes a series whose deck version is unknown', () => {
+    const p = planProgress(plan(), [build({ noVersion: true }), build()])
     expect(p.targets[0].completed).toBe(1)
     expect(p.overall.n).toBe(1)
   })
@@ -263,6 +270,12 @@ describe('planAnalysis', () => {
     const orphan = plan({ deckVersionId: VERSION_ID, versionLabel: 'v1 (deleted)' })
     const a = planAnalysis(orphan, [build()], null)
     expect(a.overall.record.n).toBe(1)
+  })
+
+  it('analysis excludes a series whose deck version is unknown', () => {
+    const a = planAnalysis(plan(), [build({ noVersion: true }), build()], null)
+    expect(a.overall.record.n).toBe(1)
+    expect(a.firstSecond.first.games).toBe(1)
   })
 
   it('defensively drops series of another version', () => {
