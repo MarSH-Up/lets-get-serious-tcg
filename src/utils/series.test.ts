@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { groupIntoSeries, backfillSeriesIds, seriesRecord } from './series'
+import { groupIntoSeries, backfillSeriesIds, seriesRecord, gamesDecideMatch } from './series'
 import type { MatchLog, SeriesContext, SeriesRow } from '../types'
 
 let counter = 0
@@ -332,5 +332,25 @@ describe('groupIntoSeries with series rows and legacy status', () => {
     expect(withRow.context.opponentDeck).toBe('Row Deck')
     expect(legacy.context.opponentDeck).toBe('Lead Deck')
     expect(legacy.context.sessionId).toBe('s1')
+  })
+})
+
+describe('gamesDecideMatch', () => {
+  it('a BO1 is decided by exactly one game, whatever its result', () => {
+    expect(gamesDecideMatch(1, ['win'])).toBe(true)
+    expect(gamesDecideMatch(1, ['loss'])).toBe(true)
+    expect(gamesDecideMatch(1, ['tie'])).toBe(true)
+    expect(gamesDecideMatch(1, [])).toBe(false)
+    expect(gamesDecideMatch(1, ['win', 'loss'])).toBe(false)
+  })
+
+  it('a BO3 is decided when someone has two wins', () => {
+    expect(gamesDecideMatch(3, ['win', 'win'])).toBe(true)
+    expect(gamesDecideMatch(3, ['loss', 'loss'])).toBe(true)
+    expect(gamesDecideMatch(3, ['win', 'loss', 'win'])).toBe(true)
+    expect(gamesDecideMatch(3, ['win', 'loss'])).toBe(false)
+    expect(gamesDecideMatch(3, ['win'])).toBe(false)
+    expect(gamesDecideMatch(3, ['win', 'loss', 'tie'])).toBe(false)
+    expect(gamesDecideMatch(3, [])).toBe(false)
   })
 })

@@ -110,17 +110,13 @@ describe('Quick log', () => {
     expect(await db.matchLogs.count()).toBe(1)
   })
 
-  it('asks how a BO1 tie ended', async () => {
+  it('treats a BO1 tie as decided by its one game', async () => {
     await start(1)
     fireEvent.click(screen.getByText('Tie'))
-    fireEvent.click(screen.getByText('Went first'))
-    chooseSetupAndBrick()
 
-    fireEvent.click(screen.getByText('Save match'))
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Choose how the match ended'))
-    expect(await db.series.count()).toBe(0)
-
-    fireEvent.click(screen.getByRole('radio', { name: 'Ended by time' }))
+    expect(screen.getByText('Decided')).toBeTruthy()
+    expect(screen.queryByRole('radio', { name: 'Ended by time' })).toBeNull()
+    // A tie is not a win, so the diagnosis is asked.
     expect(screen.getByText('Primary cause')).toBeTruthy()
   })
 })

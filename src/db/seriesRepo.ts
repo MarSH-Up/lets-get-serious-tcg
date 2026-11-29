@@ -1,6 +1,6 @@
 import { v4 as uuidv4 } from 'uuid'
 import { db } from './database'
-import { contextFromGame, inPlayOrder } from '../utils/series'
+import { contextFromGame, gamesDecideMatch, inPlayOrder } from '../utils/series'
 import type {
   AssessmentScope,
   BrickLevel,
@@ -138,13 +138,6 @@ function assertOnlyKeys(value: unknown, allowed: readonly string[], what: string
   }
 }
 
-/** BO3 needs two wins or two losses; a BO1 is decided by its one game. */
-function gamesDecide(bestOf: number, results: MatchResult[]): boolean {
-  const wins = results.filter(r => r === 'win').length
-  const losses = results.filter(r => r === 'loss').length
-  return bestOf === 3 ? wins >= 2 || losses >= 2 : results.length === 1
-}
-
 function hasDuplicateGameNumbers(games: MatchLog[]): boolean {
   const numbers = games.map(g => g.gameNumber).filter((n): n is number => n != null)
   return new Set(numbers).size < numbers.length
@@ -165,7 +158,7 @@ function validateOutcome(end: SeriesEnd, override: MatchResult | undefined, best
   if (results.length === 0 && !allowedOverrides) throw new SeriesValidationError(`A ${end} needs at least one game`)
   if (results.length > bestOf) throw new SeriesValidationError(`Best of ${bestOf} allows at most ${bestOf} games`)
 
-  if (end === 'decided' && !gamesDecide(bestOf, results)) {
+  if (end === 'decided' && !gamesDecideMatch(bestOf, results)) {
     throw new SeriesValidationError('A decided match needs a winner')
   }
 }
@@ -293,7 +286,7 @@ export async function updateGame(id: string, edit: GameEdit): Promise<Mutation> 
     // Throwing aborts the transaction, so a refused edit writes nothing.
     const row = after.row
     if (row?.verification === 'verified' && row.end === 'decided'
-      && !gamesDecide(row.bestOf ?? 1, after.games.map(g => g.result))) {
+      && !gamesDecideMatch(row.bestOf ?? 1, after.games.map(g => g.result))) {
       throw new SeriesValidationError('This change leaves the match undecided. Change how it ended first.')
     }
     if ('gameNumber' in edit && !hasDuplicateGameNumbers(before.games) && hasDuplicateGameNumbers(after.games)) {
