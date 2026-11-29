@@ -5,12 +5,18 @@ import { restoreBundle } from './restore'
 import { buildExportBundle, parseExportBundle } from '../utils/exportBundle'
 import type { RestorePayload } from '../utils/exportBundle'
 import bundleV1 from '../utils/__fixtures__/bundle-v1.json'
-import type { MatchLog, SeriesRow, TestingPlan } from '../types'
+import officialDataset from '../meta/__fixtures__/official-dataset.v1.json'
+import { metaDb } from '../meta/db'
+import { importOfficialDataset } from '../meta/officialImport/importer'
+import { OfficialDatasetSchema } from '../meta/officialImport/schema'
+import type { ArchetypeMapping, CompetitivePeriod, MatchLog, SeriesRow, TestingPlan, TournamentPeriodOverride } from '../types'
 
 async function clearAll() {
   await Promise.all([
     db.matchLogs.clear(), db.series.clear(), db.sessions.clear(),
     db.decks.clear(), db.deckVersions.clear(), db.archetypes.clear(), db.testingPlans.clear(),
+    db.archetypeMappings.clear(), db.competitivePeriods.clear(), db.tournamentPeriodOverrides.clear(),
+    ...metaDb.tables.map(t => t.clear()),
   ])
 }
 
@@ -36,7 +42,30 @@ function seriesRow(overrides: Partial<SeriesRow> = {}): SeriesRow {
 
 const emptyPayload: RestorePayload = {
   matches: [], series: [], testingPlans: [], sessions: [], decks: [], versions: [], archetypes: [],
+  archetypeMappings: [], competitivePeriods: [], tournamentPeriodOverrides: [], officialImports: [],
 }
+
+const NOW = '2026-11-29T12:00:00.000Z'
+
+function mapping(overrides: Partial<ArchetypeMapping> = {}): ArchetypeMapping {
+  return {
+    id: 'limitless-play:gardevoir', provider: 'limitless-play', externalId: 'gardevoir', archetypeId: 'gardevoir-ex',
+    mappedBy: 'auto', createdAt: '2026-11-20T10:00:00.000Z', updatedAt: '2026-11-20T10:00:00.000Z',
+    ...overrides,
+  }
+}
+
+const PERIOD: CompetitivePeriod = {
+  id: 'user-period-1', name: 'Sample period', format: 'STANDARD', platform: 'any', effectiveFrom: '2026-09-01',
+  legalExpansions: ['SVI'], regulationMarks: ['G', 'H'], source: 'user', verification: 'unverified', version: 1,
+}
+
+const OVERRIDE: TournamentPeriodOverride = {
+  id: 'limitless-play:t1', tournamentId: 'limitless-play:t1', periodId: 'user-period-1',
+  createdAt: '2026-11-22T10:00:00.000Z', updatedAt: '2026-11-22T10:00:00.000Z',
+}
+
+const DATASET = OfficialDatasetSchema.parse(officialDataset)
 
 function plan(overrides: Partial<TestingPlan> = {}): TestingPlan {
   return {
@@ -59,10 +88,11 @@ function plan(overrides: Partial<TestingPlan> = {}): TestingPlan {
   }
 }
 
-function bundleOf({ seriesRows = [], testingPlans = [] }: { seriesRows?: SeriesRow[]; testingPlans?: TestingPlan[] }) {
+function bundleOf(input: Partial<Parameters<typeof buildExportBundle>[0]>) {
   return buildExportBundle({
-    matches: [], seriesRows, testingPlans, sessions: [], decks: [], versions: [], archetypes: [],
+    matches: [], sessions: [], decks: [], versions: [], archetypes: [],
     exportedAt: '2026-08-24T12:00:00.000Z',
+    ...input,
   })
 }
 
@@ -73,7 +103,7 @@ describe('restoreBundle', () => {
     const payload = parseExportBundle(JSON.stringify(bundleV1))
     const result = await restoreBundle(payload)
 
-    expect(result).toEqual({ added: 3 + 1 + 1 + 2 + 1, merged: 0, danglingPlanRefs: [] })
+    expect(result).toEqual({ added: 3 + 1 + 1 + 2 + 1, merged: 0, danglingPlanRefs: [], officialImports: { added: 0, skipped: 0 } })
     expect(await db.matchLogs.count()).toBe(3)
     expect(await db.decks.count()).toBe(1)
     expect(await db.deckVersions.count()).toBe(2)
@@ -294,11 +324,160 @@ describe('restoreBundle', () => {
       expect((await db.series.get('sample-series-dangling'))?.testingPlanId).toBe('deleted-elsewhere')
     })
 
+    it('keeps the local revisions, objectives and origin when the backup plan lacks them', async () => {
+      const revisions = [{ at: '2026-08-20T10:00:00.000Z', field: 'hypothesis' as const, previous: 'Older idea' }]
+      // Objectives and a non-manual origin are what a newer app writes; whatever is local must survive.
+      const local = plan({
+        revisions,
+        skillObjectives: [{ id: 'obj-1', text: 'Count prizes before Boss' }],
+        origin: { kind: 'template', name: 'Sample template' },
+      } as unknown as Partial<TestingPlan>)
+      await db.testingPlans.put(local)
+      const bare: Partial<TestingPlan> = plan({ hypothesis: 'backup hypothesis' })
+      delete bare.revisions
+      delete bare.skillObjectives
+      delete bare.origin
+
+      await restoreBundle(parseExportBundle(JSON.stringify(bundleOf({ testingPlans: [bare as TestingPlan] }))))
+
+      const row = await db.testingPlans.get('sample-plan-1')
+      expect(row?.hypothesis).toBe('backup hypothesis')
+      expect(row?.revisions).toEqual(local.revisions)
+      expect(row?.skillObjectives).toEqual(local.skillObjectives)
+      expect(row?.origin).toEqual(local.origin)
+    })
+
+    it('gives a backup plan absent locally the default revisions, objectives and origin', async () => {
+      const bare: Partial<TestingPlan> = plan()
+      delete bare.revisions
+      delete bare.skillObjectives
+      delete bare.origin
+
+      await restoreBundle(parseExportBundle(JSON.stringify(bundleOf({ testingPlans: [bare as TestingPlan] }))))
+
+      const row = await db.testingPlans.get('sample-plan-1')
+      expect(row?.revisions).toEqual([])
+      expect(row?.skillObjectives).toEqual([])
+      expect(row?.origin).toEqual({ kind: 'manual' })
+    })
+
     it('writes nothing when the backup has malformed plans', async () => {
       const bad = JSON.stringify({ ...bundleOf({ seriesRows: [seriesRow()] }), testingPlans: [{ id: 'x' }] })
       expect(() => parseExportBundle(bad)).toThrow('malformed testing plans')
       expect(await db.series.count()).toBe(0)
       expect(await db.testingPlans.count()).toBe(0)
+    })
+  })
+
+  describe('meta intelligence (bundle v4)', () => {
+    it('bundle v4 round trip includes the personal meta tables', async () => {
+      await db.archetypeMappings.put(mapping({ mappedBy: 'user' }))
+      await db.competitivePeriods.put(PERIOD)
+      await db.tournamentPeriodOverrides.put(OVERRIDE)
+      const before = {
+        archetypeMappings: await db.archetypeMappings.toArray(),
+        competitivePeriods: await db.competitivePeriods.toArray(),
+        tournamentPeriodOverrides: await db.tournamentPeriodOverrides.toArray(),
+      }
+
+      const bundle = bundleOf(before)
+      await clearAll()
+      const result = await restoreBundle(parseExportBundle(JSON.stringify(bundle)))
+
+      expect(await db.archetypeMappings.toArray()).toEqual(before.archetypeMappings)
+      expect(await db.competitivePeriods.toArray()).toEqual(before.competitivePeriods)
+      expect(await db.tournamentPeriodOverrides.toArray()).toEqual(before.tournamentPeriodOverrides)
+      expect(result).toMatchObject({ added: 3, merged: 0 })
+    })
+
+    it('v1, v2 and v3 bundles restore with meta tables untouched', async () => {
+      const localMapping = mapping({ mappedBy: 'user' })
+      const seed = async () => {
+        await db.archetypeMappings.put(localMapping)
+        await db.competitivePeriods.put(PERIOD)
+        await db.tournamentPeriodOverrides.put(OVERRIDE)
+      }
+      const expectUntouched = async () => {
+        expect(await db.archetypeMappings.toArray()).toEqual([localMapping])
+        expect(await db.competitivePeriods.toArray()).toEqual([PERIOD])
+        expect(await db.tournamentPeriodOverrides.toArray()).toEqual([OVERRIDE])
+        expect(await metaDb.officialImports.count()).toBe(0)
+      }
+      const strip = (version: number, keys: string[]) => {
+        const old: Record<string, unknown> = { ...bundleOf({ seriesRows: [seriesRow()], testingPlans: [plan()] }), version }
+        for (const key of keys) delete old[key]
+        return JSON.stringify(old)
+      }
+      const meta = ['archetypeMappings', 'competitivePeriods', 'tournamentPeriodOverrides', 'officialImports']
+
+      for (const text of [JSON.stringify(bundleV1), strip(2, ['testingPlans', ...meta]), strip(3, meta)]) {
+        await clearAll()
+        await seed()
+        const result = await restoreBundle(parseExportBundle(text))
+        expect(result.added).toBeGreaterThan(0)
+        await expectUntouched()
+      }
+    })
+
+    it('restore keeps a local user mapping over a backup auto mapping', async () => {
+      const local = mapping({ archetypeId: 'gardevoir-ex', mappedBy: 'user', updatedAt: '2026-11-25T10:00:00.000Z' })
+      await db.archetypeMappings.put(local)
+      await restoreBundle({ ...emptyPayload, archetypeMappings: [mapping({ archetypeId: 'other-deck', mappedBy: 'auto' })] })
+      expect(await db.archetypeMappings.get(local.id)).toEqual(local)
+    })
+
+    it('a backup user mapping replaces a local one, auto or user', async () => {
+      await db.archetypeMappings.bulkPut([
+        mapping({ mappedBy: 'auto' }),
+        mapping({ id: 'limitless-play:charizard', externalId: 'charizard', archetypeId: 'charizard-ex', mappedBy: 'user' }),
+      ])
+      await restoreBundle({
+        ...emptyPayload,
+        archetypeMappings: [
+          mapping({ archetypeId: 'gardevoir-ex-alt', mappedBy: 'user' }),
+          mapping({ id: 'limitless-play:charizard', externalId: 'charizard', archetypeId: 'charizard-pidgeot', mappedBy: 'user' }),
+        ],
+      })
+      expect((await db.archetypeMappings.get('limitless-play:gardevoir'))).toMatchObject({ archetypeId: 'gardevoir-ex-alt', mappedBy: 'user' })
+      expect((await db.archetypeMappings.get('limitless-play:charizard'))?.archetypeId).toBe('charizard-pidgeot')
+    })
+
+    it('merges periods and overrides by id like any other row', async () => {
+      await db.competitivePeriods.put({ ...PERIOD, name: 'Local name' })
+      await db.tournamentPeriodOverrides.put({ ...OVERRIDE, periodId: 'local-period' })
+      const result = await restoreBundle({
+        ...emptyPayload,
+        competitivePeriods: [{ ...PERIOD, version: 2 }],
+        tournamentPeriodOverrides: [OVERRIDE],
+      })
+      expect(await db.competitivePeriods.get(PERIOD.id)).toEqual({ ...PERIOD, version: 2 })
+      expect((await db.tournamentPeriodOverrides.get(OVERRIDE.id))?.periodId).toBe('user-period-1')
+      expect(result).toMatchObject({ added: 0, merged: 2 })
+    })
+
+    it('restore re-imports absent official datasets and skips present ones', async () => {
+      const other = OfficialDatasetSchema.parse({
+        ...officialDataset,
+        source: { name: 'Another Sample Source' },
+      })
+      await importOfficialDataset(DATASET, NOW)
+      const presentImport = await metaDb.officialImports.toArray()
+
+      const result = await restoreBundle({ ...emptyPayload, officialImports: [DATASET, other] })
+
+      expect(result.officialImports).toEqual({ added: 1, skipped: 1 })
+      const imports = await metaDb.officialImports.orderBy('importedAt').toArray()
+      expect(imports).toHaveLength(2)
+      expect(imports).toContainEqual(presentImport[0])
+      expect(imports.map(i => i.sourceName).sort()).toEqual(['Another Sample Source', 'Sample Official Results'])
+    })
+
+    it('restoring official datasets twice adds nothing the second time', async () => {
+      const payload = { ...emptyPayload, officialImports: [DATASET] }
+      expect((await restoreBundle(payload)).officialImports).toEqual({ added: 1, skipped: 0 })
+      const tournaments = await metaDb.tournaments.count()
+      expect((await restoreBundle(payload)).officialImports).toEqual({ added: 0, skipped: 1 })
+      expect(await metaDb.tournaments.count()).toBe(tournaments)
     })
   })
 })

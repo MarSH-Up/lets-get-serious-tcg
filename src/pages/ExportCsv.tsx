@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { db } from '@/db/database'
+import { metaDb } from '@/meta/db'
 import { exportToCsv } from '@/utils/exportCsv'
 import { restoreBundle } from '@/db/restore'
 import { buildExportBundle, parseExportBundle } from '@/utils/exportBundle'
@@ -32,11 +33,14 @@ export default function ExportCsv() {
   const [selectedSessionId, setSelectedSessionId] = useState('')
   const [totalCount, setTotalCount] = useState(0)
   const [includeLogs, setIncludeLogs] = useState(true)
+  const [officialCount, setOfficialCount] = useState(0)
+  const [includeOfficial, setIncludeOfficial] = useState(false)
   const [restoring, setRestoring] = useState(false)
 
   useEffect(() => {
     db.sessions.orderBy('createdAt').reverse().toArray().then(setSessions)
     db.matchLogs.count().then(setTotalCount)
+    metaDb.officialImports.count().then(setOfficialCount)
   }, [])
 
   async function handleExportAll() {
@@ -63,7 +67,11 @@ export default function ExportCsv() {
   }
 
   async function handleExportBundle() {
-    const [matches, seriesRows, testingPlans, sessionRows, decks, versions, archetypes] = await Promise.all([
+    const withOfficial = includeOfficial && officialCount > 0
+    const [
+      matches, seriesRows, testingPlans, sessionRows, decks, versions, archetypes,
+      archetypeMappings, competitivePeriods, tournamentPeriodOverrides, officialImports,
+    ] = await Promise.all([
       db.matchLogs.orderBy('createdAt').toArray(),
       db.series.toArray(),
       db.testingPlans.orderBy('createdAt').toArray(),
@@ -71,13 +79,20 @@ export default function ExportCsv() {
       db.decks.orderBy('createdAt').toArray(),
       db.deckVersions.orderBy('createdAt').toArray(),
       db.archetypes.orderBy('name').toArray(),
+      db.archetypeMappings.toArray(),
+      db.competitivePeriods.toArray(),
+      db.tournamentPeriodOverrides.toArray(),
+      withOfficial ? metaDb.officialImports.orderBy('importedAt').toArray() : Promise.resolve([]),
     ])
     if (matches.length === 0 && decks.length === 0) { toast.error('Nothing to export yet'); return }
 
     const bundle = buildExportBundle({
       matches, seriesRows, testingPlans, sessions: sessionRows, decks, versions, archetypes,
+      archetypeMappings, competitivePeriods, tournamentPeriodOverrides,
+      officialImports: officialImports.map((entry) => entry.document),
       exportedAt: new Date().toISOString(),
       includeGameLogs: includeLogs,
+      includeOfficialImports: withOfficial,
     })
     downloadJson(bundle, `lets-get-serious-${new Date().toISOString().split('T')[0]}.json`)
     toast.success(`Exported ${bundle.summary.matches} matches and ${decks.length} decks`)
@@ -87,9 +102,15 @@ export default function ExportCsv() {
     setRestoring(true)
     try {
       const payload = parseExportBundle(await file.text())
-      const { added, merged, danglingPlanRefs } = await restoreBundle(payload)
+      const { added, merged, danglingPlanRefs, officialImports } = await restoreBundle(payload)
       setTotalCount(await db.matchLogs.count())
+      setOfficialCount(await metaDb.officialImports.count())
       toast.success(`Restored ${added} new and ${merged} existing records`)
+      if (officialImports.added > 0) {
+        toast.success(
+          `Imported ${officialImports.added} official ${officialImports.added === 1 ? 'dataset' : 'datasets'} again`,
+        )
+      }
       if (danglingPlanRefs.length > 0) {
         toast.warning(
           `${danglingPlanRefs.length} ${danglingPlanRefs.length === 1 ? 'match points' : 'matches point'} to a testing plan that is not on this device. They were kept as they are.`,
@@ -121,6 +142,17 @@ export default function ExportCsv() {
             <input type="checkbox" checked={includeLogs} onChange={(e) => setIncludeLogs(e.target.checked)} />
             Include raw PTCG Live logs (bigger file, lets the analysis re-read games)
           </label>
+          {officialCount > 0 && (
+            <label className="flex min-h-10 items-center gap-3 py-2 text-sm text-muted-foreground">
+              <input
+                type="checkbox"
+                className="h-5 w-5 shrink-0"
+                checked={includeOfficial}
+                onChange={(e) => setIncludeOfficial(e.target.checked)}
+              />
+              Include imported official datasets ({officialCount})
+            </label>
+          )}
           <Button className="w-full mt-2" size="lg" onClick={handleExportBundle}>
             Download full export
           </Button>

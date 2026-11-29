@@ -1,11 +1,26 @@
 import { z } from 'zod'
-import type { Archetype, Deck, DeckCard, DeckVersion, MatchLog, MatchResult, SeriesEnd, SeriesRow, Session, TestingPlan } from '../types'
+import type {
+  Archetype,
+  ArchetypeMapping,
+  CompetitivePeriod,
+  Deck,
+  DeckCard,
+  DeckVersion,
+  MatchLog,
+  MatchResult,
+  SeriesEnd,
+  SeriesRow,
+  Session,
+  TestingPlan,
+  TournamentPeriodOverride,
+} from '../types'
 import { matchRecord, matchWinRate } from '../stats/matchStats'
 import { groupIntoSeries } from './series'
 import type { SeriesStatus } from './series'
+import { OfficialDatasetSchema, type OfficialDatasetV1 } from '../meta/officialImport/schema'
 
 export const BUNDLE_FORMAT = 'lets-get-serious-export'
-export const BUNDLE_VERSION = 3
+export const BUNDLE_VERSION = 4
 
 export interface CardDelta {
   name: string
@@ -99,6 +114,14 @@ export const CODEBOOK = {
       'Id of the testing plan this match belongs to; absent means it is in no plan. Membership is explicit: matches are never assigned to a plan automatically. A matching plan may be missing from testingPlans if it was deleted.',
     addedToPlanAt:
       'On a series row: when the match was explicitly added to its plan; absent on a match logged straight into a plan. Meaningful only together with testingPlanId. A match counts as added retroactively when addedToPlanAt is set and the match was created before the plan (series createdAt earlier than the plan createdAt).',
+    archetypeMappings:
+      'Which local archetype an external archetype (provider + externalId) counts as. id is `${provider}:${externalId}`. mappedBy is auto (matched by id or exact name) or user (chosen by the player); a user mapping is never replaced by an automatic one.',
+    competitivePeriods:
+      'Legality windows used to group tournaments: format, platform (live | in_person | any), effectiveFrom and optional effectiveTo (YYYY-MM-DD, inclusive), legal expansions and regulation marks. source is bundled (shipped with the app) or user; verification is verified | unverified; version increases on each edit.',
+    tournamentPeriodOverrides:
+      'A period chosen by hand for one external tournament; id = tournamentId. It wins over the period inferred from the date and platform.',
+    officialImports:
+      'Optional: manually imported official datasets (format lgs-official-dataset, version 1), verbatim as imported. Present only when the export opted in. Downloaded tournament data (the provider cache) is never exported: it can be downloaded again.',
   },
 } as const
 
@@ -114,6 +137,11 @@ export interface ExportBundle {
   archetypes: Archetype[]
   decks: (Deck & { versions: (DeckVersion & { cardCount: number; diffFromPrevious?: VersionDiff })[] })[]
   sessions: Session[]
+  archetypeMappings: ArchetypeMapping[]
+  competitivePeriods: CompetitivePeriod[]
+  tournamentPeriodOverrides: TournamentPeriodOverride[]
+  /** Only when the export opted in. */
+  officialImports?: unknown[]
   matches: {
     seriesId: string
     result: string
@@ -143,12 +171,21 @@ export interface BundleInput {
   decks: Deck[]
   versions: DeckVersion[]
   archetypes: Archetype[]
+  archetypeMappings?: ArchetypeMapping[]
+  competitivePeriods?: CompetitivePeriod[]
+  tournamentPeriodOverrides?: TournamentPeriodOverride[]
+  /** Stored official import documents; written only with includeOfficialImports. */
+  officialImports?: unknown[]
   exportedAt: string
   includeGameLogs?: boolean
+  includeOfficialImports?: boolean
 }
 
 export function buildExportBundle(input: BundleInput): ExportBundle {
-  const { matches, seriesRows = [], testingPlans = [], sessions, decks, versions, archetypes, exportedAt, includeGameLogs = true } = input
+  const {
+    matches, seriesRows = [], testingPlans = [], sessions, decks, versions, archetypes, exportedAt, includeGameLogs = true,
+    archetypeMappings = [], competitivePeriods = [], tournamentPeriodOverrides = [], officialImports = [], includeOfficialImports = false,
+  } = input
 
   const series = groupIntoSeries(matches, seriesRows)
   const record = matchRecord(series)
@@ -203,6 +240,10 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
     archetypes,
     decks: decksWithVersions,
     sessions,
+    archetypeMappings,
+    competitivePeriods,
+    tournamentPeriodOverrides,
+    ...(includeOfficialImports ? { officialImports } : {}),
     matches: series.map(s => ({
       seriesId: s.seriesId,
       result: s.result,
@@ -231,6 +272,10 @@ export interface RestorePayload {
   decks: Deck[]
   versions: DeckVersion[]
   archetypes: Archetype[]
+  archetypeMappings: ArchetypeMapping[]
+  competitivePeriods: CompetitivePeriod[]
+  tournamentPeriodOverrides: TournamentPeriodOverride[]
+  officialImports: OfficialDatasetV1[]
 }
 
 const MALFORMED_SERIES = 'This backup has malformed match data and was not restored'
@@ -275,15 +320,57 @@ const PlanShape = z.looseObject({
   updatedAt: z.string(),
 })
 
-/** Fresh defaults for the fields every stored plan carries, when an older or hand-made file leaves them out. */
-function planDefaults(): Pick<TestingPlan, 'revisions' | 'skillObjectives' | 'origin'> {
-  return { revisions: [], skillObjectives: [], origin: { kind: 'manual' } }
-}
-
+/**
+ * revisions, skillObjectives and origin may be absent in an older or hand-made
+ * file. They are left absent here so a restore keeps the local values; restore
+ * fills the defaults only for plans this device does not have.
+ */
 function parseTestingPlans(value: unknown): TestingPlan[] {
   if (value === undefined) return []
   if (!z.array(PlanShape).safeParse(value).success) throw new Error(MALFORMED_PLANS)
-  return (value as TestingPlan[]).map(plan => ({ ...planDefaults(), ...plan }))
+  return value as TestingPlan[]
+}
+
+const MappingShape = z.looseObject({
+  id: z.string(),
+  provider: z.string(),
+  externalId: z.string(),
+  archetypeId: z.string(),
+  mappedBy: z.enum(['auto', 'user']),
+})
+
+const PeriodShape = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  format: z.string(),
+  platform: z.enum(['live', 'in_person', 'any']),
+  effectiveFrom: z.string(),
+  effectiveTo: z.string().optional(),
+  legalExpansions: z.array(z.string()),
+  regulationMarks: z.array(z.string()),
+  source: z.enum(['bundled', 'user']),
+  verification: z.enum(['verified', 'unverified']),
+  version: z.number(),
+})
+
+const OverrideShape = z.looseObject({
+  id: z.string(),
+  tournamentId: z.string(),
+  periodId: z.string(),
+})
+
+/** Validation only, like plans: an absent table is empty, a malformed one refuses the whole file. */
+function parseRows<T>(value: unknown, shape: z.ZodType, what: string): T[] {
+  if (value === undefined) return []
+  if (!z.array(shape).safeParse(value).success) throw new Error(`This backup has malformed ${what} and was not restored`)
+  return value as T[]
+}
+
+function parseOfficialImports(value: unknown): OfficialDatasetV1[] {
+  if (value === undefined) return []
+  const parsed = z.array(OfficialDatasetSchema).safeParse(value)
+  if (!parsed.success) throw new Error('This backup has malformed official datasets and was not restored')
+  return parsed.data
 }
 
 function parseSeriesRows(value: unknown): SeriesRow[] {
@@ -338,5 +425,13 @@ export function parseExportBundle(text: string): RestorePayload {
     decks,
     versions,
     archetypes: bundle.archetypes ?? [],
+    archetypeMappings: parseRows<ArchetypeMapping>(bundle.archetypeMappings, MappingShape, 'archetype mappings'),
+    competitivePeriods: parseRows<CompetitivePeriod>(bundle.competitivePeriods, PeriodShape, 'competitive periods'),
+    tournamentPeriodOverrides: parseRows<TournamentPeriodOverride>(
+      bundle.tournamentPeriodOverrides,
+      OverrideShape,
+      'period overrides',
+    ),
+    officialImports: parseOfficialImports(bundle.officialImports),
   }
 }

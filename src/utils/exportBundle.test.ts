@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { buildExportBundle, parseExportBundle, diffDeckCards, BUNDLE_FORMAT, BUNDLE_VERSION, CODEBOOK } from './exportBundle'
+import type { BundleInput } from './exportBundle'
+import officialDataset from '../meta/__fixtures__/official-dataset.v1.json'
 import { buildCsv } from './exportCsv'
-import type { Deck, DeckCard, DeckVersion, MatchLog, SeriesRow, Session, TestingPlan } from '../types'
+import type {
+  ArchetypeMapping, CompetitivePeriod, Deck, DeckCard, DeckVersion, MatchLog, SeriesRow, Session, TestingPlan, TournamentPeriodOverride,
+} from '../types'
 
 function card(name: string, quantity: number): DeckCard {
   return { pokewalletId: name, name, setCode: 'SV', setName: 'Set', cardNumber: '1', quantity }
@@ -67,7 +71,7 @@ function seriesRowOf(overrides: Partial<SeriesRow> = {}): SeriesRow {
   }
 }
 
-function bundleOf(matches: MatchLog[], options: { includeGameLogs?: boolean; seriesRows?: SeriesRow[]; testingPlans?: TestingPlan[] } = {}) {
+function bundleOf(matches: MatchLog[], options: Partial<Omit<BundleInput, 'matches'>> = {}) {
   return buildExportBundle({
     matches,
     sessions: [SESSION],
@@ -321,8 +325,8 @@ describe('bundle v2', () => {
     expect(row.split(',')[header.split(',').indexOf('series_end')]).toBe('')
   })
 
-  it('refuses a version 4 bundle', () => {
-    const future = JSON.stringify({ format: BUNDLE_FORMAT, version: 4, matches: [], decks: [] })
+  it('refuses a version 5 bundle', () => {
+    const future = JSON.stringify({ format: BUNDLE_FORMAT, version: 5, matches: [], decks: [] })
     expect(() => parseExportBundle(future)).toThrow(/newer version/)
   })
 
@@ -394,8 +398,6 @@ describe('bundle v3', () => {
     const row = seriesRowOf({ id: 'in-plan', testingPlanId: 'plan1', addedToPlanAt: '2026-08-19T10:00:00.000Z' })
     const bundle = bundleOf([game({ seriesId: 'in-plan' })], { seriesRows: [row], testingPlans: [PLAN] })
 
-    expect(BUNDLE_VERSION).toBe(3)
-    expect(bundle.version).toBe(3)
     expect(bundle.testingPlans).toEqual([PLAN])
     expect(bundle.summary.testingPlans).toBe(1)
     expect(bundle.matches[0].testingPlanId).toBe('plan1')
@@ -433,15 +435,15 @@ describe('bundle v3', () => {
       expect(parseWith([{ ...PLAN, futureField: 1 }]).testingPlans[0]).toHaveProperty('futureField', 1)
     })
 
-    it('defaults revisions, skill objectives and origin on a plan that lacks them', () => {
+    it('leaves revisions, skill objectives and origin absent on a plan that lacks them, so restore can keep the local ones', () => {
       const bare: Partial<TestingPlan> = { ...PLAN }
       delete bare.revisions
       delete bare.skillObjectives
       delete bare.origin
       const [plan] = parseWith([bare]).testingPlans
-      expect(plan.revisions).toEqual([])
-      expect(plan.skillObjectives).toEqual([])
-      expect(plan.origin).toEqual({ kind: 'manual' })
+      expect(plan).not.toHaveProperty('revisions')
+      expect(plan).not.toHaveProperty('skillObjectives')
+      expect(plan).not.toHaveProperty('origin')
       expect(plan).toMatchObject({ id: 'plan1', name: 'Gardevoir test' })
     })
 
@@ -464,6 +466,99 @@ describe('bundle v3', () => {
       ['a target without an archetype id', [{ ...PLAN, targets: [{ archetypeName: 'x', targetMatches: 1 }] }]],
     ])('refuses %s with a friendly error', (_label, value) => {
       expect(() => parseWith(value)).toThrow('This backup has malformed testing plans and was not restored')
+    })
+  })
+})
+
+const MAPPING: ArchetypeMapping = {
+  id: 'limitless-play:gardevoir', provider: 'limitless-play', externalId: 'gardevoir', archetypeId: 'gardevoir-ex',
+  mappedBy: 'user', createdAt: '2026-11-20T10:00:00.000Z', updatedAt: '2026-11-21T10:00:00.000Z',
+}
+const PERIOD: CompetitivePeriod = {
+  id: 'user-period-1', name: 'Sample period', format: 'STANDARD', platform: 'any', effectiveFrom: '2026-09-01',
+  legalExpansions: ['SVI'], regulationMarks: ['G', 'H'], source: 'user', verification: 'unverified', version: 2,
+}
+const OVERRIDE: TournamentPeriodOverride = {
+  id: 'limitless-play:t1', tournamentId: 'limitless-play:t1', periodId: 'user-period-1',
+  createdAt: '2026-11-22T10:00:00.000Z', updatedAt: '2026-11-22T10:00:00.000Z',
+}
+const META = { archetypeMappings: [MAPPING], competitivePeriods: [PERIOD], tournamentPeriodOverrides: [OVERRIDE] }
+
+describe('bundle v4', () => {
+  beforeEach(() => { n = 0 })
+
+  it('bundle v4 includes the personal meta tables', () => {
+    const bundle = bundleOf([game()], META)
+
+    expect(BUNDLE_VERSION).toBe(4)
+    expect(bundle.version).toBe(4)
+    expect(bundle.archetypeMappings).toEqual([MAPPING])
+    expect(bundle.competitivePeriods).toEqual([PERIOD])
+    expect(bundle.tournamentPeriodOverrides).toEqual([OVERRIDE])
+
+    const restored = parseExportBundle(JSON.stringify(bundle))
+    expect(restored.archetypeMappings).toEqual([MAPPING])
+    expect(restored.competitivePeriods).toEqual([PERIOD])
+    expect(restored.tournamentPeriodOverrides).toEqual([OVERRIDE])
+  })
+
+  it('defaults the meta tables to none', () => {
+    const bundle = bundleOf([game()])
+    expect(bundle.archetypeMappings).toEqual([])
+    expect(bundle.competitivePeriods).toEqual([])
+    expect(bundle.tournamentPeriodOverrides).toEqual([])
+  })
+
+  it('official imports only when included', () => {
+    const left = bundleOf([game()], { officialImports: [officialDataset] })
+    expect(left).not.toHaveProperty('officialImports')
+    expect(parseExportBundle(JSON.stringify(left)).officialImports).toEqual([])
+
+    const included = bundleOf([game()], { officialImports: [officialDataset], includeOfficialImports: true })
+    expect(included.officialImports).toEqual([officialDataset])
+    expect(parseExportBundle(JSON.stringify(included)).officialImports).toEqual([officialDataset])
+  })
+
+  it('lgs-meta provider cache never in the bundle', () => {
+    const bundle = bundleOf([game()], { ...META, officialImports: [officialDataset], includeOfficialImports: true })
+    for (const key of ['tournaments', 'standings', 'pairings', 'decklists', 'aggregateMeta', 'aggregateMatchups', 'syncJobs', 'discoveryRuns', 'externalArchetypes', 'tournamentLinks']) {
+      expect(bundle).not.toHaveProperty(key)
+    }
+  })
+
+  it('documents the meta tables and official imports in the codebook', () => {
+    for (const key of ['archetypeMappings', 'competitivePeriods', 'tournamentPeriodOverrides', 'officialImports']) {
+      expect(CODEBOOK.fields).toHaveProperty(key)
+    }
+  })
+
+  it('treats a v3 bundle as having no meta tables and no official imports', () => {
+    const v3 = JSON.stringify({ format: BUNDLE_FORMAT, version: 3, matches: [], decks: [], testingPlans: [] })
+    expect(parseExportBundle(v3)).toMatchObject({
+      archetypeMappings: [], competitivePeriods: [], tournamentPeriodOverrides: [], officialImports: [],
+    })
+  })
+
+  describe('meta validation', () => {
+    const parseWith = (extra: Record<string, unknown>) =>
+      parseExportBundle(JSON.stringify({ ...bundleOf([game()], META), ...extra }))
+
+    it.each([
+      ['archetypeMappings', { id: 'x' }],
+      ['archetypeMappings', [{ ...MAPPING, mappedBy: 'robot' }]],
+      ['archetypeMappings', [null]],
+      ['competitivePeriods', [{ ...PERIOD, id: 7 }]],
+      ['competitivePeriods', [{ ...PERIOD, effectiveFrom: undefined }]],
+      ['tournamentPeriodOverrides', [{ ...OVERRIDE, periodId: undefined }]],
+      ['officialImports', [{ kind: 'something-else' }]],
+      ['officialImports', 'nope'],
+    ])('refuses malformed %s with a friendly error', (key, value) => {
+      expect(() => parseWith({ [key]: value })).toThrow(/This backup has malformed .* and was not restored/)
+    })
+
+    it('keeps fields the reader does not know about', () => {
+      const parsed = parseWith({ archetypeMappings: [{ ...MAPPING, futureField: 1 }] })
+      expect(parsed.archetypeMappings[0]).toHaveProperty('futureField', 1)
     })
   })
 })
