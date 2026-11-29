@@ -22,7 +22,7 @@ import { opponentGroupKey, resolveOpponentGroup } from '@/utils/opponentMerge'
 import { groupIntoSeries } from '@/utils/series'
 import type { MatchSeries } from '@/utils/series'
 import { matchRecord, matchWinRate, needsAttentionText, streak } from '@/stats/matchStats'
-import type { Deck, MatchResult } from '@/types'
+import type { Archetype, Deck, MatchResult } from '@/types'
 
 // ── Design tokens ──────────────────────────────────────────────────────────────
 
@@ -225,6 +225,58 @@ function deckPerformance(series: MatchSeries[], decks: Deck[]): DeckPerformance[
     .slice(0, 6)
 }
 
+interface MatchupPerformance {
+  key: string
+  name: string
+  icons: string[]
+  w: number
+  l: number
+  t: number
+  total: number
+  wr: number
+}
+
+/** The panels of the no-session dashboard, shared by the desktop and the phone layout. */
+function dashboardPanels(allFinal: MatchSeries[], decks: Deck[], archetypes: Archetype[]) {
+  const deckPerf = deckPerformance(allFinal, decks)
+
+  const matchupPerf: MatchupPerformance[] = Object.entries(
+    allFinal.reduce<Record<string, { w: number; l: number; t: number }>>((acc, s) => {
+      const key = opponentGroupKey(s.context)
+      if (!key) return acc
+      if (!acc[key]) acc[key] = { w: 0, l: 0, t: 0 }
+      if (s.result === 'win') acc[key].w++
+      else if (s.result === 'loss') acc[key].l++
+      else acc[key].t++
+      return acc
+    }, {})
+  ).map(([key, s]) => ({ key, ...resolveOpponentGroup(key, archetypes), ...s, total: s.w + s.l + s.t, wr: Math.round((s.w / (s.w + s.l + s.t)) * 100) }))
+    .sort((a, b) => b.total - a.total).slice(0, 6)
+
+  const recentStrip = allFinal.slice(0, 30).map(s => s.result as MatchResult)
+
+  return { deckPerf, matchupPerf, recentStrip }
+}
+
+function HomeSkeleton({ isDesktop }: { isDesktop: boolean }) {
+  const block = 'rounded-2xl bg-muted animate-pulse'
+  return (
+    <div
+      role="status"
+      aria-label="Loading home"
+      className={isDesktop ? 'flex flex-col gap-4' : 'min-h-svh flex flex-col gap-4 bg-background px-4 pt-6'}
+      style={isDesktop ? { padding: '28px 32px 60px' } : undefined}
+    >
+      <div className={`${block} h-8 w-40`} />
+      <div className={`${block} h-16 w-full`} />
+      <div className="grid grid-cols-2 gap-3">
+        {[0, 1, 2, 3].map(i => <div key={i} className={`${block} h-20`} />)}
+      </div>
+      <div className={`${block} h-40 w-full`} />
+    </div>
+  )
+}
+
 function notFinishedText(count: number): string {
   return count > 0 ? `${count} match${count !== 1 ? 'es' : ''} not finished, excluded` : ''
 }
@@ -235,8 +287,8 @@ export default function Home() {
   const navigate = useNavigate()
   const isDesktop = useIsDesktop()
   const { activeSession, activeDeck, activeVersion, clearSession } = useActiveSession()
-  const { matches } = useMatches(activeSession?.id)
-  const { matches: allMatches } = useMatches()
+  const { matches, loading: matchesLoading } = useMatches(activeSession?.id)
+  const { matches: allMatches, loading: allMatchesLoading } = useMatches()
   const { archetypes } = useArchetypes()
   const { decks } = useDecks()
   const [infoOpen, setInfoOpen] = useState(false)
@@ -249,7 +301,7 @@ export default function Home() {
   // Rows are scoped like the games: the session view only sees its own rows.
   const sessionRows = useSeriesRows(activeSession?.id)
   const allRows = useSeriesRows()
-  const rowsLoading = sessionRows === undefined || allRows === undefined
+  const loading = matchesLoading || allMatchesLoading || sessionRows === undefined || allRows === undefined
   const sessionSeries = groupIntoSeries(matches, sessionRows ?? [])
   const allSeries = groupIntoSeries(allMatches, allRows ?? [])
   const sessionFinal = sessionSeries.filter(s => s.finalized)
@@ -292,29 +344,15 @@ export default function Home() {
     toast('Session ended')
   }
 
-  // Without the rows a verified or abandoned series would briefly count as legacy.
-  if (rowsLoading) return null
+  // Without the rows a verified or abandoned series would briefly count as legacy,
+  // and without the games every series would look empty.
+  if (loading) return <HomeSkeleton isDesktop={isDesktop} />
 
   // ── Desktop: no active session — dashboard ────────────────────────────────
   if (!activeSession && isDesktop) {
     const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
 
-    const deckPerf = deckPerformance(allFinal, decks)
-
-    const matchupPerf = Object.entries(
-      allFinal.reduce<Record<string, { w: number; l: number; t: number }>>((acc, s) => {
-        const key = opponentGroupKey(s.context)
-        if (!key) return acc
-        if (!acc[key]) acc[key] = { w: 0, l: 0, t: 0 }
-        if (s.result === 'win') acc[key].w++
-        else if (s.result === 'loss') acc[key].l++
-        else acc[key].t++
-        return acc
-      }, {})
-    ).map(([key, s]) => ({ key, ...resolveOpponentGroup(key, archetypes), ...s, total: s.w + s.l + s.t, wr: Math.round((s.w / (s.w + s.l + s.t)) * 100) }))
-      .sort((a, b) => b.total - a.total).slice(0, 6)
-
-    const recentStrip = allFinal.slice(0, 30).map(s => s.result as MatchResult)
+    const { deckPerf, matchupPerf, recentStrip } = dashboardPanels(allFinal, decks, archetypes)
 
     return (
       <div style={{ padding: '28px 32px 60px' }}>
@@ -419,13 +457,19 @@ export default function Home() {
 
   // ── Mobile: no active session ──────────────────────────────────────────────
   if (!activeSession) {
-    const deckPerf = deckPerformance(allFinal, decks)
+    const { deckPerf, matchupPerf, recentStrip } = dashboardPanels(allFinal, decks, archetypes)
+    const tiles: { label: string; value: number | string; color: string }[] = [
+      { label: 'Matches', value: allTotal, color: T.ink },
+      { label: 'Win rate', value: `${allWr}%`, color: T.win },
+      { label: 'Record', value: `${allWins}–${allLosses}–${allTies}`, color: T.ink },
+      { label: 'Sessions', value: sessionCount, color: T.ink },
+    ]
     return (
-      <div className="relative min-h-svh flex flex-col items-center justify-center bg-background px-6 gap-6">
+      <div className="relative min-h-svh flex flex-col items-center justify-center bg-background px-4 py-14 gap-6">
         <button
           type="button"
           onClick={() => setInfoOpen(true)}
-          className="absolute top-4 right-4 text-muted-foreground hover:text-foreground transition-colors"
+          className="absolute top-2 right-2 w-10 h-10 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
           aria-label="About this app"
         >
           <Info size={18} />
@@ -439,7 +483,7 @@ export default function Home() {
         <button
           type="button"
           onClick={() => navigate('/create-session')}
-          className="w-full max-w-xs flex items-center justify-between text-left px-5 py-5 rounded-2xl cursor-pointer transition-colors"
+          className="w-full max-w-sm flex items-center justify-between text-left px-5 py-5 rounded-2xl cursor-pointer transition-colors"
           style={{ background: '#1A1814', color: '#fff', boxShadow: '0 4px 14px rgba(20,18,14,0.15)' }}
         >
           <div>
@@ -451,7 +495,7 @@ export default function Home() {
           </div>
         </button>
 
-        <div className="flex flex-col gap-2.5 w-full max-w-xs">
+        <div className="flex flex-col gap-2.5 w-full max-w-sm">
           <button
             type="button"
             onClick={() => navigate('/history')}
@@ -489,22 +533,74 @@ export default function Home() {
           </button>
         </div>
 
-        {deckPerf.length > 0 && (
-          <section className="w-full max-w-xs rounded-2xl border border-border bg-card px-4 py-3">
-            <h2 className="text-sm font-semibold text-foreground mb-1">Deck performance</h2>
-            {deckPerf.map(d => (
-              <div key={d.key} className="flex items-center gap-2.5 py-2 border-t border-border/50 first-of-type:border-t-0">
-                {d.pokemon && <ArchetypeSprite icons={d.pokemon} name={d.name} size={22} />}
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium text-foreground truncate">{d.name}</div>
-                  <div className="text-xs text-muted-foreground" style={{ fontFamily: T.mono }}>{d.w}–{d.l}{d.t > 0 ? `–${d.t}` : ''} · {d.total} matches</div>
-                </div>
-                <span style={{ fontFamily: T.mono, fontSize: 12, fontWeight: 700, color: d.wr >= 60 ? T.win : d.wr >= 45 ? T.ink2 : T.loss }}>{d.wr}%</span>
-              </div>
-            ))}
-            {notFinishedNote && <p className="text-xs text-muted-foreground mt-2">{notFinishedNote}</p>}
-            {attentionNote && <p className="text-xs text-destructive mt-1">{attentionNote}</p>}
+        {allTotal === 0 ? (
+          <section className="w-full max-w-sm rounded-2xl border border-border bg-card px-4 py-6 text-center">
+            <p className="text-sm font-medium text-foreground/70">No matches logged yet</p>
+            <p className="text-xs text-muted-foreground mt-1.5">Start a session and log your first match to see stats here.</p>
           </section>
+        ) : (
+          <>
+            <div className="w-full max-w-sm grid grid-cols-2 gap-2.5">
+              {tiles.map(({ label, value, color }) => (
+                <div key={label} className="rounded-2xl border border-border bg-card px-4 py-3.5">
+                  <div className="text-xs text-muted-foreground mb-1.5">{label}</div>
+                  <div style={{ fontFamily: T.mono, fontSize: 22, fontWeight: 600, color, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>{value}</div>
+                </div>
+              ))}
+            </div>
+
+            <section className="w-full max-w-sm rounded-2xl border border-border bg-card px-4 py-3">
+              <h2 className="text-sm font-semibold text-foreground mb-1">Deck performance</h2>
+              {deckPerf.map(d => (
+                <div key={d.key} className="flex items-center gap-2.5 py-2 border-t border-border/50 first-of-type:border-t-0">
+                  {d.pokemon && <ArchetypeSprite icons={d.pokemon} name={d.name} size={22} />}
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-medium text-foreground truncate">{d.name}</div>
+                    <div className="text-xs text-muted-foreground" style={{ fontFamily: T.mono }}>{d.w}–{d.l}{d.t > 0 ? `–${d.t}` : ''} · {d.total} matches</div>
+                  </div>
+                  <span style={{ fontFamily: T.mono, fontSize: 12, fontWeight: 700, color: d.wr >= 60 ? T.win : d.wr >= 45 ? T.ink2 : T.loss }}>{d.wr}%</span>
+                </div>
+              ))}
+            </section>
+
+            <section className="w-full max-w-sm rounded-2xl border border-border bg-card px-4 py-3">
+              <h2 className="text-sm font-semibold text-foreground mb-1">Top matchups</h2>
+              {matchupPerf.map(o => (
+                <div key={o.key} className="flex items-center gap-2.5 py-2 border-t border-border/50 first-of-type:border-t-0">
+                  <ArchetypeSprite icons={o.icons} name={o.name} size={22} />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-medium text-foreground truncate">{o.name}</div>
+                    <div className="text-xs text-muted-foreground" style={{ fontFamily: T.mono }}>{o.w}–{o.l}{o.t > 0 ? `–${o.t}` : ''} · {o.total} games</div>
+                  </div>
+                  <span style={{ fontFamily: T.mono, fontSize: 12, fontWeight: 700, color: o.wr >= 60 ? T.win : o.wr >= 45 ? T.ink2 : T.loss }}>{o.wr}%</span>
+                </div>
+              ))}
+              {matchupPerf.length === 0 && <p className="text-xs text-muted-foreground py-2">No opponent data yet</p>}
+            </section>
+
+            {recentStrip.length > 0 && (
+              <section className="w-full max-w-sm rounded-2xl border border-border bg-card px-4 py-3">
+                <div className="flex items-center justify-between mb-2">
+                  <h2 className="text-sm font-semibold text-foreground">Recent form</h2>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/history')}
+                    className="min-h-10 px-2 -mr-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    History →
+                  </button>
+                </div>
+                <ResultStrip results={recentStrip} size={22} />
+              </section>
+            )}
+          </>
+        )}
+
+        {(notFinishedNote || attentionNote) && (
+          <div className="w-full max-w-sm flex flex-col gap-1">
+            {notFinishedNote && <p className="text-xs text-muted-foreground">{notFinishedNote}</p>}
+            {attentionNote && <p className="text-xs text-destructive">{attentionNote}</p>}
+          </div>
         )}
 
         <InfoDialog open={infoOpen} onOpenChange={setInfoOpen} />
@@ -772,7 +868,7 @@ export default function Home() {
         <button
           type="button"
           onClick={() => setInfoOpen(true)}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold border border-border bg-card text-foreground cursor-pointer"
+          className="w-10 h-10 rounded-full flex items-center justify-center text-xs font-semibold border border-border bg-card text-foreground cursor-pointer"
           aria-label="About this app"
         >
           <Info size={14} className="text-muted-foreground" />
@@ -855,6 +951,7 @@ export default function Home() {
               <span className="text-xs font-medium text-foreground/70">
                 Last {last7.length} match{last7.length !== 1 ? 'es' : ''}
               </span>
+              {streakText && <span className="text-xs text-muted-foreground">{streakText}</span>}
             </div>
             <ResultStrip results={last7.map(m => m.result)} />
           </div>
@@ -885,6 +982,24 @@ export default function Home() {
             <ArrowRightIcon />
           </div>
         </button>
+      </div>
+
+      {/* All-time */}
+      <div className="mx-4 mt-2.5 rounded-2xl border border-border bg-card px-4 py-3">
+        <div className="text-xs font-medium text-foreground/70 mb-2">All-time</div>
+        <div className="grid grid-cols-4 gap-2">
+          {([
+            { label: 'Matches', value: String(allTotal), color: T.ink },
+            { label: 'Win rate', value: allTotal > 0 ? `${allWr}%` : '—', color: T.win },
+            { label: 'Wins', value: String(allWins), color: T.win },
+            { label: 'Losses', value: String(allLosses), color: T.loss },
+          ]).map(({ label, value, color }) => (
+            <div key={label}>
+              <div className="text-xs text-muted-foreground">{label}</div>
+              <div style={{ fontFamily: T.mono, fontSize: 17, fontWeight: 600, color, fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>{value}</div>
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Action grid */}
@@ -937,7 +1052,7 @@ export default function Home() {
       <button
         type="button"
         onClick={() => navigate('/settings')}
-        className="pb-4 text-xs text-muted-foreground hover:text-foreground transition-colors"
+        className="min-h-10 mb-3 text-xs text-muted-foreground hover:text-foreground transition-colors"
       >
         Settings
       </button>
