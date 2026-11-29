@@ -1,13 +1,13 @@
 # Let's Get Serious — Data Model & Stats Reference
 
 > Working document for probability analysis and future stats features.
-> Generated from codebase audit, May 2026. Updated for M1 (Data Integrity) and M2 (Testing Lab), v1.6.0.
+> Generated from codebase audit, May 2026. Updated for M1 (Data Integrity), M2 (Testing Lab) and M3 (Meta Intelligence), v1.7.0.
 
 ---
 
 ## Storage
 
-Local-first: all data lives in **IndexedDB** via Dexie (`pokemon-tracker` database) and works fully offline. Optional Dexie Cloud sync (see `ENVIRONMENT.md`). The current schema is **v5** (`src/db/schema.ts`).
+Local-first: all data lives in **IndexedDB** via Dexie (`pokemon-tracker` database) and works fully offline. Optional Dexie Cloud sync (see `ENVIRONMENT.md`). The current schema is **v6** (`src/db/schema.ts`). Downloaded and imported tournament data lives in a second, never-synced database, `lgs-meta` (see Meta Intelligence (M3), below).
 
 | Table | Key | Indexes |
 |---|---|---|
@@ -18,8 +18,11 @@ Local-first: all data lives in **IndexedDB** via Dexie (`pokemon-tracker` databa
 | `archetypes` | `id` | `name`, `source` (v2) |
 | `series` | `id` | `sessionId`, `myDeckVersionId`, `createdAt` (v4), `testingPlanId` (v5) |
 | `testingPlans` | `id` | `status`, `deckVersionId`, `createdAt` (v5) |
+| `archetypeMappings` | `id` | `archetypeId`, `provider` (v6) |
+| `competitivePeriods` | `id` | `effectiveFrom` (v6) |
+| `tournamentPeriodOverrides` | `id` | `tournamentId` (v6) |
 
-Schema versions: v3 backfills `seriesId` in an `upgrade()`. **v4 and v5 only declare new indexes and tables; they have no `upgrade()` transform.** With Dexie Cloud, rows must not be rewritten during a schema upgrade, so missing links are filled afterwards by the idempotent reconciliation (see MatchLog, below).
+Schema versions: v3 backfills `seriesId` in an `upgrade()`. **v4, v5 and v6 only declare new indexes and tables; they have no `upgrade()` transform.** With Dexie Cloud, rows must not be rewritten during a schema upgrade, so missing links are filled afterwards by the idempotent reconciliation (see MatchLog, below).
 
 ### Archetype (v2)
 
@@ -382,6 +385,46 @@ The archetype seeding fix (the hook no longer writes the bundled seed inside its
 
 ---
 
+## Meta Intelligence (M3)
+
+Tournament data from Limitless Play (downloaded) and from official datasets (imported by hand), with archetype mapping and competitive periods. Provider, queue, budget and dataset format: `LIMITLESS_INTEGRATION.md`. Routes: `/meta` (Overview), `/meta/tournaments` (Explorer), `/meta/tournaments/:id` (Detail).
+
+### Personal tables (schema v6, synced, in the backup)
+
+Ids are deterministic so two devices converge.
+
+| Table | Fields | Notes |
+|---|---|---|
+| `archetypeMappings` | `id` = `${provider}:${externalId}`, `provider`, `externalId`, `archetypeId`, `mappedBy` (`auto` \| `user`), `createdAt`, `updatedAt` | Which local archetype an external archetype counts as. Automatic sync only adds rows (exact id or exact name match); it never edits or deletes one, so a `user` mapping always wins |
+| `competitivePeriods` | `id`, `name`, `format`, `platform` (`live` \| `in_person` \| `any`), `effectiveFrom`, `effectiveTo?` (YYYY-MM-DD, inclusive), `legalExpansions[]`, `regulationMarks[]`, `source` (`bundled` \| `user`), `verification` (`verified` \| `unverified`), `version` | Seeded from `src/data/competitivePeriodSeed` at startup (`ensurePeriodSeed()`): missing bundled rows are added, bundled rows with a lower `version` are replaced, `user` rows are never touched. Editing a bundled period turns it into a `user` row with `version + 1` |
+| `tournamentPeriodOverrides` | `id` = `tournamentId`, `tournamentId`, `periodId`, `createdAt`, `updatedAt` | A period chosen by hand for one tournament. Resolution: override, else the covering period (UTC day of the start, platform that fits) with the latest start |
+
+Snapshot rule: anything personal that depends on external data stores its own copy, so clearing `lgs-meta` never changes a plan, a mapping or a period.
+
+### `lgs-meta` (separate database, never synced)
+
+A plain `Dexie('lgs-meta')` instance: never given the cloud addon and never in the backup, except the official imports the export opts into. Clearing a provider's cache drops its non-pinned tournaments, their child rows, its sync jobs and discovery runs; it keeps the rate budget, the queue pause flag, official imports and tournament links.
+
+| Table | Key | Indexes | Contents |
+|---|---|---|---|
+| `tournaments` | `id` | `provider`, `date`, `players`, `importId` | One record per source tournament (`limitless-play:<id>`, `manual-import:<source>:<externalId>`), with classification, phases, data levels held (`granularity`), provenance and `pinned` |
+| `standings` | `id` | `tournamentId` | Per-player record and archetype |
+| `decklists` | `id` | `tournamentId` | Per-player decklist |
+| `pairings` | `id` | `tournamentId` | Per-round pairings with a normalized outcome |
+| `aggregateMeta` | `id` | `tournamentId` | Archetype counts from an aggregate-only official dataset |
+| `aggregateMatchups` | `id` | `tournamentId` | Archetype-vs-archetype counts from an aggregate-only official dataset |
+| `externalArchetypes` | `id` | `provider` | External archetypes seen, for the mapping screen |
+| `syncJobs` | `id` | `status`, `[status+priority]`, `tournamentId` | Persistent queue, one job per request; holds the endpoint's status, `fetchedAt` and `lastError` |
+| `discoveryRuns` | `id` | `startedAt` | Tournament list paging runs |
+| `rateBudget` | `id` | | Request timestamps per provider and the 429 pause; never reset by reloads or cache clears |
+| `officialImports` | `id` | `importedAt` | Manual imports: source, levels, tournament ids and the validated dataset verbatim (`document`). Pinned: cache cleanup never deletes them |
+| `tournamentLinks` | `id` = sorted `${a}\|${b}` | `a`, `b`, `status` | Two records of the same event across sources; suggested, counted only once confirmed |
+| `syncState` | `id` | | Queue-wide pause flag (v2 of `lgs-meta`) |
+
+Meta filters are preferences: they live in localStorage (`lgs.meta.filters.v1`) and the URL, never in a database.
+
+---
+
 ## What the App Currently Computes
 
 ### Dashboard (Home, desktop)
@@ -576,24 +619,29 @@ Useful for prep: which decks show up at a given store or event?
 
 ### Full export (JSON bundle) — `/export`
 
-`buildExportBundle` (`src/utils/exportBundle.ts`) writes a single self-describing file, **bundle version 3**: matches grouped by series with their games inside, `seriesRows` (the raw `series` table, so zero-game series survive), `testingPlans`, decks with every version's decklist, roles, card count and a **diff against the previous version**, sessions, archetypes, and a `summary`.
+`buildExportBundle` (`src/utils/exportBundle.ts`) writes a single self-describing file, **bundle version 4**: matches grouped by series with their games inside, `seriesRows` (the raw `series` table, so zero-game series survive), `testingPlans`, decks with every version's decklist, roles, card count and a **diff against the previous version**, sessions, archetypes, the M3 personal tables (`archetypeMappings`, `competitivePeriods`, `tournamentPeriodOverrides`), optionally `officialImports`, and a `summary`.
 
 | Part | Content |
 |---|---|
 | Each `matches[]` entry | `seriesId`, `result`, `gamesWon`, `gamesLost`, `date`, opponent, my deck labels, plus `end`, `status` (`verified` \| `legacy_assumed_finalized` \| `not_finalized`), `resultOverride` `testingPlanId` when the match is in a plan, and `inconsistent: true` when the series is flagged `row_games_mismatch`; `games` is empty for a series recorded with no games |
 | `summary` | Counts of matches, games, sessions, decks, `testingPlans`, `notFinalizedMatches`, `inconsistentMatches`, `legacyAssumedMatches`; `overallWinRate` = match win rate with a Wilson 95% interval, **`null` when there are no matches** |
-| `codebook` | Defines every field and states the caveats an analysis would otherwise get wrong: which numbers are self-reported, that `primaryCause` describes the match and is empty on wins, that `unseenCards` means prized *or* still in the deck. Entries added in v2: `myDeckVersionId`, `end`, `status`, `legacy_assumed_finalized`, `resultOverride`. Added in v3: `testingPlans`, `testingPlanId`, `addedToPlanAt` |
+| `codebook` | Defines every field and states the caveats an analysis would otherwise get wrong: which numbers are self-reported, that `primaryCause` describes the match and is empty on wins, that `unseenCards` means prized *or* still in the deck. Entries added in v2: `myDeckVersionId`, `end`, `status`, `legacy_assumed_finalized`, `resultOverride`. Added in v3: `testingPlans`, `testingPlanId`, `addedToPlanAt`. Added in v4: `archetypeMappings`, `competitivePeriods`, `tournamentPeriodOverrides`, `officialImports` |
+| `archetypeMappings`, `competitivePeriods`, `tournamentPeriodOverrides` (v4) | The personal v6 tables, as stored. Always present (empty arrays when there is nothing) |
+| `officialImports` (v4, optional) | The stored documents of manual official imports (format `lgs-official-dataset` v1), written only when the Export page box **Include imported official datasets (N)** is ticked. The box shows only when at least one import exists and is off by default. The `lgs-meta` provider cache (tournaments, standings, pairings, decklists, jobs, budget) is never in the bundle: it can be downloaded again |
 
 Raw game logs are optional to keep the file small.
 
-`parseExportBundle` reads it back and refuses anything that is not one of our exports (wrong format, a newer bundle version, missing matches or decks). **`seriesRows` are validated on restore**: each must have string `id`, `sessionId`, `createdAt`, `updatedAt`, an object `context` and a valid `verification`; otherwise the whole restore is refused as malformed. **`testingPlans` are validated too** (string ids and labels, a targets array); malformed plans refuse the whole restore. A v1 or v2 bundle without `testingPlans` restores as before.
+`parseExportBundle` reads it back and refuses anything that is not one of our exports (wrong format, a newer bundle version, missing matches or decks). **`seriesRows` are validated on restore**: each must have string `id`, `sessionId`, `createdAt`, `updatedAt`, an object `context` and a valid `verification`; otherwise the whole restore is refused as malformed. **`testingPlans` are validated too** (string ids and labels, a targets array); malformed plans refuse the whole restore. A plan's `revisions`, `skillObjectives` and `origin` may be absent in an older or hand-made file: the reader leaves them absent (see the merge rule). **The v4 tables are validated the same way** (mapping `id`, `provider`, `externalId`, `archetypeId`, `mappedBy`; period fields and enums; override `id`, `tournamentId`, `periodId`), and every `officialImports` entry must pass the official dataset schema; anything malformed refuses the whole restore. A v1, v2 or v3 bundle restores as before and leaves the M3 tables and `lgs-meta` untouched.
 
 ### Restore merge rule
 
-`restoreBundle` (`src/db/restore.ts`) runs in one transaction and merges **per row** as `{ ...local, ...backup }`: backup fields win, fields the backup does not carry stay as they are locally, missing rows are added, **nothing is deleted**. This covers `testingPlans` (a plan's `status` and `completedAt` travel as a unit, like a series' verification and end). Re-importing the same backup is a no-op only when nothing was edited locally in between; otherwise the backup's values win again for every field it carries.
+`restoreBundle` (`src/db/restore.ts`) runs in one transaction and merges **per row** as `{ ...local, ...backup }`: backup fields win, fields the backup does not carry stay as they are locally, missing rows are added, **nothing is deleted**. This covers `testingPlans` (a plan's `status` and `completedAt` travel as a unit, like a series' verification and end) and the three M3 tables. Re-importing the same backup is a no-op only when nothing was edited locally in between; otherwise the backup's values win again for every field it carries.
 
 - For `series` rows, `verification`, `end` and `resultOverride` travel **as a unit**: when the backup states a verification, its `end` and `resultOverride` replace the local ones (a `legacy_assumed` backup row drops a local `end`), so a row never ends up verified without an `end` or the reverse.
+- A plan the device does not have gets `revisions: []`, `skillObjectives: []` and `origin: { kind: 'manual' }` when the backup leaves them out. A plan that exists locally keeps its own values for any of those the backup leaves out, so restoring an older backup never wipes revision history.
+- An `archetypeMappings` row: a local `mappedBy: 'user'` row is kept as it is over a backup `auto` row. A backup `user` row replaces the local row, `auto` or `user`.
 - After the merge, `reconcileLegacyLinks()` runs to link deck versions and series ids.
+- **Official datasets** are restored after the personal transaction, into `lgs-meta`, through the normal import (`importOfficialDataset`). A dataset whose tournaments are already on the device is skipped (the import refuses it without writing); the others are imported again, pinned, with their archetypes resolved as on a manual import. The restore result reports `officialImports: { added, skipped }`.
 - **Dangling plan references** (series whose plan is not in the backup nor on this device) are kept as they are and reported in the restore result (`danglingPlanRefs`).
 
 This is the only complete backup of the app.

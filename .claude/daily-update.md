@@ -74,3 +74,9 @@ Developer: Mario
 - Mobile is now the priority: every feature must work on the phone. Fixed the History chips, buttons and correction dialog for small screens; a full mobile audit found older gaps (Stats and Sessions hard to reach on the phone, Import log layout) to fix before Testing Lab
 - Prepared the foundation to read tournament data from Limitless Play without an API key, and documented the environment variables and how to check multi-device sync
 - App version is now v1.5.0 (not deployed)
+- Backups are now version 4: they also carry your archetype mappings, your competitive periods and the periods you picked by hand for tournaments. Older backups (versions 1 to 3) still restore and leave those untouched
+- The export screen can now include your hand-imported official results ("Include imported official datasets"); restoring brings back the ones missing on this device and skips those already there. Downloaded Limitless tournament data never goes in the backup, since it can be downloaded again
+- Restoring a backup never replaces an archetype mapping you chose by hand with an automatic one
+- Fixed: restoring an older backup over an existing testing plan no longer wipes its revision history
+- Documented how tournament downloads work (request budget, queue order, when a tournament counts as finished) and the official results file format, with an example
+- App version is now v1.7.0 (not deployed)

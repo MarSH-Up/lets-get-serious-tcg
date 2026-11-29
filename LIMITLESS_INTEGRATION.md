@@ -1,6 +1,6 @@
 # Limitless Play integration notes
 
-Discovery findings from live probes on 2026-11-28 and 2026-11-29. M1 ships only the contract (`src/providers/types.ts`), the Zod schemas and mappers (`src/providers/limitlessPlay.schemas.ts`) and anonymized fixtures. There is no network code yet; that arrives in M3. Architecture context: spec sections 4, 6.3 and 6.5.
+Discovery findings from live probes on 2026-11-28 and 2026-11-29. M1 shipped the contract (`src/providers/types.ts`), the Zod schemas and mappers (`src/providers/limitlessPlay.schemas.ts`) and anonymized fixtures. M3 (v1.7.0) adds the network client, the persistent sync queue and the manual official import: see **M3 runtime** at the end. Architecture context: spec sections 4, 6.3, 6.5 and 6.6.
 
 ## Endpoints
 
@@ -153,3 +153,77 @@ What would change after confirmation:
 3. Web Locks on mobile browsers: pending browser confirmation.
 4. Limitless Labs access: pending browser confirmation.
 5. Browser-side header exposure: curl and Node agree (no `access-control-expose-headers`); the browser result is pending browser confirmation.
+
+## M3 runtime (v1.7.0)
+
+What the app does now. Constants live in `src/meta/limits.ts`; storage in `lgs-meta` (see `DATA_MODEL.md`).
+
+### Provider
+
+`src/providers/limitlessPlay.ts` calls `https://play.limitlesstcg.com/api` directly from the browser with `fetch` and only an `Accept` header, which keeps every request a CORS simple request. It never goes through the Vercel rewrite or the dev proxy (those stay for the keyed `/decks` archetype sync in `src/services/limitless.ts`). Every payload is Zod-validated; an invalid one fails only that endpoint (`InvalidPayloadError`). A 429 raises `RateLimitedError`, any other non-2xx `ProviderHttpError`. Discovery lists `game=PTCG&format=STANDARD` with `limit=500` and pages back to the window start, de-duplicating by id.
+
+`limitless-labs` is a `not_configured` stub: official views say "Source not configured", never an empty dashboard. Official data enters only through the manual import below.
+
+### Queue
+
+`syncJobs` is a persistent queue in which **one job is one HTTP request** (`discovery` page, `details`, `standings` or `pairings` of one tournament). A runner leases a job (`LEASE_MS` = 60 s, renewed every 20 s while it runs, abandoned after 120 s as a retryable failure); every state change checks the lease owner inside one transaction, so a runner whose lease expired can never overwrite the new owner's work. Web Locks (`lgs-meta-sync`) only keeps one loop per browser profile; without Web Locks the leases alone keep concurrent tabs correct. Each endpoint stores independently: a pairings failure never hides standings.
+
+- Errors: 4xx and invalid payloads fail at once; 5xx, network errors and timeouts retry with jittered exponential backoff (5 s base, 5 min cap) up to 5 attempts.
+- Pause: a persisted queue-wide flag. While it is set nothing is leased.
+- No background sync: the loop runs only while the app is open and the queue has runnable work.
+- Reloads resume: jobs, leases and the budget are stored, so a reload mid-download continues where it was and never resets the budget.
+
+### Budget
+
+Rate limit headers cannot be read cross-origin (see CORS finding), so the client counts its own requests: `REQUEST_BUDGET` = 40 requests per rolling `BUDGET_WINDOW_MS` = 5 min (a margin under the advertised 50), at least `MIN_REQUEST_SPACING_MS` = 1 s apart. Timestamps are stored in `rateBudget` and updated in one transaction, so tabs share one budget and reloads or cache clears never reset it. Any 429 pauses the provider for a full window and puts the job back. Download prompts show the tournaments, requests and the ETA under the current budget.
+
+### Priorities
+
+Lower runs first. Bands: `manual` 0 (a selection in the Explorer, or a refresh, pre-empts all automatic work), `discovery` 100, `recent128` 200 (last 7 days, 128+ players), `recent64` 300 (last 7 days, 64+ players), `window` 400 (the rest of the 30 day automatic scope, or a widened window the user accepted), `revalidate` 500. Within a tournament: standings, then details, then pairings. A job enqueued again keeps the better priority.
+
+Automatic scope: Limitless Play, last 30 days, 64+ players, and only after the user answered the consent prompt on `/meta` with Start. Widening the window (for example 90 days or 32+ players) shows a prompt with the counts and ETA and starts nothing until accepted. A failed or cancelled job is never revived automatically; it needs a manual retry.
+
+### Completion rule
+
+A Limitless Play tournament reads as `completed` when its start date is at least `COMPLETED_AFTER_HOURS` (24 h) old, `live` when younger, `unknown` when in the future (see M3 discovery results for why the rule is kept). Live or not-yet-completed tournaments are revalidated: a standings or pairings endpoint whose job is done and was fetched more than `REVALIDATE_AFTER_MS` (1 h) ago is planned again. A finished tournament is not revalidated unless refreshed by hand. "N pages downloaded" never means the window is complete: discovery reports complete only once a page reaches the window start.
+
+### Official dataset format
+
+Manual imports (Import official dataset on `/meta`) take a JSON file in format `lgs-official-dataset`, version 1 (`src/meta/officialImport/schema.ts`). Each tournament declares its data levels in `granularity`; every declared level must carry its section and every section must be backed by its level, so views never compute an analysis from data the dataset does not claim to hold. Views without the needed level say "Not available for this dataset".
+
+| Level | Section |
+|---|---|
+| `tournamentMetadata` | the tournament fields themselves (always required) |
+| `aggregateMetagameCounts` | `metagame[]`: `{ archetype, entries }` |
+| `aggregateMatchupCounts` | `matchups[]`: `{ a, b, wins, losses, ties }` |
+| `standings` | `standings[]`: `{ player, country?, placing, record, dropRound?, archetype }` |
+| `individualPairings` | `pairings[]`: `{ round, phase, table?, player1, player2?, winner? }` |
+| `decklists` | `decklists[]`: `{ player, cards[] }` |
+
+An archetype is `{ id?, name, icons? }`: it resolves by id, then by exact name; anything else stays unclassified until mapped. Imports are idempotent by tournament identity (`manual-import:<source>:<externalId>`): importing the same tournaments again asks for "Replace previous import". Imports are pinned (cache cleanup never deletes them), removed only by an explicit delete, and can be included in the full export. Example (aggregate-only tournament; the full sample with standings, pairings and decklists is `src/meta/__fixtures__/official-dataset.v1.json`):
+
+```json
+{
+  "kind": "lgs-official-dataset",
+  "version": 1,
+  "source": { "name": "Sample Official Results", "url": "https://example.org/sample-results" },
+  "tournaments": [
+    {
+      "externalId": "sample-regional-b",
+      "name": "Sample Regional B",
+      "date": "2026-11-22",
+      "format": "STANDARD",
+      "setting": "in_person",
+      "granularity": ["tournamentMetadata", "aggregateMetagameCounts", "aggregateMatchupCounts"],
+      "players": 120,
+      "metagame": [
+        { "archetype": { "id": "dragapult-ex", "name": "Dragapult ex" }, "entries": 30 },
+        { "archetype": { "name": "Raging Bolt ex" }, "entries": 15 }
+      ],
+      "matchups": [
+        { "a": { "id": "dragapult-ex", "name": "Dragapult ex" }, "b": { "name": "Raging Bolt ex" }, "wins": 10, "losses": 8, "ties": 2 }
+      ]
+    }
+  ]
+}
+```

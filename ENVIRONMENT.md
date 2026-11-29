@@ -20,7 +20,11 @@ Contract for every environment variable in Let's Get Serious. `.env.example` (ve
 | `AI_MAX_OUTPUT_TOKENS_DEEP` | Private | Optional until M6 | M6 | Config | `max_output_tokens` for deep reviews |
 | `AI_REQUEST_TIMEOUT_MS` | Private | Optional until M6 | M6 | Config | Timeout for the upstream OpenAI call |
 
-No new variable is needed for Meta Intelligence. Limitless Play stays keyless, and there is no Limitless serverless proxy in M1 or M2.
+No new variable is needed for Meta Intelligence (M3, v1.7.0). Limitless Play stays keyless, and there is no Limitless serverless proxy in M1, M2 or M3:
+
+- Tournament data (`/tournaments`, details, standings, pairings) is fetched **directly from the browser** at `https://play.limitlesstcg.com/api`, with only an `Accept` header. It never goes through the Vercel rewrite or the dev proxy, so the request budget is per browser, not shared across users behind Vercel egress (see `LIMITLESS_INTEGRATION.md`).
+- The existing proxy (`/api/limitless` in `vite.config.ts` and the `vercel.json` rewrite) stays only for the **keyed `/games/PTCG/decks` archetype sync**, whose access key is entered in Settings, never in an environment variable.
+- Manual official imports are local files; they need no configuration.
 
 ## Public vs. server-only rules
 
