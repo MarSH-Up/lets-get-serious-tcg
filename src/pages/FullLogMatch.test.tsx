@@ -281,6 +281,23 @@ describe('Editing a log from a past session', () => {
     await waitFor(async () => expect(await db.matchLogs.get('old-log')).toEqual(OLD_LOG))
   })
 
+  it('shows a generic toast, without throwing, when the undo fails unexpectedly', async () => {
+    renderEditScreen()
+    await waitForLoaded()
+    fireEvent.click(screen.getByText('Delete log'))
+    fireEvent.click(screen.getByText('Delete'))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/history'))
+
+    const [, options] = toast.success.mock.calls[0]
+    db.close()
+    try {
+      options.action.onClick()
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not undo that change'))
+    } finally {
+      await db.open()
+    }
+  })
+
   it('refuses the undo when the match changed since', async () => {
     renderEditScreen()
     await waitForLoaded()

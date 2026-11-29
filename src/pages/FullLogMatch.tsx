@@ -390,7 +390,7 @@ export default function FullLogMatch() {
         toast.error('This match changed since; undo is no longer possible')
         return
       }
-      throw e
+      toast.error('Could not undo that change')
     }
   }
 
@@ -1288,16 +1288,16 @@ export default function FullLogMatch() {
       <footer className="px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-border bg-background flex flex-col gap-2">
         {isEditing && (
           confirmDelete ? (
-            <div className="flex items-center gap-3 px-3 py-2.5 rounded-xl" style={{ background: '#FFF5F3', border: '1px solid rgba(194,85,59,0.18)' }}>
-              <span style={{ flex: 1, fontSize: 13, color: '#C2553B' }}>Delete this game permanently?</span>
-              <button type="button" onClick={() => setConfirmDelete(false)} style={{ fontSize: 13, color: '#8C857A', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, padding: 0 }}>Cancel</button>
-              <button type="button" onClick={handleDelete} style={{ fontSize: 13, color: '#C2553B', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600, padding: 0 }}>Delete</button>
+            <div className="flex flex-wrap items-center gap-3 px-3 py-2.5 rounded-xl" style={{ background: '#FFF5F3', border: '1px solid rgba(194,85,59,0.18)' }}>
+              <span style={{ flexBasis: '100%', fontSize: 13, color: '#C2553B' }}>Delete this game permanently?</span>
+              <button type="button" onClick={() => setConfirmDelete(false)} style={{ flex: 1, minHeight: 40, fontSize: 14, color: '#5A554C', background: '#FFFFFF', border: '1px solid rgba(20,18,14,0.12)', borderRadius: 10, cursor: 'pointer', fontWeight: 500 }}>Cancel</button>
+              <button type="button" onClick={handleDelete} style={{ flex: 1, minHeight: 40, fontSize: 14, color: '#C2553B', background: '#FFFFFF', border: '1px solid rgba(194,85,59,0.4)', borderRadius: 10, cursor: 'pointer', fontWeight: 600 }}>Delete</button>
             </div>
           ) : (
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              style={{ width: '100%', padding: '11px', background: 'transparent', color: '#C2553B', border: '1px solid rgba(194,85,59,0.24)', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 500, cursor: 'pointer' }}
+              style={{ width: '100%', minHeight: 40, padding: '11px', background: 'transparent', color: '#C2553B', border: '1px solid rgba(194,85,59,0.24)', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 500, cursor: 'pointer' }}
             >
               Delete log
             </button>
