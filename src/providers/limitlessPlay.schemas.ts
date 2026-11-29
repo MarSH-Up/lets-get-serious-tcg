@@ -6,6 +6,7 @@ import type {
   PairingOutcome,
   Provenance,
   Standing,
+  TournamentDetails,
   TournamentSummary,
 } from './types'
 
@@ -85,6 +86,7 @@ const LpPairing = z.object({
 
 export const LpPairings = z.array(LpPairing)
 
+export type LpDetailsRow = z.infer<typeof LpDetails>
 export type LpTournamentItem = z.infer<typeof LpTournamentItem>
 export type LpStandingRow = z.infer<typeof LpStanding>
 export type LpPairingRow = z.infer<typeof LpPairing>
@@ -111,6 +113,29 @@ export function toTournamentSummary(raw: LpTournamentItem, ctx: MapContext): Tou
     organizerId: raw.organizerId == null ? null : String(raw.organizerId),
     classification: { setting: 'unknown', official: 'unknown', status: 'unknown' },
     provenance: provenance(raw.id, `${SITE_URL}/tournament/${raw.id}`, ctx.fetchedAt),
+  }
+}
+
+function settingOf(isOnline: boolean | undefined): TournamentDetails['classification']['setting'] {
+  if (isOnline === undefined) return 'unknown'
+  return isOnline ? 'online' : 'in_person'
+}
+
+export function toTournamentDetails(raw: LpDetailsRow, ctx: MapContext): TournamentDetails {
+  return {
+    id: raw.id,
+    name: raw.name,
+    date: raw.date,
+    format: raw.format,
+    players: raw.players,
+    organizerId: raw.organizer == null ? null : String(raw.organizer.id),
+    classification: { setting: settingOf(raw.isOnline), official: 'no', status: 'unknown' },
+    provenance: provenance(raw.id, `${SITE_URL}/tournament/${raw.id}`, ctx.fetchedAt),
+    organizerName: raw.organizer?.name ?? null,
+    platform: raw.platform ?? null,
+    hasDecklists: raw.decklists,
+    multideck: raw.multideck ?? false,
+    phases: raw.phases,
   }
 }
 
