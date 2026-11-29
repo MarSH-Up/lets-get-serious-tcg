@@ -227,8 +227,12 @@ describe('Plan form', () => {
     fireEvent.change(screen.getByLabelText('Target win rate 1'), { target: { value: '60' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save plan' }))
 
-    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/testing'))
-    const [plan] = await db.testingPlans.toArray()
+    const [plan] = await waitFor(async () => {
+      const rows = await db.testingPlans.toArray()
+      expect(rows).toHaveLength(1)
+      return rows
+    })
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(`/testing/${plan.id}`))
     expect(plan).toMatchObject({
       name: 'Tech test', deckId: 'd1', deckVersionId: 'v1', deckName: 'Dragapult Dusknoir', versionLabel: 'v1.0.0',
       hypothesis: 'It beats Gardevoir', format: 'mixed', status: 'active',
@@ -323,6 +327,9 @@ describe('Plan form', () => {
     })
     renderAt(`/testing/${plan.id}/edit`)
     const edited = await screen.findByText(/^Edited 1 time/)
+    expect(edited.tagName).toBe('SUMMARY')
+    expect(edited.className).toContain('min-h-11')
+    expect(edited.className).toContain('items-center')
     fireEvent.click(edited)
     expect(screen.getByText(/Hypothesis was: Old idea/)).toBeTruthy()
   })

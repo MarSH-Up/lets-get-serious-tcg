@@ -90,11 +90,11 @@ function EditedHistory({ revisions }: { revisions: PlanRevision[] }) {
   if (revisions.length === 0) return null
   const last = revisions[revisions.length - 1]
   return (
-    <details className="rounded-xl border border-border bg-card px-4 py-3 text-sm">
-      <summary className="min-h-6 cursor-pointer font-medium">
+    <details className="rounded-xl border border-border bg-card text-sm">
+      <summary className="flex min-h-11 cursor-pointer items-center px-4 font-medium">
         {`Edited ${revisions.length} ${revisions.length === 1 ? 'time' : 'times'}, last ${formatDate(last.at)}`}
       </summary>
-      <ul className="mt-2 flex flex-col gap-1.5 text-muted-foreground">
+      <ul className="flex flex-col gap-1.5 px-4 pb-3 text-muted-foreground">
         {[...revisions].reverse().map(r => (
           <li key={`${r.at}-${r.field}`}>{`${formatDate(r.at)}: ${describeRevision(r)}`}</li>
         ))}
@@ -208,11 +208,13 @@ function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
     try {
       if (plan) {
         await updatePlan(plan.id, fields satisfies PlanPatch)
+        toast.success('Plan saved')
+        navigate('/testing')
       } else {
-        await createPlan(input)
+        const created = await createPlan(input)
+        toast.success('Plan created')
+        navigate(`/testing/${created.id}`)
       }
-      toast.success(plan ? 'Plan saved' : 'Plan created')
-      navigate('/testing')
     } catch (e) {
       if (e instanceof PlanValidationError) showErrors(e.errors)
       else if (e instanceof PlanLockedError) showErrors([e.message])
