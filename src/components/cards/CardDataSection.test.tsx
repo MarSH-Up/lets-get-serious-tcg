@@ -1,0 +1,84 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { smallArtifact } from '@/cards/__fixtures__/artifact'
+import { createCardIndex } from '@/cards/lookup'
+import type { CardIndex } from '@/cards/types'
+import { CardDataSection } from './CardDataSection'
+
+afterEach(cleanup)
+
+function okLoad() {
+  return vi.fn<() => Promise<CardIndex>>(async () => createCardIndex(smallArtifact))
+}
+
+async function tapCheck() {
+  fireEvent.click(screen.getByRole('button', { name: 'Check card data' }))
+  await screen.findByText(/cards from/)
+}
+
+describe('CardDataSection', () => {
+  it('does not load until tapped', () => {
+    const load = okLoad()
+    render(<CardDataSection load={load} />)
+    expect(load).not.toHaveBeenCalled()
+    expect(screen.getByText('Card data')).toBeTruthy()
+    expect(screen.getByText('Card text for decklists and AI review. Not loaded yet.')).toBeTruthy()
+  })
+
+  it('shows counts, source, licence and data version after tapping', async () => {
+    const load = okLoad()
+    render(<CardDataSection load={load} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Check card data' }))
+    expect(screen.getByText('Loading card data…')).toBeTruthy()
+    await screen.findByText(/cards from/)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('8 cards from 4 sets · newest: Test Set Two (2026-05-01)')).toBeTruthy()
+    expect(screen.getByText('Source: TCGdex (MIT licence) · data tcgdex-0123456789abcdef')).toBeTruthy()
+    expect(screen.getByText('Retrieved up to Nov 29, 2026')).toBeTruthy()
+    expect(screen.getByText('1 card has incomplete data')).toBeTruthy()
+  })
+
+  it('shows gaps per set behind Show gaps', async () => {
+    render(<CardDataSection load={okLoad()} />)
+    await tapCheck()
+    expect(screen.queryByText('Test Set Two: 1 card · regulation mark, legality')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show gaps' }))
+    expect(screen.getByText('Test Set Two: 1 card · regulation mark, legality')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Hide gaps' }))
+    expect(screen.queryByText('Test Set Two: 1 card · regulation mark, legality')).toBeNull()
+  })
+
+  it('lists the rule box limitation', async () => {
+    render(<CardDataSection load={okLoad()} />)
+    await tapCheck()
+    expect(screen.getByText(/does not provide rule-box text/)).toBeTruthy()
+    expect(screen.getByText(/Key TCC\|1 matches 2 different cards/)).toBeTruthy()
+    expect(screen.queryByText(/tsu-010/)).toBeNull()
+  })
+
+  it('error state offers Try again and recovers', async () => {
+    const load = vi
+      .fn<() => Promise<CardIndex>>()
+      .mockRejectedValueOnce(new Error('card_data_http_404'))
+      .mockResolvedValueOnce(createCardIndex(smallArtifact))
+    render(<CardDataSection load={load} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Check card data' }))
+    await screen.findByText('Card data could not be loaded. Card lookups will report every card as unknown.')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByText(/cards from/)
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText(/could not be loaded/)).toBeNull()
+  })
+
+  it('renders at mobile width with full-width buttons', async () => {
+    render(<CardDataSection load={okLoad()} />)
+    const check = screen.getByRole('button', { name: 'Check card data' })
+    expect(check.className).toContain('w-full')
+    expect(check.className).toContain('min-h-10')
+    await tapCheck()
+    const show = screen.getByRole('button', { name: 'Show gaps' })
+    expect(show.className).toContain('w-full')
+    expect(show.className).toContain('min-h-10')
+  })
+})
