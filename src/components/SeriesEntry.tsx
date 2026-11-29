@@ -95,6 +95,8 @@ export function SeriesEntry({
   plan,
   onAddToPlan,
   onRemoveFromPlan,
+  planMissing = false,
+  onClearPlanLink,
   compact = false,
 }: {
   series: MatchSeries
@@ -102,11 +104,14 @@ export function SeriesEntry({
   onDeleteSeries: () => void
   /** Opens the manual correction; offered only for suspicious legacy matches. */
   onCorrect?: () => void
-  /** The testing plan this match belongs to; retroactive when it was played before the plan existed. */
+  /** The testing plan this match belongs to; retroactive when explicitly added after being played before the plan existed. */
   plan?: { name: string; retroactive: boolean }
   /** Offered when some active plan would accept the whole match. */
   onAddToPlan?: () => void
   onRemoveFromPlan?: () => void
+  /** The match names a plan that is not on this device. */
+  planMissing?: boolean
+  onClearPlanLink?: () => void
   compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -177,6 +182,7 @@ export function SeriesEntry({
             )}
             {plan && <Chip color={T.ink2}>{`Plan · ${plan.name}`}</Chip>}
             {plan?.retroactive && <Chip color={T.ink3}>Added retroactively</Chip>}
+            {planMissing && <Chip color={T.tie}>Plan missing</Chip>}
           </div>
           {reasons && (
             <div style={{ marginTop: 4, fontSize: 12, lineHeight: 1.35, color: T.loss }}>{reasons}</div>
@@ -225,6 +231,15 @@ export function SeriesEntry({
             style={{ ...ACTION_BUTTON, color: T.ink2, border: `1px solid ${T.ink4}` }}
           >
             Remove from plan
+          </button>
+        )}
+        {onClearPlanLink && (
+          <button
+            type="button"
+            onClick={e => { e.stopPropagation(); onClearPlanLink() }}
+            style={{ ...ACTION_BUTTON, color: T.ink2, border: `1px solid ${T.ink4}` }}
+          >
+            Clear plan link
           </button>
         )}
         {series.isBO3 && (

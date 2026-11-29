@@ -536,6 +536,21 @@ describe('History plan membership', () => {
     await waitFor(async () => expect((await db.series.get('solo-series'))?.testingPlanId).toBe('p1'))
   })
 
+  it('flags a plan that is not on this device as missing and clears the link', async () => {
+    await db.testingPlans.add(testingPlan())
+    await db.series.add({
+      ...seriesRow({ id: 'solo-series', bestOf: 1, end: 'decided', resultOverride: undefined }),
+      myDeckId: 'd1', myDeckVersionId: 'v1', testingPlanId: 'deleted-elsewhere',
+    })
+    await renderHistory()
+
+    expect(await screen.findByText('Plan missing')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Add to plan…' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear plan link' }))
+    await waitFor(async () => expect((await db.series.get('solo-series'))?.testingPlanId).toBeUndefined())
+    expect(lastToastOptions().action.label).toBe('Undo')
+  })
+
   it('offers no plan that would refuse the match', async () => {
     await db.testingPlans.bulkAdd([
       testingPlan({ id: 'other-version', deckVersionId: 'v2' }),

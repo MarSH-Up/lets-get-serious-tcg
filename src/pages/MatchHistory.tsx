@@ -12,6 +12,7 @@ import { SeriesCorrectionDialog, type LegacyFix } from '@/components/SeriesCorre
 import { Button } from '@/components/ui/button'
 import { groupIntoSeries, type MatchSeries } from '@/utils/series'
 import { matchRecord, matchWinRate, needsAttentionText } from '@/stats/matchStats'
+import { isRetroactive, predatesPlan } from '@/stats/planStats'
 import { correctLegacySeries, SeriesValidationError, UndoConflictError, type Mutation } from '@/db/seriesRepo'
 import { assignSeriesToPlan, checkPlanCompatibility } from '@/db/testingPlanRepo'
 import { useTestingPlans } from '@/hooks/useTestingPlans'
@@ -70,11 +71,6 @@ function plansAccepting(plans: TestingPlan[], series: MatchSeries): TestingPlan[
     gameCount: series.games.length,
   }
   return plans.filter(p => p.id !== series.row?.testingPlanId && checkPlanCompatibility(p, facts) === null)
-}
-
-/** Spec 6.8: a series created before the plan is tagged "added retroactively". */
-function isRetroactive(series: MatchSeries, plan: TestingPlan): boolean {
-  return series.createdAt < plan.createdAt
 }
 
 const DIALOG_BUTTON: React.CSSProperties = {
@@ -140,7 +136,7 @@ function AddToPlanForm({
 
       {chosen && (
         <p style={{ fontSize: 13, color: T.ink2, margin: 0 }}>
-          {isRetroactive(series, chosen)
+          {predatesPlan(series, chosen)
             ? 'This match was played before the plan existed, so it will be tagged as added retroactively.'
             : 'This match will count toward the plan.'}
         </p>
@@ -174,9 +170,10 @@ export default function MatchHistory() {
   const sessions = useLiveQuery(() => db.sessions.toArray(), [])
   const [correcting, setCorrecting] = useState<string | null>(null)
   const [addingToPlan, setAddingToPlan] = useState<string | null>(null)
-  const { plans } = useTestingPlans()
-  // Without the rows a verified series would briefly look like a legacy one.
-  const loading = matchesLoading || seriesRows === undefined
+  const { plans, loading: plansLoading } = useTestingPlans()
+  // Without the rows a verified series would briefly look like a legacy one,
+  // and without the plans a linked series would briefly look like its plan is missing.
+  const loading = matchesLoading || seriesRows === undefined || plansLoading
 
   // A BO3 counts once: the record is measured in matches, not games.
   const allSeries = groupIntoSeries(matches, seriesRows ?? [])
@@ -249,7 +246,7 @@ export default function MatchHistory() {
   async function handleAddToPlan(series: MatchSeries, plan: TestingPlan): Promise<string | null> {
     try {
       const mutation = await assignSeriesToPlan(series.seriesId, plan.id)
-      toast.success(isRetroactive(series, plan) ? `Added to ${plan.name} (retroactively)` : `Added to ${plan.name}`, {
+      toast.success(predatesPlan(series, plan) ? `Added to ${plan.name} (retroactively)` : `Added to ${plan.name}`, {
         duration: 10000,
         action: { label: 'Undo', onClick: () => undoMutation(mutation) },
       })
@@ -271,14 +268,33 @@ export default function MatchHistory() {
     }
   }
 
-  /** Plan chip and actions for one row. A reference to a plan that no longer exists here is no plan. */
+  async function handleClearPlanLink(series: MatchSeries) {
+    try {
+      const mutation = await assignSeriesToPlan(series.seriesId, null)
+      toast.success('Plan link cleared', {
+        duration: 10000,
+        action: { label: 'Undo', onClick: () => undoMutation(mutation) },
+      })
+    } catch {
+      toast.error('Could not clear the plan link')
+    }
+  }
+
+  /**
+   * Plan chip and actions for one row. A reference to a plan that is not on this
+   * device (deleted elsewhere, or not synced yet) shows as missing (spec 6.15).
+   */
   function planProps(series: MatchSeries) {
-    const plan = plans.find(p => p.id === series.row?.testingPlanId)
+    const planId = series.row?.testingPlanId
+    const plan = plans.find(p => p.id === planId)
     if (plan) {
       return {
         plan: { name: plan.name, retroactive: isRetroactive(series, plan) },
         onRemoveFromPlan: () => { void handleRemoveFromPlan(series, plan) },
       }
+    }
+    if (planId !== undefined) {
+      return { planMissing: true, onClearPlanLink: () => { void handleClearPlanLink(series) } }
     }
     return plansAccepting(plans, series).length > 0 ? { onAddToPlan: () => setAddingToPlan(series.seriesId) } : {}
   }

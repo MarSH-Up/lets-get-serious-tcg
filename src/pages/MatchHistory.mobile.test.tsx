@@ -182,4 +182,41 @@ describe('Plan membership on a phone', () => {
     options.action.onClick()
     await screen.findByRole('button', { name: 'Remove from plan' })
   })
+
+  function soloRow(overrides: Partial<SeriesRow> = {}): SeriesRow {
+    return { ...orphanRow(), id: 'solo', bestOf: 1, context: { ...orphanRow().context, bestOf: 1 }, ...overrides }
+  }
+
+  it('shows a plan that is not on this device as missing, with a touch-sized clear action and undo', async () => {
+    await db.series.add(soloRow({ testingPlanId: 'gone', addedToPlanAt: '2026-08-21T00:00:00.000Z' }))
+    await renderHistory()
+
+    expect(await screen.findByText('Plan missing')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Add to plan…' })).toBeNull()
+    const clear = screen.getByRole('button', { name: 'Clear plan link' })
+    expect(clear.style.minHeight).toBe('40px')
+    fireEvent.click(clear)
+
+    await waitFor(async () => expect((await db.series.get('solo'))?.testingPlanId).toBeUndefined())
+    expect((await db.series.get('solo'))?.addedToPlanAt).toBeUndefined()
+    await screen.findByRole('button', { name: 'Add to plan…' })
+    expect(screen.queryByText('Plan missing')).toBeNull()
+
+    const calls = vi.mocked(toast.success).mock.calls
+    const options = calls[calls.length - 1][1] as { duration: number; action: { label: string; onClick: () => void } }
+    expect(options.duration).toBe(10000)
+    expect(options.action.label).toBe('Undo')
+    options.action.onClick()
+    await screen.findByText('Plan missing')
+    expect((await db.series.get('solo'))?.testingPlanId).toBe('gone')
+  })
+
+  it('tags retroactive only a match explicitly added to the plan, like the plan figures', async () => {
+    // Logged into the plan (no addedToPlanAt), with a creation time before the plan's.
+    await db.series.add(soloRow({ testingPlanId: 'p1' }))
+    await renderHistory()
+
+    expect(await screen.findByText('Plan · Gardevoir campaign')).toBeTruthy()
+    expect(screen.queryByText('Added retroactively')).toBeNull()
+  })
 })

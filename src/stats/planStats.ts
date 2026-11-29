@@ -15,6 +15,19 @@ export function matchesTarget(s: MatchSeries, t: PlanTarget): boolean {
   return s.context.opponentArchetypeId === t.archetypeId
 }
 
+/**
+ * Spec 6.8, one rule everywhere: a series explicitly added to the plan
+ * (`addedToPlanAt` set) whose match was created before the plan.
+ */
+export function isRetroactive(s: MatchSeries, plan: Pick<TestingPlan, 'createdAt'>): boolean {
+  return s.row?.addedToPlanAt !== undefined && predatesPlan(s, plan)
+}
+
+/** The match was created before the plan, so adding it now would make it retroactive. */
+export function predatesPlan(s: MatchSeries, plan: Pick<TestingPlan, 'createdAt'>): boolean {
+  return s.createdAt < plan.createdAt
+}
+
 export interface TargetProgress {
   target: PlanTarget
   /** Finalized matches against this target, including extras. */
@@ -114,8 +127,7 @@ export function planProgress(plan: TestingPlan, series: MatchSeries[]): PlanProg
   const countedTotal = targets.reduce((sum, t) => sum + t.counted, 0)
   const targetTotal = plan.targets.reduce((sum, t) => sum + t.targetMatches, 0)
   const overall = matchRecord(own)
-  const retroactive = own.filter(s =>
-    s.finalized && s.row?.addedToPlanAt !== undefined && s.createdAt < plan.createdAt).length
+  const retroactive = own.filter(s => s.finalized && isRetroactive(s, plan)).length
 
   return {
     ratio: targetTotal === 0 ? 0 : countedTotal / targetTotal,
