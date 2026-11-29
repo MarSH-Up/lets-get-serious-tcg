@@ -1,3 +1,5 @@
+import type { ProviderId } from '../providers/types'
+
 export type SessionType =
   | 'testing'
   | 'league'
@@ -235,4 +237,42 @@ export interface MatchLog {
   unseenCards?: string
 
   createdAt: string
+}
+
+// M3 meta intelligence (personal, synced). Deterministic ids so two devices converge:
+// mapping id `${provider}:${externalId}`, override id = tournament id.
+
+export interface ArchetypeMapping {
+  id: string
+  provider: ProviderId
+  externalId: string
+  archetypeId: string
+  mappedBy: 'auto' | 'user'
+  createdAt: string
+  updatedAt: string
+}
+
+export type PeriodPlatform = 'live' | 'in_person' | 'any'
+
+/** A legality window. Dates are YYYY-MM-DD, both ends inclusive. */
+export interface CompetitivePeriod {
+  id: string
+  name: string
+  format: string
+  platform: PeriodPlatform
+  effectiveFrom: string
+  effectiveTo?: string
+  legalExpansions: string[]
+  regulationMarks: string[]
+  source: 'bundled' | 'user'
+  verification: 'verified' | 'unverified'
+  version: number
+}
+
+export interface TournamentPeriodOverride {
+  id: string
+  tournamentId: string
+  periodId: string
+  createdAt: string
+  updatedAt: string
 }

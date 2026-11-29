@@ -116,7 +116,7 @@ describe('v3 series migration', () => {
     const db = openCurrentDb()
     await db.open()
     expect(await db.table('matchLogs').count()).toBe(0)
-    expect(db.verno).toBe(5)
+    expect(db.verno).toBe(6)
     db.close()
   })
 
@@ -201,5 +201,53 @@ describe('v5 testing plans', () => {
     expect(after).toEqual(before)
     expect(plans).toBe(0)
     expect(bySeriesPlan).toBe(0)
+  })
+})
+
+describe('v6 meta personal tables', () => {
+  beforeEach(async () => {
+    await Dexie.delete(DB_NAME)
+  })
+
+  it('opening v4 data with v6 adds empty meta personal tables and changes no row', async () => {
+    n = 0
+    const v4 = openV4Db()
+    await v4.open()
+    await v4.table('sessions').add({ id: 's1', type: 'league', isActive: true, createdAt: '2026-08-18T10:00:00.000Z' })
+    await v4.table('decks').add({ id: 'd1', name: 'Dragapult Dusknoir', createdAt: '2026-08-18T09:00:00.000Z' })
+    await v4.table('deckVersions').add({ id: 'dv1', deckId: 'd1', createdAt: '2026-08-18T09:00:00.000Z' })
+    await v4.table('archetypes').add({ id: 'dragapult-dusknoir', name: 'Dragapult Dusknoir', source: 'seed' })
+    await v4.table('matchLogs').bulkAdd([
+      legacyGame({ id: 'a1', seriesId: 'series-a', roundNumber: 1, gameNumber: 1 }),
+      legacyGame({ id: 'a2', seriesId: 'series-a', roundNumber: 1, gameNumber: 2 }),
+    ])
+    await v4.table('series').add({ id: 'series-a', sessionId: 's1', myDeckVersionId: 'dv1', createdAt: '2026-08-18T10:00:00.000Z' })
+    const tables = ['sessions', 'decks', 'deckVersions', 'archetypes', 'matchLogs', 'series'] as const
+    const before: Record<string, unknown[]> = {}
+    for (const name of tables) before[name] = await v4.table(name).orderBy('id').toArray()
+    v4.close()
+
+    const db = openCurrentDb()
+    await db.open()
+    const after: Record<string, unknown[]> = {}
+    for (const name of tables) after[name] = await db.table(name).orderBy('id').toArray()
+    const counts = {
+      archetypeMappings: await db.table('archetypeMappings').count(),
+      competitivePeriods: await db.table('competitivePeriods').count(),
+      tournamentPeriodOverrides: await db.table('tournamentPeriodOverrides').count(),
+    }
+    const indexed = {
+      byArchetype: await db.table('archetypeMappings').where('archetypeId').equals('x').count(),
+      byProvider: await db.table('archetypeMappings').where('provider').equals('limitless-play').count(),
+      byFrom: await db.table('competitivePeriods').where('effectiveFrom').aboveOrEqual('2026-01-01').count(),
+      byTournament: await db.table('tournamentPeriodOverrides').where('tournamentId').equals('t1').count(),
+    }
+    const verno = db.verno
+    db.close()
+
+    expect(after).toEqual(before)
+    expect(verno).toBe(6)
+    expect(counts).toEqual({ archetypeMappings: 0, competitivePeriods: 0, tournamentPeriodOverrides: 0 })
+    expect(indexed).toEqual({ byArchetype: 0, byProvider: 0, byFrom: 0, byTournament: 0 })
   })
 })
