@@ -283,9 +283,11 @@ function BaselineTile({ plan, analysis, filter, onFilter, nameOf }: {
       {exclusionNotes(baseline.overallAll.record).map(note => (
         <span key={note} className="text-xs text-muted-foreground">{`Baseline: ${note}`}</span>
       ))}
-      <BaselineRow label="Baseline on targets" title="On the plan's targets"
+      <BaselineRow label="This version on targets" title="This version on the plan's targets"
+        record={analysis.onTargets.record} estimate={analysis.onTargets.winRate} />
+      <BaselineRow label="Baseline on targets" title="Baseline on the plan's targets"
         record={baseline.overallOnTargets.record} estimate={baseline.overallOnTargets.winRate} />
-      <BaselineRow label="Baseline all matchups" title="All matchups"
+      <BaselineRow label="Baseline all matchups" title="Baseline, all matchups"
         record={baseline.overallAll.record} estimate={baseline.overallAll.winRate} />
       <ul role="group" aria-label="Baseline per matchup" className="flex flex-col gap-2 text-xs text-muted-foreground">
         {baseline.perTarget.map(t => {

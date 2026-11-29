@@ -321,6 +321,22 @@ describe('Plan analysis on a phone', () => {
     await waitFor(() => expect(within(baseline).getByText('No baseline data')).toBeTruthy())
   })
 
+  it('sets this version on targets beside the baseline on targets, leaving off-plan matches out', async () => {
+    const plan = await createPlan(planInput())
+    const s = await addSession('s1', V1)
+    await logMatch({ session: s, version: V1, archetypeId: 'a1', results: ['win'], plan })
+    await logMatch({ session: s, version: V1, archetypeId: 'a2', results: ['loss'], plan })
+    await logMatch({ session: s, version: V1, archetypeId: 'a3', results: ['win'], plan })
+    const old = await addSession('b1', V0, '2026-07-10')
+    await logMatch({ session: old, version: V0, archetypeId: 'a1', results: ['loss'] })
+    renderAnalysis(plan)
+
+    const here = await figure('This version on targets')
+    expect(here.textContent).toContain('1-1-0 · 2 matches')
+    expect((await figure('Overall')).textContent).toContain('2-1-0 · 3 matches')
+    expect((await figure('Baseline on targets')).textContent).toContain('0-1-0 · 1 match')
+  })
+
   it('lays figures out as bento tiles with touch-sized filters and verdict buttons', async () => {
     const plan = await createPlan(planInput())
     renderAnalysis(plan)

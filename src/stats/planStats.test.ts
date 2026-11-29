@@ -302,6 +302,24 @@ describe('baseline', () => {
     expect(b?.overallOnTargets.winRate?.rate).toBe(0.5)
   })
 
+  it('compares like with like: the plan side on targets leaves off-plan matches out', () => {
+    const own = [
+      build({ archetype: 'dragapult', results: ['win'] }),
+      build({ archetype: 'zoroark', results: ['loss'] }),
+      build({ archetype: 'gardevoir', results: ['win'] }),
+    ]
+    const a = planAnalysis(plan(), own, baseline)
+    expect(a.overall.record.n).toBe(3)
+    expect(a.onTargets.record.n).toBe(2)
+    expect(a.onTargets.winRate?.rate).toBe(0.5)
+  })
+
+  it('reports the plan side on targets as null, not zero, without target matches', () => {
+    const a = planAnalysis(plan(), [build({ archetype: 'gardevoir' })], null)
+    expect(a.onTargets.record.n).toBe(0)
+    expect(a.onTargets.winRate).toBeNull()
+  })
+
   it('lists matchups without baseline data as null, not zero', () => {
     const b = planAnalysis(plan(), [], baseline).baseline
     const zoroark = b?.perTarget.find(t => t.archetypeId === 'zoroark')

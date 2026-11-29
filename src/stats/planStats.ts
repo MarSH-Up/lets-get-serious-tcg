@@ -54,7 +54,7 @@ export interface AdjustedComparison {
   baseline: number | null
 }
 
-interface RateSummary {
+export interface RateSummary {
   record: MatchRecord
   winRate: WinRateEstimate | null
 }
@@ -69,6 +69,8 @@ export interface BaselineComparison {
 
 export interface PlanAnalysis {
   overall: { record: MatchRecord; winRate: WinRateEstimate | null; tieRate: number | null }
+  /** This plan's matches against any target: the like-for-like partner of the baseline on targets (spec 6.8). */
+  onTargets: RateSummary
   matchups: TargetProgress[]
   /** Per game, not per match. */
   firstSecond: { first: { wins: number; games: number }; second: { wins: number; games: number } }
@@ -81,6 +83,10 @@ export interface PlanAnalysis {
 function summarize(series: MatchSeries[]): RateSummary {
   const record = matchRecord(series)
   return { record, winRate: matchWinRate(record) }
+}
+
+function onAnyTarget(plan: TestingPlan, series: MatchSeries[]): MatchSeries[] {
+  return series.filter(s => plan.targets.some(t => matchesTarget(s, t)))
 }
 
 /** Defensive: the series row names this plan and its deck version is the plan's. Unknown versions are excluded (spec 6.1). */
@@ -224,7 +230,7 @@ function baselineComparison(
   const filtered = applyBaselineFilter(baselineSeries, filter)
   return {
     filter,
-    overallOnTargets: summarize(filtered.filter(s => plan.targets.some(t => matchesTarget(s, t)))),
+    overallOnTargets: summarize(onAnyTarget(plan, filtered)),
     overallAll: summarize(filtered),
     perTarget: plan.targets.map(t => ({
       archetypeId: t.archetypeId,
@@ -250,6 +256,7 @@ export function planAnalysis(
 
   return {
     overall: { record: overall, winRate: matchWinRate(overall), tieRate: tieRate(overall) },
+    onTargets: summarize(onAnyTarget(plan, own)),
     matchups: plan.targets.map(t => targetProgress(t, own)),
     firstSecond: firstSecond(own),
     assessments: assessmentSummary(own),
