@@ -5,7 +5,7 @@ import { winRate } from '../utils/wilson'
 import { NOW, held, pairing, playTournament, standing } from './__fixtures__/metaRows'
 import { sampleSnapshot } from './__fixtures__/snapshot'
 import { archetypeOverall, buildMatrix, cellStat, findCell, snapshotCellContext } from './matrix'
-import type { ArchetypeResolver, MetaAggregateMatchup, MetaPairing, MetaStanding, MetaTournament } from './types'
+import type { ArchetypeResolver, MetaAggregateMatchup, MetaPairing, MetaStanding, MetaTournament, PhaseFilter } from './types'
 
 const identity: ArchetypeResolver = (_provider, externalId) => externalId
 const CTX = { coverage: 1, provisional: false }
@@ -13,7 +13,7 @@ const CTX = { coverage: 1, provisional: false }
 function matrixOf(
   tournaments: MetaTournament[],
   rows: { pairings?: MetaPairing[]; standings?: MetaStanding[]; aggregateMatchups?: MetaAggregateMatchup[] },
-  extra: { resolve?: ArchetypeResolver; order?: string[]; now?: Date } = {},
+  extra: { resolve?: ArchetypeResolver; order?: string[]; now?: Date; phase?: PhaseFilter } = {},
 ) {
   return buildMatrix({
     tournaments,
@@ -21,7 +21,7 @@ function matrixOf(
     standings: rows.standings ?? [],
     aggregateMatchups: rows.aggregateMatchups ?? [],
     resolve: extra.resolve ?? identity,
-    phase: 'all',
+    phase: extra.phase ?? 'all',
     now: extra.now ?? NOW,
     order: extra.order,
   })
@@ -74,6 +74,20 @@ describe('buildMatrix', () => {
     expect(sab.mirror).toBe(false)
     expect(sab.small).toBe(true)
     expect(m.cells).toHaveLength(2)
+  })
+
+  it('an even matchup with ties reads below 50% on both sides', () => {
+    const m = matrixOf([T1], {
+      standings: PILOTS,
+      pairings: [pairing(T1, 1, 1, 2, 'player1Win'), pairing(T1, 2, 2, 1, 'player1Win'), pairing(T1, 3, 1, 2, 'tie')],
+    })
+    const sab = cellStat(findCell(m.cells, 'A', 'B'), CTX)
+    const sba = cellStat(findCell(m.cells, 'B', 'A'), CTX)
+    expect(sab.rate).toBe(1 / 3)
+    expect(sba.rate).toBe(1 / 3)
+    expect(sab.rate).toBeLessThan(0.5)
+    expect(sba.rate).toBeLessThan(0.5)
+    expect(sab.tieRate).toBe(1 / 3)
   })
 
   it('mirror cell follows the 6.3 contract', () => {
@@ -143,6 +157,20 @@ describe('buildMatrix', () => {
     expect(m.cells.map(c => `${c.a}|${c.b}`).sort()).toEqual(['A|B', 'B|A'])
   })
 
+  it('aggregate rows carry no phase: left out under a phase filter and counted', () => {
+    const t = aggregateOnly(1)
+    const rows = { aggregateMatchups: [agg(t, 'A', 'B', 6, 3, 1)] }
+    const swiss = matrixOf([t], rows, { phase: 'swiss' })
+    expect(findCell(swiss.cells, 'A', 'B').n).toBe(0)
+    expect(findCell(swiss.cells, 'B', 'A').n).toBe(0)
+    expect(swiss.exclusions.aggregatePhaseUnknown).toBe(10)
+    expect(swiss.aggregateMatches).toBe(0)
+    expect(matrixOf([t], rows, { phase: 'top_cut' }).exclusions.aggregatePhaseUnknown).toBe(10)
+    const all = matrixOf([t], rows)
+    expect(all.exclusions.aggregatePhaseUnknown).toBe(0)
+    expect(findCell(all.cells, 'A', 'B').n).toBe(10)
+  })
+
   it('pairings win over aggregates for the same tournament', () => {
     const t = held(playTournament(0, 3), ['aggregateMatchupCounts'])
     const m = matrixOf([t], {
@@ -195,6 +223,7 @@ describe('buildMatrix', () => {
       aggregateMirror: 0,
       aggregateUnmapped: 0,
       aggregateDuplicate: 0,
+      aggregatePhaseUnknown: 0,
     })
   })
 
@@ -247,9 +276,17 @@ describe('archetypeOverall', () => {
 })
 
 describe('snapshotCellContext', () => {
-  it('uses pairing coverage of the frozen snapshot', () => {
+  it('uses pairing coverage of the frozen snapshot; partial matchup coverage is provisional', () => {
     const s = sampleSnapshot()
-    expect(snapshotCellContext(s)).toEqual({ coverage: 0.75, provisional: false, exclusions: s.coverage.exclusions })
+    expect(snapshotCellContext(s)).toEqual({ coverage: 0.75, provisional: true, exclusions: s.coverage.exclusions })
+  })
+
+  it('full matchup coverage keeps the saved provisional flag', () => {
+    const base = sampleSnapshot()
+    const full = sampleSnapshot({ coverage: { ...base.coverage, pairingTournamentsWithData: 4 } })
+    expect(snapshotCellContext(full)).toMatchObject({ coverage: 1, provisional: false })
+    const live = sampleSnapshot({ coverage: { ...base.coverage, pairingTournamentsWithData: 4, provisional: true } })
+    expect(snapshotCellContext(live).provisional).toBe(true)
   })
 
   it('no tournaments is null coverage', () => {

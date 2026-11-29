@@ -354,6 +354,10 @@ export interface SnapshotCoverage {
   tournamentsWithData: number
   totalEntries: number
   classifiedEntries: number
+  /**
+   * Filled from `matrix.tournamentsWithData`: tournaments with matchup data, which also counts
+   * tournaments that only have aggregate matchup counts (not pairings alone).
+   */
   pairingTournamentsWithData: number
   totalPairings: number
   validPairings: number

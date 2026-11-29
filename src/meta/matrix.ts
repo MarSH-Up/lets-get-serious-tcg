@@ -31,7 +31,13 @@ export interface MatchupMatrix {
   totalPairings: number
   validPairings: number
   aggregateMatches: number
-  exclusions: PairingRecordResult['exclusions'] & { aggregateMirror: number; aggregateUnmapped: number; aggregateDuplicate: number }
+  /** aggregatePhaseUnknown: matches of aggregate rows left out under a phase filter (rows carry no phase); 0 for 'all'. */
+  exclusions: PairingRecordResult['exclusions'] & {
+    aggregateMirror: number
+    aggregateUnmapped: number
+    aggregateDuplicate: number
+    aggregatePhaseUnknown: number
+  }
   /** tournamentsWithData < tournaments, or any tournament not completed. */
   provisional: boolean
 }
@@ -113,6 +119,7 @@ interface AggregateTally {
   mirror: number
   unmapped: number
   duplicate: number
+  phaseUnknown: number
 }
 
 /**
@@ -181,9 +188,14 @@ export function buildMatrix(input: {
     else counter.addPair(o.a, o.b, OBSERVED[o.result])
   }
 
-  const tally: AggregateTally = { matches: 0, mirror: 0, unmapped: 0, duplicate: 0 }
+  const tally: AggregateTally = { matches: 0, mirror: 0, unmapped: 0, duplicate: 0, phaseUnknown: 0 }
   const aggregatesOf = groupByTournament(input.aggregateMatchups)
-  for (const t of aggregateTournaments) addAggregates(counter, aggregatesOf.get(t.id) ?? [], resolve, tally)
+  for (const t of aggregateTournaments) {
+    const rows = aggregatesOf.get(t.id) ?? []
+    // Aggregate rows carry no phase: under a phase filter they cannot be attributed, so they are left out.
+    if (phase !== 'all') tally.phaseUnknown += rows.reduce((sum, r) => sum + r.wins + r.losses + r.ties, 0)
+    else addAggregates(counter, rows, resolve, tally)
+  }
 
   const cells = counter.list()
   const tournamentsWithData = pairingTournaments.length + aggregateTournaments.length
@@ -204,6 +216,7 @@ export function buildMatrix(input: {
       aggregateMirror: tally.mirror,
       aggregateUnmapped: tally.unmapped,
       aggregateDuplicate: tally.duplicate,
+      aggregatePhaseUnknown: tally.phaseUnknown,
     },
     provisional,
   }
@@ -252,7 +265,10 @@ export function cellStat(
   }
 }
 
-/** Context for frozen snapshot cells: pairing coverage of the snapshot, never live data. */
+/**
+ * Context for frozen snapshot cells: matchup coverage of the snapshot, never live data. Provisional
+ * when the saved flag says so or when some tournaments had no matchup data, as buildMatrix reads it live.
+ */
 export function snapshotCellContext(s: MetaSnapshot): {
   coverage: number | null
   provisional: boolean
@@ -261,7 +277,7 @@ export function snapshotCellContext(s: MetaSnapshot): {
   const { tournaments, pairingTournamentsWithData, provisional, exclusions } = s.coverage
   return {
     coverage: tournaments === 0 ? null : pairingTournamentsWithData / tournaments,
-    provisional,
+    provisional: provisional || pairingTournamentsWithData < tournaments,
     exclusions: { ...exclusions },
   }
 }
