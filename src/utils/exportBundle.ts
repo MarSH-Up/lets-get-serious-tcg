@@ -268,15 +268,22 @@ const PlanShape = z.looseObject({
   status: z.enum(['active', 'completed', 'archived']),
   targets: z.array(PlanTargetShape),
   revisions: z.array(z.unknown()).optional(),
+  skillObjectives: z.array(z.unknown()).optional(),
+  origin: z.looseObject({ kind: z.string() }).optional(),
   verdict: z.enum(['confirmed', 'rejected', 'inconclusive']).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
 
+/** Fresh defaults for the fields every stored plan carries, when an older or hand-made file leaves them out. */
+function planDefaults(): Pick<TestingPlan, 'revisions' | 'skillObjectives' | 'origin'> {
+  return { revisions: [], skillObjectives: [], origin: { kind: 'manual' } }
+}
+
 function parseTestingPlans(value: unknown): TestingPlan[] {
   if (value === undefined) return []
   if (!z.array(PlanShape).safeParse(value).success) throw new Error(MALFORMED_PLANS)
-  return value as TestingPlan[]
+  return (value as TestingPlan[]).map(plan => ({ ...planDefaults(), ...plan }))
 }
 
 function parseSeriesRows(value: unknown): SeriesRow[] {

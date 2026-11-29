@@ -433,6 +433,23 @@ describe('bundle v3', () => {
       expect(parseWith([{ ...PLAN, futureField: 1 }]).testingPlans[0]).toHaveProperty('futureField', 1)
     })
 
+    it('defaults revisions, skill objectives and origin on a plan that lacks them', () => {
+      const bare: Partial<TestingPlan> = { ...PLAN }
+      delete bare.revisions
+      delete bare.skillObjectives
+      delete bare.origin
+      const [plan] = parseWith([bare]).testingPlans
+      expect(plan.revisions).toEqual([])
+      expect(plan.skillObjectives).toEqual([])
+      expect(plan.origin).toEqual({ kind: 'manual' })
+      expect(plan).toMatchObject({ id: 'plan1', name: 'Gardevoir test' })
+    })
+
+    it('keeps the revisions a plan carries', () => {
+      const revisions = [{ at: '2026-08-20T10:00:00.000Z', field: 'hypothesis', previous: 'Old idea' }]
+      expect(parseWith([{ ...PLAN, revisions }]).testingPlans[0].revisions).toEqual(revisions)
+    })
+
     it.each([
       ['not an array', { id: 'x' }],
       ['null', null],
@@ -441,6 +458,8 @@ describe('bundle v3', () => {
       ['an unknown format', [{ ...PLAN, format: 'bo5' }]],
       ['an unknown status', [{ ...PLAN, status: 'paused' }]],
       ['targets that are not an array', [{ ...PLAN, targets: 'x' }]],
+      ['skill objectives that are not an array', [{ ...PLAN, skillObjectives: 'x' }]],
+      ['an origin that is not an object', [{ ...PLAN, origin: 'manual' }]],
       ['a fractional target', [{ ...PLAN, targets: [{ ...PLAN.targets[0], targetMatches: 2.5 }] }]],
       ['a target without an archetype id', [{ ...PLAN, targets: [{ archetypeName: 'x', targetMatches: 1 }] }]],
     ])('refuses %s with a friendly error', (_label, value) => {
