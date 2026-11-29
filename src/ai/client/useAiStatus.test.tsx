@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import type { AiStatus } from '../../../shared/ai/protocol.ts'
+
+const cloud = vi.hoisted(() => ({ signedIn: false }))
+vi.mock('../../hooks/useCloudSync', () => ({
+  useCloudSync: () => ({ enabled: true, signedIn: cloud.signedIn, phase: 'in-sync', label: 'Up to date' }),
+}))
+
+import { deriveAvailability, useAiStatus } from './useAiStatus'
+
+const READY: AiStatus = {
+  protocol: 1,
+  enabled: true,
+  configured: true,
+  devMock: false,
+  access: 'allowed',
+  accessReason: null,
+  promptVersion: 'p1',
+  cardDataVersion: 'cards-1',
+  tiers: { quick: 'model-q', deep: 'model-d' },
+  limits: { maxInputBytes: 300_000, maxToolRounds: 4, maxToolCalls: 12, maxFindings: 8 },
+}
+
+beforeEach(() => {
+  cloud.signedIn = false
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
+
+describe('deriveAvailability', () => {
+  it('null status is unavailable', () => {
+    expect(deriveAvailability(null, true)).toEqual({ state: 'unavailable' })
+  })
+  it('not enabled is disabled', () => {
+    expect(deriveAvailability({ ...READY, enabled: false }, true)).toEqual({ state: 'disabled' })
+  })
+  it('not configured is not_configured', () => {
+    expect(deriveAvailability({ ...READY, configured: false }, true)).toEqual({ state: 'not_configured' })
+  })
+  it('signed out is sign_in_required', () => {
+    expect(deriveAvailability(READY, false)).toEqual({ state: 'sign_in_required' })
+  })
+  it('access denied carries its reason', () => {
+    expect(deriveAvailability({ ...READY, access: 'denied', accessReason: 'not_allowlisted' }, true)).toEqual({
+      state: 'denied',
+      reason: 'not_allowlisted',
+    })
+  })
+  it('allowed and signed in is ready with the status', () => {
+    expect(deriveAvailability(READY, true)).toEqual({ state: 'ready', status: READY })
+  })
+  it('unknown access with a signed-in user is ready (the server decides on the request)', () => {
+    expect(deriveAvailability({ ...READY, access: 'unknown' }, true).state).toBe('ready')
+  })
+  it('devMock is ready without signing in, in a DEV build only', () => {
+    const mock = { ...READY, devMock: true }
+    expect(deriveAvailability(mock, false)).toEqual({ state: 'ready', status: mock })
+    vi.stubEnv('DEV', false)
+    expect(deriveAvailability(mock, false)).toEqual({ state: 'sign_in_required' })
+  })
+})
+
+function Probe({ fetchImpl }: { fetchImpl: typeof fetch }) {
+  const availability = useAiStatus({ fetch: fetchImpl })
+  return <div data-testid="state">{availability.state}</div>
+}
+
+describe('useAiStatus', () => {
+  it('loads once per mount and reports ready', async () => {
+    cloud.signedIn = true
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(READY), { status: 200 }))
+    render(<Probe fetchImpl={fetchMock as unknown as typeof fetch} />)
+    expect(screen.getByTestId('state').textContent).toBe('loading')
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('ready'))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('an endpoint answering index.html is unavailable', async () => {
+    const fetchMock = vi.fn(async () => new Response('<!doctype html><html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } }))
+    render(<Probe fetchImpl={fetchMock as unknown as typeof fetch} />)
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('unavailable'))
+  })
+
+  it('asks again when the sign-in state changes', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(READY), { status: 200 }))
+    const view = render(<Probe fetchImpl={fetchMock as unknown as typeof fetch} />)
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('sign_in_required'))
+    cloud.signedIn = true
+    view.rerender(<Probe fetchImpl={fetchMock as unknown as typeof fetch} />)
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('ready'))
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})

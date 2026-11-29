@@ -1,0 +1,655 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import 'fake-indexeddb/auto'
+import { db } from '../../db/database'
+import type { MatchLog } from '../../types'
+import type { ReviewGameInput } from '../../../shared/ai/gameInput.ts'
+import { CONSENT_VERSION } from '../../../shared/ai/limits.ts'
+import type { AiStatus, ReviewMeta, ReviewRequest, ReviewResponse } from '../../../shared/ai/protocol.ts'
+import type { ReviewOutput } from '../../../shared/ai/reviewOutput.ts'
+import type { ToolResult } from '../../../shared/ai/tools.ts'
+import type { ToolContext } from '../tools/context'
+import { createToolContext } from '../tools/context'
+import { contentHash, inputHash } from '../reviews/hash'
+import { saveReview } from '../reviews/reviewRepo'
+import { AiClientError } from './apiClient'
+import {
+  describeRunFailure,
+  runGameReview,
+  ReviewRunError,
+  type ReviewInputBuilder,
+  type RunDeps,
+  type RunFailure,
+  type RunProgress,
+} from './runReview'
+
+const USERNAME = 'player-01'
+const NOW = new Date('2026-11-29T10:00:00.000Z')
+
+const STATUS: AiStatus = {
+  protocol: 1,
+  enabled: true,
+  configured: true,
+  devMock: false,
+  access: 'allowed',
+  accessReason: null,
+  promptVersion: 'p1',
+  cardDataVersion: 'cards-1',
+  tiers: { quick: 'model-q', deep: 'model-d' },
+  limits: { maxInputBytes: 300_000, maxToolRounds: 4, maxToolCalls: 12, maxFindings: 8 },
+}
+
+function event(n: number, text: string): ReviewGameInput['events'][number] {
+  return {
+    id: `e${n}`,
+    parentId: null,
+    turn: 1,
+    turnPlayer: 'me',
+    actor: 'me',
+    type: 'other',
+    cards: [],
+    count: null,
+    text,
+    certainty: 'observed',
+    inferredFrom: null,
+  }
+}
+
+const unknownFact = { value: null, certainty: 'unknown' as const, rule: null }
+
+function makeInput(overrides: Partial<ReviewGameInput> = {}): ReviewGameInput {
+  return {
+    parserVersion: 2,
+    context: {
+      gameId: 'g1',
+      seriesId: 's1',
+      gameNumber: 1,
+      bestOf: 3,
+      sessionType: 'league',
+      date: '2026-11-29',
+      format: 'standard',
+      myDeck: { deckId: 'd1', deckVersionId: 'v1', archetypeId: null, name: 'Testmon', versionLabel: 'v1.0.0' },
+      opponent: { archetypeId: null, name: 'Other', confidence: 'unsure' },
+      testingPlanId: null,
+      recorded: { result: 'win', firstOrSecond: 'first' },
+    },
+    deckList: [],
+    events: [event(1, 'Player drew a card.'), event(2, 'Opponent played Testmon.')],
+    facts: {
+      firstOrSecond: unknownFact,
+      result: unknownFact,
+      endReason: unknownFact,
+      turnCount: unknownFact,
+      prizesTakenMe: unknownFact,
+      prizesTakenOpponent: unknownFact,
+      openingHand: unknownFact,
+      mulligansMe: unknownFact,
+      mulligansOpponent: unknownFact,
+    },
+    hiddenInformation: ['opponent_hand'],
+    stats: { lines: 2, observed: 2, inferred: 0, unknown: 0, removed: 0, truncated: false },
+    ...overrides,
+  }
+}
+
+const OUTPUT: ReviewOutput = {
+  summary: 'A short review.',
+  outcomeAssessment: 'mixed',
+  findings: [
+    {
+      id: 'f1',
+      turn: 1,
+      kind: 'observation',
+      category: 'other',
+      severity: 'minor',
+      claim: 'Claim',
+      reasoning: 'Reasoning',
+      suggestion: null,
+      basis: 'observed',
+      confidence: 'low',
+      evidence: [{ kind: 'log_event', ref: 'e1', quote: null }],
+    },
+  ],
+  limitations: [],
+}
+
+const META: ReviewMeta = {
+  reviewId: 'r1',
+  tier: 'quick',
+  model: 'model-q',
+  promptVersion: 'p1',
+  cardDataVersion: 'cards-1',
+  usage: { inputTokens: 120, outputTokens: 40, rounds: 2 },
+  toolCalls: [
+    {
+      callId: 'c1',
+      name: 'get_deck_list',
+      executedBy: 'client',
+      status: 'ok',
+      error: null,
+      arguments: { deckVersionId: 'v1' },
+      bytes: 100,
+      provenance: null,
+      coverage: null,
+      truncated: false,
+    },
+  ],
+  droppedFindings: 1,
+  clampedFindings: 2,
+}
+
+const COMPLETED: ReviewResponse = { status: 'completed', review: OUTPUT, meta: META }
+
+function toolCalls(ids: string[], round = 1): ReviewResponse {
+  return {
+    status: 'tool_calls',
+    state: `sealed-state-${round}`,
+    round,
+    maxRounds: 4,
+    calls: ids.map(id => ({ callId: id, name: 'get_deck_list' as const, arguments: JSON.stringify({ deckVersionId: 'v1' }) })),
+    serverCalls: [],
+  }
+}
+
+function okResult(): ToolResult {
+  return {
+    ok: true,
+    tool: 'get_deck_list',
+    data: {},
+    provenance: { source: 'personal_db', asOf: '2026-11-29', description: 'd', methodology: 'm' },
+    coverage: { numerator: 1, denominator: 1, unit: 'cards', provisional: false, exclusions: {}, note: null },
+    truncated: false,
+  }
+}
+
+const GAME = { id: 'g1' } as unknown as MatchLog
+
+interface Harness {
+  deps: RunDeps
+  post: ReturnType<typeof vi.fn<RunDeps['post']>>
+  getToken: ReturnType<typeof vi.fn<RunDeps['getToken']>>
+  executeTool: ReturnType<typeof vi.fn<RunDeps['executeTool']>>
+  createContext: ReturnType<typeof vi.fn<RunDeps['createContext']>>
+  loadGame: ReturnType<typeof vi.fn<RunDeps['loadGame']>>
+  build: ReturnType<typeof vi.fn<ReviewInputBuilder>>
+}
+
+function harness(
+  script: Array<ReviewResponse | Error | ((body: ReviewRequest, token: string, signal: AbortSignal) => Promise<ReviewResponse>)>,
+  overrides: Partial<RunDeps> = {},
+  input: ReviewGameInput = makeInput(),
+): Harness {
+  const queue = [...script]
+  const post = vi.fn<RunDeps['post']>(async (body, token, signal) => {
+    const next = queue.shift()
+    if (next === undefined) throw new Error('unexpected extra post')
+    if (next instanceof Error) throw next
+    if (typeof next === 'function') return next(body, token, signal)
+    return next
+  })
+  const getToken = vi.fn<RunDeps['getToken']>(async forceRefresh => (forceRefresh ? 'tok-fresh' : 'tok-1'))
+  const executeTool = vi.fn<RunDeps['executeTool']>(async () => okResult())
+  const createContext = vi.fn<RunDeps['createContext']>(opts => createToolContext(opts))
+  const loadGame = vi.fn<RunDeps['loadGame']>(async () => ({ game: GAME, seriesRow: null, deckVersion: null, myArchetypeId: null }))
+  const build = vi.fn<ReviewInputBuilder>(() => ({ ok: true, input }))
+  const deps: RunDeps = {
+    status: STATUS,
+    loadGame,
+    username: () => USERNAME,
+    build,
+    executeTool,
+    createContext,
+    scrubber: () => text => text,
+    getToken,
+    post,
+    hasConsent: () => true,
+    now: () => NOW,
+    appVersion: '1.10.0',
+    ...overrides,
+  }
+  return { deps, post, getToken, executeTool, createContext, loadGame, build }
+}
+
+async function rejection(promise: Promise<unknown>): Promise<ReviewRunError> {
+  const error = await promise.then(
+    () => null,
+    (e: unknown) => e,
+  )
+  expect(error).toBeInstanceOf(ReviewRunError)
+  return error as ReviewRunError
+}
+
+beforeEach(async () => {
+  await db.aiReviews.clear()
+})
+
+describe('runGameReview', () => {
+  it('happy path: start, one tool round, completed saves the review with hashes, tool calls and usage', async () => {
+    const h = harness([toolCalls(['c1']), COMPLETED])
+    const { review, reused } = await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+
+    expect(reused).toBe(false)
+    expect(h.post).toHaveBeenCalledTimes(2)
+    const [start, startToken] = h.post.mock.calls[0]
+    expect(start).toMatchObject({ kind: 'start', tier: 'quick', client: { appVersion: '1.10.0', consentVersion: CONSENT_VERSION } })
+    expect(startToken).toBe('tok-1')
+    const [cont] = h.post.mock.calls[1]
+    expect(cont).toEqual({ kind: 'continue', state: 'sealed-state-1', toolResults: [{ callId: 'c1', result: okResult() }] })
+
+    const input = makeInput()
+    expect(review.inputHash).toBe(
+      await inputHash({ promptVersion: 'p1', model: 'model-q', tier: 'quick', cardDataVersion: 'cards-1', input }),
+    )
+    expect(review.contentHash).toBe(await contentHash(input))
+    expect(review).toMatchObject({
+      kind: 'game',
+      gameId: 'g1',
+      seriesId: 's1',
+      tier: 'quick',
+      model: 'model-q',
+      promptVersion: 'p1',
+      cardDataVersion: 'cards-1',
+      parserVersion: 2,
+      toolCalls: META.toolCalls,
+      usage: META.usage,
+      droppedFindings: 1,
+      clampedFindings: 2,
+      output: OUTPUT,
+    })
+    expect(await db.aiReviews.count()).toBe(1)
+  })
+
+  it('deep tier uses the deep model in the hash', async () => {
+    const h = harness([COMPLETED])
+    const { review } = await runGameReview({ gameId: 'g1', tier: 'deep' }, h.deps)
+    expect(review.inputHash).toBe(
+      await inputHash({ promptVersion: 'p1', model: 'model-d', tier: 'deep', cardDataVersion: 'cards-1', input: makeInput() }),
+    )
+    expect(h.post.mock.calls[0][0]).toMatchObject({ kind: 'start', tier: 'deep' })
+  })
+
+  it('no consent: no request is made and nothing is loaded', async () => {
+    const h = harness([COMPLETED], { hasConsent: () => false })
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('no_consent')
+    expect(h.post).not.toHaveBeenCalled()
+    expect(h.getToken).not.toHaveBeenCalled()
+    expect(h.loadGame).not.toHaveBeenCalled()
+  })
+
+  it('existing inputHash: reused, no request and no token read', async () => {
+    const h = harness([])
+    const key = await inputHash({ promptVersion: 'p1', model: 'model-q', tier: 'quick', cardDataVersion: 'cards-1', input: makeInput() })
+    const stored = await saveReview({
+      kind: 'game',
+      gameId: 'g1',
+      seriesId: 's1',
+      inputHash: key,
+      contentHash: await contentHash(makeInput()),
+      parserVersion: 2,
+      promptVersion: 'p1',
+      model: 'model-q',
+      tier: 'quick',
+      cardDataVersion: 'cards-1',
+      output: OUTPUT,
+      toolCalls: [],
+      usage: { inputTokens: 1, outputTokens: 1, rounds: 1 },
+      droppedFindings: 0,
+      clampedFindings: 0,
+    })
+    const result = await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    expect(result.reused).toBe(true)
+    expect(result.review.id).toBe(stored.id)
+    expect(h.post).not.toHaveBeenCalled()
+    expect(h.getToken).not.toHaveBeenCalled()
+  })
+
+  it('second run with the same hash joins the first', async () => {
+    let release: (response: ReviewResponse) => void = () => undefined
+    const gate = new Promise<ReviewResponse>(resolve => {
+      release = resolve
+    })
+    const h = harness([() => gate])
+    const first = runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    const second = runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    await vi.waitFor(() => expect(h.post).toHaveBeenCalledTimes(1))
+    release(COMPLETED)
+    const [a, b] = await Promise.all([first, second])
+    expect(h.post).toHaveBeenCalledTimes(1)
+    expect(a.review.id).toBe(b.review.id)
+    expect(await db.aiReviews.count()).toBe(1)
+  })
+
+  it('a finished run frees the slot: the next call is answered from the store', async () => {
+    const h = harness([COMPLETED])
+    const first = await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    const again = await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    expect(again.reused).toBe(true)
+    expect(again.review.id).toBe(first.review.id)
+    expect(h.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('a failed run frees the slot: a retry starts clean', async () => {
+    const h = harness([new AiClientError('upstream_unavailable', true), COMPLETED])
+    await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    const result = await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    expect(result.reused).toBe(false)
+    expect(h.post).toHaveBeenCalledTimes(2)
+  })
+
+  it('tool calls run sequentially with one shared context', async () => {
+    const log: string[] = []
+    const contexts: ToolContext[] = []
+    const h = harness([toolCalls(['c1', 'c2'], 1), toolCalls(['c3'], 2), COMPLETED], {
+      executeTool: async (call, ctx) => {
+        contexts.push(ctx)
+        log.push(`start ${call.name}`)
+        await new Promise(resolve => setTimeout(resolve, 5))
+        log.push('end')
+        return okResult()
+      },
+    })
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    expect(log).toEqual(['start get_deck_list', 'end', 'start get_deck_list', 'end', 'start get_deck_list', 'end'])
+    expect(h.createContext).toHaveBeenCalledTimes(1)
+    expect(new Set(contexts).size).toBe(1)
+    expect(h.post.mock.calls[1][0]).toMatchObject({ kind: 'continue', toolResults: [{ callId: 'c1' }, { callId: 'c2' }] })
+  })
+
+  it('an empty calls round still posts continue', async () => {
+    const h = harness([toolCalls([], 1), COMPLETED])
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    expect(h.post.mock.calls[1][0]).toEqual({ kind: 'continue', state: 'sealed-state-1', toolResults: [] })
+    expect(h.executeTool).not.toHaveBeenCalled()
+  })
+
+  it('401 between rounds retries the same round once with a refreshed token', async () => {
+    const h = harness([toolCalls(['c1']), new AiClientError('unauthorized', false), COMPLETED])
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    expect(h.getToken).toHaveBeenCalledWith(true)
+    expect(h.post).toHaveBeenCalledTimes(3)
+    expect(h.post.mock.calls[1][1]).toBe('tok-1')
+    expect(h.post.mock.calls[2][1]).toBe('tok-fresh')
+    expect(h.post.mock.calls[2][0]).toEqual(h.post.mock.calls[1][0])
+  })
+
+  it('a second 401 fails with sign_in_again and stores nothing', async () => {
+    const h = harness([toolCalls(['c1']), new AiClientError('unauthorized', false), new AiClientError('unauthorized', false)])
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('sign_in_again')
+    expect(h.post).toHaveBeenCalledTimes(3)
+    expect(await db.aiReviews.count()).toBe(0)
+  })
+
+  it('a refresh that yields no token fails with sign_in_again without a retry', async () => {
+    const h = harness([new AiClientError('unauthorized', false), COMPLETED], { getToken: async force => (force ? null : 'tok-1') })
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('sign_in_again')
+    expect(h.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('no token at the start fails with sign_in_again before any request', async () => {
+    const h = harness([COMPLETED], { getToken: async () => null })
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('sign_in_again')
+    expect(h.post).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['busy', true],
+    ['upstream_unavailable', true],
+    ['upstream_timeout', true],
+    ['network', true],
+    ['spend_limit', false],
+  ] as const)('%s is not retried automatically', async (code, retryable) => {
+    const h = harness([new AiClientError(code, retryable), COMPLETED])
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe(code)
+    expect(error.retryable).toBe(retryable)
+    expect(h.post).toHaveBeenCalledTimes(1)
+    expect(await db.aiReviews.count()).toBe(0)
+  })
+
+  it('aborted run stores nothing', async () => {
+    const controller = new AbortController()
+    const h = harness([
+      toolCalls(['c1'], 1),
+      (_body, _token, signal) =>
+        new Promise<ReviewResponse>((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+          controller.abort()
+        }),
+    ])
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick', signal: controller.signal }, h.deps))
+    expect(error.reason).toBe('cancelled')
+    expect(await db.aiReviews.count()).toBe(0)
+  })
+
+  it('an abort before the first request sends nothing', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const h = harness([COMPLETED])
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick', signal: controller.signal }, h.deps))
+    expect(error.reason).toBe('cancelled')
+    expect(h.post).not.toHaveBeenCalled()
+  })
+
+  it('an abort while tools run stops before the next request', async () => {
+    const controller = new AbortController()
+    const h = harness([toolCalls(['c1', 'c2']), COMPLETED], {
+      executeTool: async () => {
+        controller.abort()
+        return okResult()
+      },
+    })
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick', signal: controller.signal }, h.deps))
+    expect(error.reason).toBe('cancelled')
+    expect(h.post).toHaveBeenCalledTimes(1)
+    expect(await db.aiReviews.count()).toBe(0)
+  })
+
+  it('a second caller that cancels stops waiting without cancelling the first run', async () => {
+    let release: (response: ReviewResponse) => void = () => undefined
+    const gate = new Promise<ReviewResponse>(resolve => {
+      release = resolve
+    })
+    const h = harness([() => gate])
+    const first = runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    const controller = new AbortController()
+    const second = runGameReview({ gameId: 'g1', tier: 'quick', signal: controller.signal }, h.deps)
+    await vi.waitFor(() => expect(h.post).toHaveBeenCalledTimes(1))
+    controller.abort()
+    expect((await rejection(second)).reason).toBe('cancelled')
+    release(COMPLETED)
+    expect((await first).reused).toBe(false)
+    expect(await db.aiReviews.count()).toBe(1)
+  })
+
+  it('server keeps answering tool_calls: too_many_rounds after maxToolRounds + 2 responses', async () => {
+    const script = Array.from({ length: 10 }, () => toolCalls([], 1))
+    const h = harness(script)
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('too_many_rounds')
+    expect(h.post.mock.calls.length).toBeLessThanOrEqual(STATUS.limits.maxToolRounds + 3)
+    expect(await db.aiReviews.count()).toBe(0)
+  })
+
+  it('a round number above maxToolRounds is refused at once', async () => {
+    const h = harness([toolCalls([], 5), COMPLETED])
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('too_many_rounds')
+    expect(h.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('more relayed calls than maxToolCalls is a protocol error', async () => {
+    const ids = Array.from({ length: 13 }, (_, i) => `c${i}`)
+    const h = harness([toolCalls(ids), COMPLETED])
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('protocol')
+    expect(h.executeTool).not.toHaveBeenCalled()
+    expect(h.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('duplicate call ids in one round are a protocol error', async () => {
+    const h = harness([toolCalls(['c1', 'c1']), COMPLETED])
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('protocol')
+    expect(h.executeTool).not.toHaveBeenCalled()
+  })
+
+  it('username not in the log stops before any request', async () => {
+    const h = harness([COMPLETED])
+    h.build.mockReturnValue({ ok: false, reason: 'username_not_in_log' })
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('username_not_in_log')
+    expect(h.post).not.toHaveBeenCalled()
+    expect(h.getToken).not.toHaveBeenCalled()
+  })
+
+  it('a missing game stops before any request', async () => {
+    const h = harness([COMPLETED])
+    h.loadGame.mockResolvedValue(null)
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('game_not_found')
+    expect(h.post).not.toHaveBeenCalled()
+  })
+
+  it('hands the loaded game and the username to the builder', async () => {
+    const h = harness([COMPLETED])
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    expect(h.loadGame).toHaveBeenCalledWith('g1')
+    expect(h.build).toHaveBeenCalledWith({ game: GAME, seriesRow: null, deckVersion: null, myArchetypeId: null, username: USERNAME })
+  })
+
+  it.each<[string, Partial<AiStatus>]>([
+    ['disabled', { enabled: false }],
+    ['not configured', { configured: false }],
+    ['no model for the tier', { tiers: { quick: null, deep: 'model-d' } }],
+    ['no prompt version', { promptVersion: null }],
+    ['no card data version', { cardDataVersion: null }],
+  ])('status %s is not_ready before any request', async (_name, patch) => {
+    const h = harness([COMPLETED], { status: { ...STATUS, ...patch } })
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('not_ready')
+    expect(h.post).not.toHaveBeenCalled()
+  })
+
+  it('the request body contains no username and no diagnosis marker', async () => {
+    const h = harness([toolCalls(['c1']), COMPLETED])
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    for (const [body] of h.post.mock.calls) {
+      const text = JSON.stringify(body)
+      expect(text).not.toContain(USERNAME)
+      expect(text).not.toContain('ZZ-DIAG')
+    }
+  })
+
+  it('an input that leaks an actor name stops before any request', async () => {
+    const leaky = makeInput({ events: [event(1, 'player-01 played Testmon.')] })
+    const h = harness([COMPLETED], {}, leaky)
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('leak')
+    expect(h.post).not.toHaveBeenCalled()
+  })
+
+  it('an input with an e-mail address or an extra field stops before any request', async () => {
+    const mail = harness([COMPLETED], {}, makeInput({ events: [event(1, 'Player wrote someone@example.com')] }))
+    expect((await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, mail.deps))).reason).toBe('leak')
+    const extra = harness([COMPLETED], {}, { ...makeInput(), notes: 'ZZ-DIAG' } as unknown as ReviewGameInput)
+    expect((await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, extra.deps))).reason).toBe('leak')
+    expect(mail.post).not.toHaveBeenCalled()
+    expect(extra.post).not.toHaveBeenCalled()
+  })
+
+  it('a tool result holding an e-mail address is replaced by an error result before it is sent', async () => {
+    const leaky: ToolResult = { ...okResult(), data: { label: 'ask someone@example.com' } } as ToolResult
+    const h = harness([toolCalls(['c1']), COMPLETED], { executeTool: async () => leaky })
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    const sent = JSON.stringify(h.post.mock.calls[1][0])
+    expect(sent).not.toContain('someone@example.com')
+    expect(h.post.mock.calls[1][0]).toMatchObject({ toolResults: [{ callId: 'c1', result: { ok: false, error: 'unavailable' } }] })
+  })
+
+  it('the signed state is passed back unchanged', async () => {
+    const response: ReviewResponse = { ...(toolCalls(['c1']) as Extract<ReviewResponse, { status: 'tool_calls' }>), state: 'AbC.d3F_-==.sig' }
+    const h = harness([response, COMPLETED])
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    expect(h.post.mock.calls[1][0]).toMatchObject({ state: 'AbC.d3F_-==.sig' })
+  })
+
+  it('progress reports preparing, waiting, tools with names and saving', async () => {
+    const h = harness([toolCalls(['c1']), COMPLETED])
+    const seen: RunProgress[] = []
+    await runGameReview({ gameId: 'g1', tier: 'quick', onProgress: p => seen.push(p) }, h.deps)
+    expect(seen[0]).toEqual({ phase: 'preparing' })
+    expect(seen).toContainEqual({ phase: 'waiting', round: 1, maxRounds: 4 })
+    expect(seen).toContainEqual({ phase: 'tools', round: 1, names: ['get_deck_list'] })
+    expect(seen).toContainEqual({ phase: 'waiting', round: 2, maxRounds: 4 })
+    expect(seen[seen.length - 1]).toEqual({ phase: 'saving' })
+  })
+
+  it('a review the store refuses is save_failed and nothing is kept', async () => {
+    const bad: ReviewResponse = { status: 'completed', review: { ...OUTPUT, findings: [{ ...OUTPUT.findings[0], id: 'a.b' }] }, meta: META }
+    const h = harness([bad])
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('save_failed')
+    expect(await db.aiReviews.count()).toBe(0)
+  })
+
+  it('an unexpected error from a dependency becomes a safe unavailable failure', async () => {
+    const h = harness([new Error('boom tok-1 secret text')])
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('unavailable')
+    expect(error.message).not.toContain('tok-1')
+    expect(error.message).not.toContain('boom')
+  })
+})
+
+describe('describeRunFailure', () => {
+  const REASONS: RunFailure[] = [
+    'no_consent',
+    'not_ready',
+    'sign_in_again',
+    'game_not_found',
+    'no_log',
+    'username_missing',
+    'username_not_in_log',
+    'empty',
+    'leak',
+    'cancelled',
+    'save_failed',
+    'too_many_rounds',
+    'network',
+    'unavailable',
+    'protocol',
+    'disabled',
+    'not_configured',
+    'unauthorized',
+    'forbidden',
+    'bad_request',
+    'payload_too_large',
+    'not_anonymized',
+    'state_invalid',
+    'state_expired',
+    'state_too_large',
+    'busy',
+    'upstream_unavailable',
+    'upstream_timeout',
+    'spend_limit',
+    'refused',
+    'incomplete',
+    'internal',
+  ]
+
+  it('every reason has a safe text without em dashes', () => {
+    for (const reason of REASONS) {
+      const text = describeRunFailure(reason)
+      expect(text.length).toBeGreaterThan(10)
+      expect(text).not.toContain('—')
+    }
+  })
+
+  it('the texts are distinct per advice, never the server message', () => {
+    expect(describeRunFailure('sign_in_again')).toBe(describeRunFailure('unauthorized'))
+    expect(describeRunFailure('busy')).not.toBe(describeRunFailure('spend_limit'))
+  })
+})

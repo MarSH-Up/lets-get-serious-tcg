@@ -1,0 +1,51 @@
+import { useEffect, useRef, useState } from 'react'
+import type { AiStatus } from '../../../shared/ai/protocol.ts'
+import { useCloudSync } from '../../hooks/useCloudSync'
+import { fetchStatus } from './apiClient'
+import { cloudTokenSource, getAccessToken } from './authToken'
+
+export type AiAvailability =
+  | { state: 'loading' }
+  | { state: 'unavailable' }
+  | { state: 'disabled' }
+  | { state: 'not_configured' }
+  | { state: 'sign_in_required' }
+  | { state: 'denied'; reason: string }
+  | { state: 'ready'; status: AiStatus }
+
+/**
+ * Pure mapping from the server's safe metadata. The server stays the authority on access: `unknown`
+ * access (it could not check) is ready, and the review request itself is what the server may refuse.
+ * The dev mock (DEV builds only) needs no sign-in.
+ */
+export function deriveAvailability(status: AiStatus | null, signedIn: boolean): AiAvailability {
+  if (status === null) return { state: 'unavailable' }
+  if (!status.enabled) return { state: 'disabled' }
+  if (!status.configured) return { state: 'not_configured' }
+  if (status.devMock && import.meta.env.DEV) return { state: 'ready', status }
+  if (!signedIn) return { state: 'sign_in_required' }
+  if (status.access === 'denied') return { state: 'denied', reason: status.accessReason ?? 'denied' }
+  return { state: 'ready', status }
+}
+
+/** One status request per mount and per sign-in change (the injected fetch is read once, at mount). A stale answer is ignored. */
+export function useAiStatus(deps?: { fetch?: typeof fetch }): AiAvailability {
+  const { signedIn } = useCloudSync()
+  const [result, setResult] = useState<{ key: boolean; status: AiStatus | null } | null>(null)
+  const fetchRef = useRef(deps?.fetch)
+
+  useEffect(() => {
+    let current = true
+    void (async () => {
+      const token = signedIn ? await getAccessToken({ source: cloudTokenSource, now: Date.now }) : null
+      const status = await fetchStatus({ fetch: fetchRef.current ?? globalThis.fetch.bind(globalThis), token })
+      if (current) setResult({ key: signedIn, status })
+    })()
+    return () => {
+      current = false
+    }
+  }, [signedIn])
+
+  if (result === null || result.key !== signedIn) return { state: 'loading' }
+  return deriveAvailability(result.status, signedIn)
+}
