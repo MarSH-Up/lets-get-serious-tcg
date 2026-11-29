@@ -16,6 +16,7 @@ import Stats from '@/pages/Stats'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { DesktopLayout } from '@/components/DesktopLayout'
 import { MobileNav } from '@/components/MobileNav'
+import { MetaSyncHost } from '@/meta/sync/useMetaSync'
 
 function AppContent() {
   const isDesktop = useIsDesktop()
@@ -56,6 +57,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AppContent />
+      <MetaSyncHost />
       <Toaster position="bottom-center" />
     </BrowserRouter>
   )

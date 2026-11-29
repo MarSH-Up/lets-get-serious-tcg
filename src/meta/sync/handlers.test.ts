@@ -75,6 +75,7 @@ async function startRun(windowFrom: string): Promise<void> {
     added: 0,
     reachedWindowStart: false,
     error: null,
+    oldestSeen: null,
   }
   await metaDb.discoveryRuns.put(run)
 }
@@ -222,6 +223,36 @@ describe('sync job handlers', () => {
       await runJob(await job(discoverySpec(1, '2026-11-01')), short.deps)
       expect(await metaDb.syncJobs.get(jobId(discoverySpec(2, '2026-11-01')))).toBeUndefined()
       expect(await metaDb.discoveryRuns.get(RUN)).toMatchObject({ reachedWindowStart: true, finishedAt: NOW.toISOString() })
+    })
+
+    it('stops without reaching the window when a page brings nothing older (provider ignores page)', async () => {
+      const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(tournamentsFixture), { status: 200 }))
+      const deps: HandlerDeps = {
+        provider: createLimitlessPlayProvider({ fetch: fetchMock, now: () => NOW }),
+        now: () => NOW,
+        autoConsent: () => false,
+      }
+      await startRun('2026-10-30')
+      await runJob(await job(discoverySpec(1, '2026-10-30')), deps)
+      const page2 = await metaDb.syncJobs.get(jobId(discoverySpec(2, '2026-10-30')))
+      expect(page2).toBeDefined()
+      const oldest = new Date(Math.min(...tournamentsFixture.map(t => new Date(t.date).getTime()))).toISOString()
+      expect(await metaDb.discoveryRuns.get(RUN)).toMatchObject({ oldestSeen: oldest, finishedAt: null })
+
+      await runJob(page2 as SyncJob, deps)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(await metaDb.syncJobs.get(jobId(discoverySpec(3, '2026-10-30')))).toBeUndefined()
+      const run = await metaDb.discoveryRuns.get(RUN)
+      expect(run).toMatchObject({ pages: 2, reachedWindowStart: false, finishedAt: NOW.toISOString(), oldestSeen: oldest })
+      expect(run?.error).toMatch(/no older/i)
+    })
+
+    it('a page that succeeds after a recorded failure clears the error and reopens the run', async () => {
+      await startRun('2026-11-01')
+      await metaDb.discoveryRuns.update(RUN, { error: 'failed earlier', finishedAt: NOW.toISOString() })
+      const { deps } = setup({ 'discovery:1': tournamentsFixture })
+      await runJob(await job(discoverySpec(1, '2026-11-01')), deps)
+      expect(await metaDb.discoveryRuns.get(RUN)).toMatchObject({ error: null, finishedAt: null, reachedWindowStart: false })
     })
 
     it('auto consent plans automatic jobs, no consent plans none', async () => {

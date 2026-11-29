@@ -144,6 +144,15 @@ export interface DiscoveryRun {
   added: number
   reachedWindowStart: boolean
   error: string | null
+  /** Oldest tournament date seen so far; a page that brings nothing older stops the run. */
+  oldestSeen: string | null
+}
+
+/** Queue-wide state. `paused` is the user's Pause downloads: nothing is leased until Resume. */
+export interface SyncQueueState {
+  id: 'queue'
+  paused: boolean
+  updatedAt: number
 }
 
 export interface RateBudgetState {

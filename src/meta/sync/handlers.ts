@@ -106,15 +106,69 @@ function emptyRun(job: SyncJob, nowIso: string): DiscoveryRun {
     added: 0,
     reachedWindowStart: false,
     error: null,
+    oldestSeen: null,
   }
 }
 
+/** Epoch ms of the page's oldest row; NaN when the page is empty or a date is unreadable. */
+function oldestOf(page: TournamentSummary[]): number {
+  return page.length === 0 ? Number.NaN : Math.min(...page.map(s => new Date(s.date).getTime()))
+}
+
 /** Full page whose oldest row is not older than the window start. A missing windowFrom stops paging. */
-function hasNextPage(page: TournamentSummary[], windowFrom: string | null): boolean {
+function hasNextPage(page: TournamentSummary[], oldest: number, windowFrom: string | null): boolean {
   if (page.length < DISCOVERY_PAGE_SIZE || windowFrom === null) return false
-  const oldest = Math.min(...page.map(s => new Date(s.date).getTime()))
   const from = new Date(windowFrom).getTime()
   return !Number.isNaN(oldest) && !Number.isNaN(from) && oldest >= from
+}
+
+function toMs(iso: string | null | undefined): number {
+  return iso ? new Date(iso).getTime() : Number.NaN
+}
+
+/**
+ * The run after one page. A page whose oldest row is not older than the oldest
+ * seen on earlier pages (e.g. the provider ignored `page`) stops the run with
+ * an error and without claiming the window start was reached.
+ */
+function nextRun(
+  run: DiscoveryRun,
+  page: TournamentSummary[],
+  added: number,
+  nowIso: string,
+  windowFrom: string | null,
+): { run: DiscoveryRun; next: boolean } {
+  const oldest = oldestOf(page)
+  const previous = toMs(run.oldestSeen)
+  const lowest = Math.min(...[oldest, previous].filter(t => !Number.isNaN(t)))
+  const updated: DiscoveryRun = {
+    ...run,
+    pages: run.pages + 1,
+    seen: run.seen + page.length,
+    added: run.added + added,
+    oldestSeen: Number.isFinite(lowest) ? new Date(lowest).toISOString() : null,
+    error: null,
+    finishedAt: null,
+  }
+  if (!Number.isNaN(oldest) && !Number.isNaN(previous) && oldest >= previous) {
+    const error = `Discovery stopped at page ${updated.pages}: no older tournaments than the previous page`
+    return { run: { ...updated, finishedAt: nowIso, error }, next: false }
+  }
+  if (hasNextPage(page, oldest, windowFrom)) return { run: updated, next: true }
+  return { run: { ...updated, reachedWindowStart: true, finishedAt: nowIso }, next: false }
+}
+
+/**
+ * Records a discovery page that will not be retried on its run, so the run
+ * reads as finished with an error instead of in progress forever.
+ */
+export async function markDiscoveryFailed(job: SyncJob, message: string, nowIso: string): Promise<void> {
+  if (job.endpoint !== 'discovery' || job.runId === null) return
+  const runId = job.runId
+  await metaDb.transaction('rw', metaDb.discoveryRuns, async () => {
+    const run = (await metaDb.discoveryRuns.get(runId)) ?? emptyRun(job, nowIso)
+    await metaDb.discoveryRuns.put({ ...run, error: message, finishedAt: nowIso })
+  })
 }
 
 async function runDiscovery(job: SyncJob, deps: HandlerDeps): Promise<void> {
@@ -124,7 +178,7 @@ async function runDiscovery(job: SyncJob, deps: HandlerDeps): Promise<void> {
   const now = deps.now()
   const nowIso = now.toISOString()
 
-  await metaDb.transaction('rw', [metaDb.tournaments, metaDb.discoveryRuns, metaDb.syncJobs], async () => {
+  await metaDb.transaction('rw', [metaDb.tournaments, metaDb.discoveryRuns, metaDb.syncJobs, metaDb.syncState], async () => {
     const ids = [...new Set(page.map(s => tournamentRowId(s.id)))]
     const known = new Map(
       (await metaDb.tournaments.bulkGet(ids)).flatMap(row => (row ? [[row.id, row] as const] : [])),
@@ -137,15 +191,9 @@ async function runDiscovery(job: SyncJob, deps: HandlerDeps): Promise<void> {
     }
     await metaDb.tournaments.bulkPut([...rows.values()])
 
-    const next = hasNextPage(page, job.windowFrom)
-    const run = (job.runId ? await metaDb.discoveryRuns.get(job.runId) : undefined) ?? emptyRun(job, nowIso)
-    await metaDb.discoveryRuns.put({
-      ...run,
-      pages: run.pages + 1,
-      seen: run.seen + page.length,
-      added: run.added + (rows.size - known.size),
-      ...(next ? {} : { reachedWindowStart: true, finishedAt: nowIso }),
-    })
+    const stored = (job.runId ? await metaDb.discoveryRuns.get(job.runId) : undefined) ?? emptyRun(job, nowIso)
+    const { run, next } = nextRun(stored, page, rows.size - known.size, nowIso, job.windowFrom)
+    await metaDb.discoveryRuns.put(run)
 
     if (next) {
       await enqueueJobs(

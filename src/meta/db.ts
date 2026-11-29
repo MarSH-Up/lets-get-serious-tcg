@@ -12,6 +12,7 @@ import type {
   OfficialImport,
   RateBudgetState,
   SyncJob,
+  SyncQueueState,
   TournamentLink,
 } from './types'
 
@@ -33,6 +34,7 @@ export class MetaDB extends Dexie {
   rateBudget!: Table<RateBudgetState, string>
   officialImports!: Table<OfficialImport, string>
   tournamentLinks!: Table<TournamentLink, string>
+  syncState!: Table<SyncQueueState, string>
 
   constructor() {
     super('lgs-meta')
@@ -50,6 +52,7 @@ export class MetaDB extends Dexie {
       officialImports: '&id, importedAt',
       tournamentLinks: '&id, a, b, status',
     })
+    this.version(2).stores({ syncState: '&id' })
   }
 }
 
@@ -58,7 +61,8 @@ export const metaDb = new MetaDB()
 /**
  * Drops the downloaded cache of one provider: its non-pinned tournaments with
  * their child rows, its sync jobs and its discovery runs. The rate budget,
- * official imports and tournament links are kept. Returns tournaments deleted.
+ * the queue pause flag, official imports and tournament links are kept.
+ * Returns tournaments deleted.
  */
 export async function clearProviderCache(provider: ProviderId): Promise<number> {
   const childTables = [metaDb.standings, metaDb.decklists, metaDb.pairings, metaDb.aggregateMeta, metaDb.aggregateMatchups]

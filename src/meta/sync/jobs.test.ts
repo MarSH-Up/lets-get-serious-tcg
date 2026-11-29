@@ -8,6 +8,7 @@ import {
   completeJob,
   enqueueJobs,
   failJob,
+  isQueuePaused,
   jobId,
   leaseNext,
   queueSummary,
@@ -41,6 +42,7 @@ describe('sync job queue', () => {
   beforeEach(async () => {
     await metaDb.open()
     await metaDb.syncJobs.clear()
+    await metaDb.syncState.clear()
   })
 
   it('builds deterministic job ids', () => {
@@ -226,6 +228,44 @@ describe('sync job queue', () => {
     expect(await leaseNext('a', NOW)).toBeNull()
     expect(await setQueuePaused(false)).toBe(2)
     expect(await leaseNext('a', NOW)).not.toBeNull()
+  })
+
+  it('the pause flag is persisted and survives a reopened database', async () => {
+    expect(await isQueuePaused()).toBe(false)
+    await setQueuePaused(true)
+    metaDb.close()
+    await metaDb.open()
+    expect(await isQueuePaused()).toBe(true)
+    await setQueuePaused(false)
+    expect(await isQueuePaused()).toBe(false)
+  })
+
+  it('a paused queue leases nothing, even pending or expired jobs written after the pause', async () => {
+    await enqueueJobs([spec('t1', 'standings', 'window')], NOW)
+    const held = await leaseNext('a', NOW)
+    await setQueuePaused(true)
+    await metaDb.syncJobs.put({ ...held!, id: 'stray', status: 'pending', leaseOwner: null, leaseUntil: null })
+    expect(await leaseNext('b', NOW + LEASE_MS + 1)).toBeNull()
+    await setQueuePaused(false)
+    expect(await leaseNext('b', NOW + LEASE_MS + 1)).not.toBeNull()
+  })
+
+  it('jobs enqueued, released or failed retryably while paused stay paused until resumed', async () => {
+    await enqueueJobs([spec('t1', 'standings', 'window'), spec('t2', 'standings', 'window')], NOW)
+    const released = await leaseNext('a', NOW)
+    const failing = await leaseNext('a', NOW)
+    await setQueuePaused(true)
+    await releaseJob(released!.id, 'a', NOW + 1)
+    await failJob(failing!.id, 'a', { message: 'x', retryable: true }, NOW, () => 0)
+    await enqueueJobs([spec('t3', 'standings', 'manual')], NOW)
+
+    const statuses = (await metaDb.syncJobs.toArray()).map(j => j.status)
+    expect(statuses).toEqual(['paused', 'paused', 'paused'])
+    expect(await leaseNext('a', NOW + 600_000)).toBeNull()
+
+    expect(await setQueuePaused(false)).toBe(3)
+    expect(await isQueuePaused()).toBe(false)
+    expect(await leaseNext('a', NOW + 600_000)).not.toBeNull()
   })
 
   it('retryFailed resets attempts', async () => {
