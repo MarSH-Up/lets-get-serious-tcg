@@ -471,6 +471,23 @@ describe('Meta overview on a phone', () => {
     await downloadInProgress()
   })
 
+  it('organizer filter names an organizer when any stored tournament has its name, named ones first', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await metaDb.tournaments.bulkPut([
+      playTournament(0, 3, { organizerId: '1031' }),
+      playTournament(1, 3, { organizerId: '1031', organizerName: 'Fictional Org' }),
+      playTournament(2, 3, { organizerId: '42' }),
+      playTournament(3, 3, { organizerId: '7', organizerName: 'Zeta Events' }),
+      playTournament(4, 3, { organizerId: '1031' }),
+    ])
+    renderOverview()
+    fireEvent.click(await screen.findByRole('button', { name: 'Filters' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Filters' })
+    const select = within(sheet).getByLabelText('Organizer') as HTMLSelectElement
+    await waitFor(() => expect(select.options.length).toBe(4))
+    expect([...select.options].map(o => o.textContent)).toEqual(['Any', 'Fictional Org', 'Zeta Events', 'Organizer 42'])
+  })
+
   it('rate-limit pause is shown with its resume time', async () => {
     localStorage.setItem(AUTO_SYNC_KEY, 'true')
     const until = NOW.getTime() + 4 * 60_000
