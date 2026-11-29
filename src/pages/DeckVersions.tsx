@@ -17,6 +17,7 @@ import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useMatches } from '@/hooks/useMatches'
 import { useSeriesRows } from '@/hooks/useSeriesRows'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
+import { DeckArchetypeField } from '@/components/meta/DeckArchetypeField'
 import { PokemonIconsInput } from '@/components/PokemonIconsInput'
 import { HypothesisVerdict, VerdictLabel } from '@/components/HypothesisVerdict'
 import { useTestingPlans } from '@/hooks/useTestingPlans'
@@ -325,6 +326,7 @@ function DeckRow({
 
       {open && (
         <div style={{ padding: '0 12px 12px' }}>
+          <DeckArchetypeField kind="deck" deck={deck} />
           {deckVersions.map((v) => {
             const cardCount = v.deckCards?.reduce((s, c) => s + c.quantity, 0) ?? 0
             return (
@@ -340,6 +342,7 @@ function DeckRow({
                   )}
                   <button type="button" onClick={() => onEditVersion(deck.id, v)} style={TOUCH_LINK}>Edit →</button>
                 </div>
+                <DeckArchetypeField kind="version" version={v} deck={deck} />
                 {v.hypothesis && (
                   <HypothesisVerdict
                     hypothesis={v.hypothesis}
@@ -450,6 +453,7 @@ function DesktopDeckRow({
 
       {open && (
         <div style={{ padding: '0 20px 16px' }}>
+          <DeckArchetypeField kind="deck" deck={deck} />
           {deckVersions.map((v) => {
             const cardCount = v.deckCards?.reduce((s, c) => s + c.quantity, 0) ?? 0
             const isCurrent = v.versionLabel === currentVersionLabel
@@ -474,6 +478,7 @@ function DesktopDeckRow({
                   )}
                   <button type="button" onClick={() => onEditVersion(deck.id, v)} style={{ fontSize: 13, color: '#5A554C', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, padding: 0 }}>Edit →</button>
                 </div>
+                <DeckArchetypeField kind="version" version={v} deck={deck} />
                 {v.hypothesis && (
                   <HypothesisVerdict
                     hypothesis={v.hypothesis}
