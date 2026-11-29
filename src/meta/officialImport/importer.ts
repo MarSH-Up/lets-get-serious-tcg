@@ -1,7 +1,8 @@
 import { db } from '../../db/database'
 import { ARCHETYPE_SEED } from '../../data/archetypeSeed'
-import type { DatasetGranularity, ExternalArchetype, PairingOutcome, Provenance } from '../../providers/types'
-import { mappingId, recordExternalArchetypes, syncArchetypes } from '../archetypeSync'
+import { toOutcome } from '../../providers/limitlessPlay.schemas'
+import type { DatasetGranularity, ExternalArchetype, Provenance } from '../../providers/types'
+import { findByExactName, mappingId, recordExternalArchetypes, syncArchetypes } from '../archetypeSync'
 import { metaDb } from '../db'
 import { storeSuggestedLinks, suggestStoredLinks, type LinkSuggestion } from '../links'
 import { ANALYSES_BY_LEVEL, analysesFor, type MetaAnalysis } from '../metaStats'
@@ -15,6 +16,7 @@ import type {
   OfficialImport,
 } from '../types'
 import {
+  OfficialDatasetSchema,
   OfficialImportError,
   parseOfficialDataset,
   type ArchetypeRef,
@@ -104,17 +106,6 @@ function archetypeRefs(dataset: OfficialDatasetV1): ExternalArchetype[] {
   return [...byId.values()]
 }
 
-/** Spec 6.3 outcome mapping, as for Limitless Play pairings. */
-function pairingOutcome(p: NonNullable<OfficialTournamentV1['pairings']>[number]): PairingOutcome {
-  if (p.player2 === undefined) return 'bye'
-  if (p.winner === 0) return 'tie'
-  if (p.winner === -1) return 'doubleLoss'
-  if (p.winner === undefined) return 'unknown'
-  if (p.winner === p.player1) return 'player1Win'
-  if (p.winner === p.player2) return 'player2Win'
-  return 'unknown'
-}
-
 interface TournamentRows {
   tournament: MetaTournament
   standings: MetaStanding[]
@@ -181,7 +172,7 @@ function buildRows(dataset: OfficialDatasetV1, input: OfficialTournamentV1, impo
       table: p.table ?? null,
       player1: p.player1,
       player2: p.player2 ?? null,
-      outcome: pairingOutcome(p),
+      outcome: toOutcome(p),
       provenance,
     })),
     decklists: (input.decklists ?? []).map((d) => ({
@@ -222,13 +213,8 @@ async function unresolvedNames(refs: ExternalArchetype[]): Promise<string[]> {
   const stored = await db.archetypes.toArray()
   const catalog = stored.length > 0 ? stored : ARCHETYPE_SEED
   const ids = new Set(catalog.map((a) => a.id))
-  const nameCounts = new Map<string, number>()
-  for (const a of catalog) {
-    const key = a.name.trim().toLowerCase()
-    nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1)
-  }
   const names = refs
-    .filter((r, index) => !mappings[index] && !ids.has(r.externalId) && nameCounts.get(r.name.trim().toLowerCase()) !== 1)
+    .filter((r, index) => !mappings[index] && !ids.has(r.externalId) && findByExactName(catalog, r.name) === null)
     .map((r) => r.name)
   return [...new Set(names)]
 }
@@ -277,6 +263,16 @@ async function removeImports(importIds: string[], strayTournamentIds: string[], 
   await metaDb.officialImports.bulkDelete(importIds)
 }
 
+/** `pending` when the import committed but resolving its archetypes failed: retryOfficialImportArchetypes catches up. */
+export interface ImportOutcome extends OfficialImport {
+  archetypeSync: 'done' | 'pending'
+}
+
+async function syncImportArchetypes(refs: ExternalArchetype[], now: string): Promise<void> {
+  await syncArchetypes(PROVIDER, refs, now)
+  await recordExternalArchetypes(PROVIDER, refs, now)
+}
+
 const importTables = () => [metaDb.tournaments, ...childTables(), metaDb.officialImports, metaDb.tournamentLinks]
 
 /**
@@ -284,12 +280,13 @@ const importTables = () => [metaDb.tournaments, ...childTables(), metaDb.officia
  * verbatim), its tournaments and child rows, and link suggestions. Tournaments already
  * imported throw unless `replace`, which deletes their previous import first in the same
  * transaction. Archetypes are then resolved by id or exact name; others stay unmapped.
+ * A failure there does not undo the import: the outcome says `archetypeSync: 'pending'`.
  */
 export async function importOfficialDataset(
   dataset: OfficialDatasetV1,
   now: string,
   opts: { replace?: boolean } = {},
-): Promise<OfficialImport> {
+): Promise<ImportOutcome> {
   const importId = importIdOf(dataset)
   const rows = dataset.tournaments.map((input) => buildRows(dataset, input, importId, now))
   const tournamentIds = rows.map((r) => r.tournament.id)
@@ -325,10 +322,33 @@ export async function importOfficialDataset(
     for (const r of rows) await storeSuggestedLinks(await suggestStoredLinks(r.tournament), now)
   })
 
-  const refs = archetypeRefs(dataset)
-  await syncArchetypes(PROVIDER, refs, now)
-  await recordExternalArchetypes(PROVIDER, refs, now)
-  return record
+  try {
+    await syncImportArchetypes(archetypeRefs(dataset), now)
+    return { ...record, archetypeSync: 'done' }
+  } catch {
+    return { ...record, archetypeSync: 'pending' }
+  }
+}
+
+/**
+ * Catches up archetype resolution for every stored import. Idempotent: mappings are
+ * only ever added, and only external archetypes not recorded yet are recorded, so a
+ * run with nothing left to do writes nothing. Call it on the import screen or at start.
+ */
+export async function retryOfficialImportArchetypes(now: string): Promise<void> {
+  const imports = await metaDb.officialImports.toArray()
+  const refs = new Map<string, ExternalArchetype>()
+  for (const entry of imports) {
+    const parsed = OfficialDatasetSchema.safeParse(entry.document)
+    if (!parsed.success) continue
+    for (const ref of archetypeRefs(parsed.data)) if (!refs.has(ref.externalId)) refs.set(ref.externalId, ref)
+  }
+  if (refs.size === 0) return
+  const all = [...refs.values()]
+  await syncArchetypes(PROVIDER, all, now)
+  const recorded = await metaDb.externalArchetypes.bulkGet(all.map((r) => mappingId(PROVIDER, r.externalId)))
+  const missing = all.filter((_, index) => recorded[index] === undefined)
+  if (missing.length > 0) await recordExternalArchetypes(PROVIDER, missing, now)
 }
 
 /** Explicit user action: removes the import, its tournaments, their child rows and links. */

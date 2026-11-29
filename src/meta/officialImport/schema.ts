@@ -140,7 +140,8 @@ const TournamentSchema = z.object({
         table: positive.optional(),
         player1: text,
         player2: text.optional(),
-        winner: z.union([z.string(), z.literal(0), z.literal(-1)]).optional(),
+        /** Username of player1 or player2; 0 = tie, -1 = double loss; missing = unknown. */
+        winner: z.union([text, z.literal(0), z.literal(-1)]).optional(),
       }),
     )
     .optional(),
@@ -180,6 +181,9 @@ function levelProblems(t: TournamentInput): string[] {
     const key = `phase ${p.phase} round ${p.round} ${p.table === undefined ? `player '${p.player1}'` : `table ${p.table}`}`
     if (pairings.has(key)) problems.push(`pairing at ${key} appears more than once`)
     pairings.add(key)
+    if (typeof p.winner === 'string' && p.winner !== p.player1 && p.winner !== p.player2) {
+      problems.push(`pairing at ${key}: winner '${p.winner}' is neither player1 nor player2`)
+    }
   }
   return problems
 }

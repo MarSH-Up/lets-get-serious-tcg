@@ -1,4 +1,4 @@
-import { useId, useState, type ChangeEvent, type JSX } from 'react'
+import { useEffect, useId, useState, type ChangeEvent, type JSX } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -16,7 +16,12 @@ import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { cn } from '@/lib/utils'
 import { metaDb } from '@/meta/db'
 import type { MetaAnalysis } from '@/meta/metaStats'
-import { draftOfficialImport, importOfficialDataset, type ImportDraft } from '@/meta/officialImport/importer'
+import {
+  draftOfficialImport,
+  importOfficialDataset,
+  retryOfficialImportArchetypes,
+  type ImportDraft,
+} from '@/meta/officialImport/importer'
 import { OfficialImportError } from '@/meta/officialImport/schema'
 import type { DatasetGranularity } from '@/providers/types'
 
@@ -156,6 +161,12 @@ export function OfficialImportDialog(props: { open: boolean; onOpenChange: (open
   const [replace, setReplace] = useState(false)
   const [busy, setBusy] = useState(false)
 
+  // Catch up archetype mapping an earlier import could not finish. Idempotent; a failure waits for the next visit.
+  useEffect(() => {
+    if (!open) return
+    retryOfficialImportArchetypes(new Date().toISOString()).catch(() => undefined)
+  }, [open])
+
   function reset() {
     setText('')
     setDraft(null)
@@ -176,9 +187,18 @@ export function OfficialImportDialog(props: { open: boolean; onOpenChange: (open
   }
 
   async function chooseFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
+    const input = event.target
+    const file = input.files?.[0]
     if (!file) return
-    editText(await file.text())
+    try {
+      editText(await file.text())
+    } catch {
+      setDraft(null)
+      setError('Could not read that file. Try choosing it again.')
+    } finally {
+      // Clearing the value lets the same file be chosen again.
+      input.value = ''
+    }
   }
 
   async function review() {
@@ -200,7 +220,8 @@ export function OfficialImportDialog(props: { open: boolean; onOpenChange: (open
     setError(null)
     try {
       const result = await importOfficialDataset(draft.dataset, new Date().toISOString(), { replace })
-      toast.success(`Imported ${plural(result.tournamentIds.length, 'tournament')} from ${result.sourceName}`)
+      if (result.archetypeSync === 'pending') toast.warning('Imported. Archetype mapping will retry later.')
+      else toast.success(`Imported ${plural(result.tournamentIds.length, 'tournament')} from ${result.sourceName}`)
       handleOpenChange(false)
     } catch (e) {
       setError(errorMessage(e))

@@ -1,12 +1,18 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
+import * as archetypeSync from '../archetypeSync'
 import { db } from '../../db/database'
 import { clearProviderCache, metaDb } from '../db'
 import type { MetaTournament } from '../types'
 import fixture from '../__fixtures__/official-dataset.v1.json'
 import { limitlessLabsProvider } from '../../providers/limitlessLabs'
 import { OfficialImportError, parseOfficialDataset } from './schema'
-import { deleteOfficialImport, draftOfficialImport, importOfficialDataset } from './importer'
+import { deleteOfficialImport, draftOfficialImport, importOfficialDataset, retryOfficialImportArchetypes } from './importer'
+
+vi.mock('../archetypeSync', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../archetypeSync')>()
+  return { ...actual, syncArchetypes: vi.fn(actual.syncArchetypes) }
+})
 
 const NOW = '2026-11-29T12:00:00.000Z'
 const TEXT = JSON.stringify(fixture)
@@ -114,6 +120,23 @@ describe('official dataset schema', () => {
   it('invalid JSON → OfficialImportError', () => {
     expect(() => parseOfficialDataset('{ "kind": ')).toThrow(OfficialImportError)
     expect(() => parseOfficialDataset('{ "kind": ')).toThrow('not valid JSON')
+  })
+
+  it('winner must be one of the two players, trimmed', () => {
+    const stranger = variant((d) => {
+      ;(d.tournaments[0].pairings as Json[])[0].winner = 'player-99'
+    })
+    expect(() => parseOfficialDataset(stranger)).toThrow(
+      "Tournament 'Sample Regional A': pairing at phase 1 round 1 table 1: winner 'player-99' is neither player1 nor player2",
+    )
+    const bye = variant((d) => {
+      ;(d.tournaments[0].pairings as Json[])[7].winner = 'player-01'
+    })
+    expect(() => parseOfficialDataset(bye)).toThrow("pairing at phase 1 round 2 player 'player-07': winner 'player-01'")
+    const padded = variant((d) => {
+      ;(d.tournaments[0].pairings as Json[])[0].winner = '  player-01 '
+    })
+    expect(parseOfficialDataset(padded).tournaments[0].pairings?.[0].winner).toBe('player-01')
   })
 
   it('duplicate externalIds and duplicate standings players are rejected', () => {
@@ -262,6 +285,31 @@ describe('official import', () => {
     expect(await metaDb.standings.where('tournamentId').equals(A_ID).count()).toBe(0)
     expect(await metaDb.standings.count()).toBe(8)
     expect(await metaDb.aggregateMeta.count()).toBe(4)
+  })
+
+  it('archetype sync failing after the commit keeps the import and retries idempotently', async () => {
+    vi.mocked(archetypeSync.syncArchetypes).mockRejectedValueOnce(new Error('personal db busy'))
+    const result = await importOfficialDataset(parseOfficialDataset(TEXT), NOW)
+    expect(result.archetypeSync).toBe('pending')
+    expect(await metaDb.officialImports.count()).toBe(1)
+    expect(await metaDb.tournaments.count()).toBe(2)
+    expect(await db.archetypeMappings.get('manual-import:dragapult-ex')).toBeUndefined()
+
+    await retryOfficialImportArchetypes('2026-11-30T12:00:00.000Z')
+    expect((await db.archetypeMappings.get('manual-import:dragapult-ex'))?.archetypeId).toBe('dragapult-ex')
+    expect((await db.archetypeMappings.get('manual-import:official-gardevoir'))?.archetypeId).toBe('gardevoir-ex')
+    const seen = await metaDb.externalArchetypes.get('manual-import:fictional-pile')
+    expect(seen?.firstSeenAt).toBe('2026-11-30T12:00:00.000Z')
+
+    const mappings = await db.archetypeMappings.toArray()
+    await retryOfficialImportArchetypes('2026-12-01T12:00:00.000Z')
+    expect(await db.archetypeMappings.toArray()).toEqual(mappings)
+    expect(await metaDb.externalArchetypes.get('manual-import:fictional-pile')).toEqual(seen)
+  })
+
+  it('a successful import reports archetype sync done', async () => {
+    const result = await importOfficialDataset(parseOfficialDataset(TEXT), NOW)
+    expect(result.archetypeSync).toBe('done')
   })
 
   it("clearProviderCache('limitless-play') leaves imports intact", async () => {

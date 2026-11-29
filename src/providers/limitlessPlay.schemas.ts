@@ -171,7 +171,8 @@ export function toStandings(raw: LpStandingRow[], ctx: TournamentMapContext): St
   }))
 }
 
-function toOutcome(row: LpPairingRow): PairingOutcome {
+/** Spec 6.3 outcome mapping; shared with manual official imports. */
+export function toOutcome(row: Pick<LpPairingRow, 'player1' | 'player2' | 'winner'>): PairingOutcome {
   if (row.player2 === undefined) return 'bye'
   if (row.winner === 0) return 'tie'
   if (row.winner === -1) return 'doubleLoss'

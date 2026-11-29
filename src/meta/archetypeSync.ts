@@ -26,7 +26,8 @@ function dedupeByExternalId(seen: ExternalArchetype[]): ExternalArchetype[] {
   return [...byId.values()]
 }
 
-function findByExactName(archetypes: Archetype[], name: string): Archetype | null {
+/** The one archetype whose name matches exactly (case and outer spaces ignored), or null when none or several do. */
+export function findByExactName(archetypes: Archetype[], name: string): Archetype | null {
   const wanted = name.trim().toLowerCase()
   const matches = archetypes.filter(a => a.name.trim().toLowerCase() === wanted)
   return matches.length === 1 ? matches[0] : null
