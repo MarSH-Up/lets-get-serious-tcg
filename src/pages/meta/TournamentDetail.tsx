@@ -739,5 +739,6 @@ export function TournamentDetail(): JSX.Element {
       </div>
     )
   }
-  return <DetailView data={data} />
+  // Keyed by tournament: tab and "Refresh queued" state never carry over to another tournament ("Also in" links).
+  return <DetailView key={data.tournament.id} data={data} />
 }

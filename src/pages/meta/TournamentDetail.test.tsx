@@ -317,6 +317,25 @@ describe('Tournament detail', () => {
     expect(screen.queryByRole('region', { name: 'Possibly the same event' })).toBeNull()
   })
 
+  it('following an Also in link starts the other tournament fresh: Standings tab, no Refresh queued', async () => {
+    const other = held({ ...playTournament(1, 4), name: 'Fictional Cup 2' })
+    await seedHeld()
+    await seedHeld(other)
+    await metaDb.tournamentLinks.put({
+      id: linkId(A.id, other.id), a: [A.id, other.id].sort()[0], b: [A.id, other.id].sort()[1],
+      status: 'confirmed', score: 0.9, createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+    })
+    renderDetail(A.id)
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByText('Refresh queued')).toBeTruthy()
+    await openTab('Pairings')
+    fireEvent.click(screen.getByRole('link', { name: 'Fictional Cup 2' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Fictional Cup 2' })).toBeTruthy()
+    expect(screen.queryByText('Refresh queued')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.getByRole('tab', { name: 'Standings' }).getAttribute('aria-selected')).toBe('true')
+  })
+
   it('refresh of a completed tournament enqueues forced manual jobs', async () => {
     await seedHeld()
     const done = ['standings', 'details', 'pairings'] as const
