@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { BentoGrid, BentoTile } from '@/components/bento'
 import { MetaSheet } from '@/components/meta/MetaSheet'
-import { OFFICIAL_LABEL, SETTING_LABEL, STATUS_LABEL, playersLabel, plural, tournamentDay } from '@/components/meta/format'
+import { OFFICIAL_LABEL, SETTING_LABEL, STATUS_LABEL, formatShare, playersLabel, plural, tournamentDay } from '@/components/meta/format'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useArchetypes } from '@/hooks/useArchetypes'
@@ -31,7 +31,6 @@ import { requestDownload } from '@/meta/sync/useMetaSync'
 import type { ArchetypeResolver, MetaPairing, MetaStanding, MetaTournament, SyncEndpoint } from '@/meta/types'
 import type { ExternalArchetype, OfficialRecord } from '@/providers/types'
 import { cn } from '@/lib/utils'
-import { formatPct } from '@/utils/wilson'
 
 type TabKey = 'standings' | 'metagame' | 'pairings' | 'decklists' | 'topcut'
 
@@ -313,7 +312,7 @@ function MetagameView(props: { data: TournamentDetailData; view: ArchetypeView; 
                       <span>{name}</span>
                     </span>
                   </td>
-                  <td className="py-2 pr-3 font-mono font-semibold tabular-nums">{formatPct(row.share.numerator / row.share.denominator)}</td>
+                  <td className="py-2 pr-3 font-mono font-semibold tabular-nums">{formatShare(row.share.numerator, row.share.denominator)}</td>
                   <td className="py-2 pr-3 tabular-nums">{`${row.entries} of ${row.share.denominator} entries`}</td>
                   <td className="py-2 pr-3 font-mono tabular-nums">{row.officialRecordEntries > 0 ? record(row.officialRecord) : '—'}</td>
                   <td className="py-2 pr-3 tabular-nums">{row.topCut.eligibleEntries > 0 ? `${row.topCut.entries} of ${row.entries}` : '—'}</td>
@@ -333,7 +332,7 @@ function MetagameView(props: { data: TournamentDetailData; view: ArchetypeView; 
                   <span className="truncate text-sm font-medium">{name}</span>
                   <span className="text-xs text-muted-foreground">{`${row.entries} of ${row.share.denominator} entries`}</span>
                 </span>
-                <span className="font-mono text-base font-semibold tabular-nums">{formatPct(row.share.numerator / row.share.denominator)}</span>
+                <span className="font-mono text-base font-semibold tabular-nums">{formatShare(row.share.numerator, row.share.denominator)}</span>
               </div>
               {extra(row).map(line => line && <span key={line} className="text-xs tabular-nums">{line}</span>)}
               <span>{changeButton(row)}</span>

@@ -205,14 +205,15 @@ describe('Meta overview on a phone', () => {
     const top = tileOf('Top archetypes')
     expect(top.getAttribute('data-size')).toBe('2x2')
     const alpha = within(top).getByText('Alpha Control').closest('li') as HTMLElement
-    expect(within(alpha).getByText('20%')).toBeTruthy()
+    expect(within(alpha).getByText('20.0%')).toBeTruthy()
     expect(within(alpha).getByText('2 of 10 entries')).toBeTruthy()
-    expect(within(top).getByText('50%')).toBeTruthy()
+    expect(within(top).getByText('50.0%')).toBeTruthy()
     expect(screen.queryByRole('table')).toBeNull()
 
     fireEvent.click(within(top).getByRole('button', { name: 'All archetypes' }))
     const all = await screen.findByRole('dialog', { name: 'All archetypes' })
-    expect(await within(all).findByText('Gamma Toolbox')).toBeTruthy()
+    const gamma = (await within(all).findByText('Gamma Toolbox')).closest('li') as HTMLElement
+    expect(within(gamma).getByText('30.0%')).toBeTruthy()
   })
 
   it('n = 0 shows No data, never 0%', async () => {
@@ -641,7 +642,7 @@ describe('Meta overview on desktop', () => {
     const table = await screen.findByRole('table')
     await within(table).findByText('Alpha Control')
     const alpha = within(table).getByText('Alpha Control').closest('tr') as HTMLElement
-    expect(within(alpha).getByText('20%')).toBeTruthy()
+    expect(within(alpha).getByText('20.0%')).toBeTruthy()
     expect(within(alpha).getByText('2 of 10 entries')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Coverage' }).textContent).toContain('Based on 1 of 2 matching tournaments · 1 pending')
     expect(screen.getByRole('group', { name: 'Source' })).toBeTruthy()

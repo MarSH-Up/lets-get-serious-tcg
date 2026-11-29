@@ -143,12 +143,22 @@ describe('Tournament detail', () => {
     expect(within(table).getAllByRole('row')).toHaveLength(11)
   })
 
+  it('metagame table on desktop shows shares with one decimal', async () => {
+    desktop = true
+    await seedHeld()
+    renderDetail(A.id)
+    const panel = await openTab('Metagame')
+    const table = await within(panel).findByRole('table')
+    const zeta = (await within(table).findByText('Zeta Box')).closest('tr') as HTMLElement
+    expect(within(zeta).getByText('50.0%')).toBeTruthy()
+  })
+
   it('metagame shares with denominators and change mapping writes a user mapping', async () => {
     await seedHeld()
     renderDetail(A.id)
     const panel = await openTab('Metagame')
     const zeta = (await within(panel).findByText('Zeta Box')).closest('li') as HTMLElement
-    expect(within(zeta).getByText('50%')).toBeTruthy()
+    expect(within(zeta).getByText('50.0%')).toBeTruthy()
     expect(within(zeta).getByText('5 of 10 entries')).toBeTruthy()
     expect(within(zeta).getByText('Official record 15-15-0')).toBeTruthy()
 

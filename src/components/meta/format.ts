@@ -89,3 +89,10 @@ export function countdown(ms: number): string {
   const seconds = Math.max(0, Math.ceil(ms / 1000))
   return `${Math.floor(seconds / 60)}:${pad(seconds % 60)}`
 }
+
+/** An archetype's meta share with one decimal; a non-zero share that would read 0.0% reads <0.1%. */
+export function formatShare(numerator: number, denominator: number): string {
+  const pct = (numerator / denominator) * 100
+  if (pct > 0 && pct < 0.05) return '<0.1%'
+  return `${pct.toFixed(1)}%`
+}

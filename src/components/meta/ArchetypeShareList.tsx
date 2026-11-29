@@ -2,7 +2,7 @@ import type { JSX } from 'react'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { useArchetypes } from '@/hooks/useArchetypes'
 import type { MetaShareResult, MetaShareRow } from '@/meta/metaStats'
-import { formatPct } from '@/utils/wilson'
+import { formatShare } from './format'
 
 interface Row {
   id: string
@@ -21,7 +21,7 @@ function useRows(share: MetaShareResult, limit: number | undefined): Row[] {
       id: r.archetypeId,
       name: archetype?.name ?? r.archetypeId,
       icons: archetype?.icons ?? [],
-      share: formatPct(r.share.numerator / r.share.denominator),
+      share: formatShare(r.share.numerator, r.share.denominator),
       entries: `${r.entries} of ${r.share.denominator} entries`,
     }
   })
