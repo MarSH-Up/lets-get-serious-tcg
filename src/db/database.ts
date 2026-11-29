@@ -13,6 +13,7 @@ import type {
   TournamentPeriodOverride,
   MetaSnapshot,
 } from '../types'
+import type { AiReview } from '../ai/types'
 import { applySchema } from './schema'
 
 /**
@@ -37,6 +38,7 @@ export class PokemonTrackerDB extends Dexie {
   competitivePeriods!: Table<CompetitivePeriod>
   tournamentPeriodOverrides!: Table<TournamentPeriodOverride>
   metaSnapshots!: Table<MetaSnapshot>
+  aiReviews!: Table<AiReview>
 
   constructor() {
     super('pokemon-tracker', cloudEnabled ? { addons: [dexieCloud] } : undefined)

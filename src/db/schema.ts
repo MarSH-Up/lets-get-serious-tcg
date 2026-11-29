@@ -46,4 +46,8 @@ export function applySchema(db: Dexie): void {
   db.version(7).stores({
     metaSnapshots: '&id, createdAt',
   })
+  // AI reviews (M6): additive table only, no upgrade function.
+  db.version(8).stores({
+    aiReviews: '&id, gameId, seriesId, inputHash, createdAt',
+  })
 }

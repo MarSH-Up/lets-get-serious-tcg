@@ -131,7 +131,7 @@ describe('v3 series migration', () => {
     const db = openCurrentDb()
     await db.open()
     expect(await db.table('matchLogs').count()).toBe(0)
-    expect(db.verno).toBe(7)
+    expect(db.verno).toBe(8)
     db.close()
   })
 
@@ -261,7 +261,7 @@ describe('v6 meta personal tables', () => {
     db.close()
 
     expect(after).toEqual(before)
-    expect(verno).toBe(7)
+    expect(verno).toBe(8)
     expect(counts).toEqual({ archetypeMappings: 0, competitivePeriods: 0, tournamentPeriodOverrides: 0 })
     expect(indexed).toEqual({ byArchetype: 0, byProvider: 0, byFrom: 0, byTournament: 0 })
   })
@@ -350,7 +350,7 @@ describe('v7 meta snapshots', () => {
 
     expect(Object.values(before).every(rows => rows.length > 0)).toBe(true)
     expect(after).toEqual(before)
-    expect(verno).toBe(7)
+    expect(verno).toBe(8)
     expect(snapshots).toBe(0)
     expect(byCreatedAt).toBe(0)
   })
@@ -372,5 +372,41 @@ describe('v7 meta snapshots', () => {
     expect(plan?.origin).toEqual({ kind: 'manual' })
     expect(deck).toEqual(DECK)
     expect(deck && 'archetypeId' in deck).toBe(false)
+  })
+})
+
+describe('v8 ai reviews', () => {
+  beforeEach(async () => {
+    await Dexie.delete(DB_NAME)
+  })
+
+  it('opening v6 data with v8 adds an empty aiReviews table and changes no row', async () => {
+    n = 0
+    const v6 = openV6Db()
+    await v6.open()
+    await seedV6(v6)
+    const before: Record<string, unknown[]> = {}
+    for (const name of V6_TABLES) before[name] = await v6.table(name).orderBy('id').toArray()
+    v6.close()
+
+    const db = openCurrentDb()
+    await db.open()
+    const after: Record<string, unknown[]> = {}
+    for (const name of V6_TABLES) after[name] = await db.table(name).orderBy('id').toArray()
+    const reviews = await db.table('aiReviews').count()
+    const indexed = {
+      byGame: await db.table('aiReviews').where('gameId').equals('a1').count(),
+      bySeries: await db.table('aiReviews').where('seriesId').equals('series-a').count(),
+      byHash: await db.table('aiReviews').where('inputHash').equals('h').count(),
+      byCreatedAt: await db.table('aiReviews').where('createdAt').aboveOrEqual('2026-01-01').count(),
+    }
+    const verno = db.verno
+    db.close()
+
+    expect(Object.values(before).every(rows => rows.length > 0)).toBe(true)
+    expect(after).toEqual(before)
+    expect(verno).toBe(8)
+    expect(reviews).toBe(0)
+    expect(indexed).toEqual({ byGame: 0, bySeries: 0, byHash: 0, byCreatedAt: 0 })
   })
 })
