@@ -1,6 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/database'
-import { ARCHETYPE_SEED } from '../data/archetypeSeed'
 import type { Archetype } from '../types'
 
 export function slugifyArchetypeName(name: string): string {
@@ -8,17 +7,12 @@ export function slugifyArchetypeName(name: string): string {
 }
 
 /**
- * Live view of the archetype table, seeded on first use. The seed runs inside
- * the query rather than in an effect so it happens exactly once, before the
- * first read, without a second render pass.
+ * Live view of the archetype table. Read-only on purpose: Dexie forbids writes
+ * inside a live query (ReadOnlyError), so the bundled seed is written once at
+ * startup by ensureArchetypeSeed() and this view picks it up when it lands.
  */
 export function useArchetypes() {
-  const archetypes = useLiveQuery(async () => {
-    if ((await db.archetypes.count()) === 0) {
-      await db.archetypes.bulkAdd(ARCHETYPE_SEED)
-    }
-    return db.archetypes.orderBy('name').toArray()
-  }, [])
+  const archetypes = useLiveQuery(() => db.archetypes.orderBy('name').toArray(), [])
 
   const rows = archetypes ?? []
 

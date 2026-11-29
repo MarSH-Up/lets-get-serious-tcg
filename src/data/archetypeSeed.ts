@@ -1,4 +1,25 @@
 import type { Archetype } from '../types'
+import { db } from '../db/database'
+
+let seeding: Promise<void> | null = null
+
+/**
+ * Writes the bundled archetypes into an empty table (first run, new device).
+ * Never overwrites existing rows. Concurrent calls in this tab share one write;
+ * other tabs are serialized by the read-write transaction, which re-checks the
+ * count, so the seed lands exactly once. Ids are deterministic, so a device
+ * that seeds before sync delivers the same rows converges on them.
+ */
+export function ensureArchetypeSeed(): Promise<void> {
+  seeding ??= db
+    .transaction('rw', db.archetypes, async () => {
+      if ((await db.archetypes.count()) === 0) await db.archetypes.bulkAdd(ARCHETYPE_SEED)
+    })
+    .finally(() => {
+      seeding = null
+    })
+  return seeding
+}
 
 // Bundled snapshot of meta archetypes so the app works offline and without a
 // Limitless API key. Syncing from Limitless overwrites rows by id.
