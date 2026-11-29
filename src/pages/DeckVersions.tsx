@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { CSSProperties } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
@@ -195,6 +196,58 @@ function DeckVersionStats({ deckCards, series }: { deckCards: DeckCard[]; series
   )
 }
 
+// ─── Touch targets (mobile) ───────────────────────────────────────────────────
+
+const TOUCH_LINK: CSSProperties = { minHeight: 40, padding: '0 8px', display: 'inline-flex', alignItems: 'center', fontSize: 13, color: '#5A554C', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, fontFamily: 'inherit' }
+const TOUCH_CONFIRM: CSSProperties = { minHeight: 40, padding: '0 14px', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }
+
+function CardRoleRow({
+  card,
+  meta,
+  onRole,
+  onToggleCritical,
+}: {
+  card: { quantity: number; name: string }
+  meta: { role?: CardRole; isCritical?: boolean }
+  onRole: (role: CardRole | undefined) => void
+  onToggleCritical: () => void
+}) {
+  return (
+    <div role="group" aria-label={card.name} className="flex flex-col gap-2 px-3 py-2">
+      <div className="flex items-center gap-2">
+        <span className="font-mono text-xs text-muted-foreground w-5 shrink-0">{card.quantity}×</span>
+        <span className="flex-1 text-xs font-medium truncate">{card.name}</span>
+      </div>
+      <div className="flex items-center gap-2">
+        <select
+          aria-label={`Role for ${card.name}`}
+          value={meta.role ?? ''}
+          onChange={(e) => onRole(e.target.value ? (e.target.value as CardRole) : undefined)}
+          className="flex-1 min-w-0 text-sm rounded border border-border bg-background px-2"
+          style={{ minHeight: 40 }}
+        >
+          <option value="">No role</option>
+          {CARD_ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+        </select>
+        <button
+          type="button"
+          aria-pressed={!!meta.isCritical}
+          onClick={onToggleCritical}
+          style={{
+            minHeight: 40, padding: '0 12px', display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0,
+            fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', borderRadius: 8,
+            color: meta.isCritical ? '#8A6420' : '#5A554C',
+            background: meta.isCritical ? '#F4ECDB' : 'transparent',
+            border: meta.isCritical ? '1px solid #C99A4A' : '1px solid rgba(20,18,14,0.12)',
+          }}
+        >
+          <span aria-hidden style={{ color: '#C99A4A' }}>{meta.isCritical ? '★' : '☆'}</span>Critical
+        </button>
+      </div>
+    </div>
+  )
+}
+
 // ─── Deck row ─────────────────────────────────────────────────────────────────
 
 function DeckRow({
@@ -251,9 +304,9 @@ function DeckRow({
                   )}
                   <div style={{ flex: 1 }}/>
                   {(v.deckCards?.length ?? 0) > 0 && (
-                    <button type="button" onClick={() => navigate(`/deck-view/${v.id}`)} style={{ fontSize: 12, color: '#5A554C', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, padding: 0 }}>Images →</button>
+                    <button type="button" onClick={() => navigate(`/deck-view/${v.id}`)} style={TOUCH_LINK}>Images →</button>
                   )}
-                  <button type="button" onClick={() => onEditVersion(deck.id, v)} style={{ fontSize: 12, color: '#5A554C', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, padding: 0 }}>Edit →</button>
+                  <button type="button" onClick={() => onEditVersion(deck.id, v)} style={TOUCH_LINK}>Edit →</button>
                 </div>
                 {v.hypothesis && (
                   <HypothesisVerdict
@@ -287,17 +340,19 @@ function DeckRow({
             )
           })}
           {deckVersions.length === 0 && <p style={{ fontSize: 12, color: '#8C857A', padding: '8px 0' }}>No versions yet</p>}
-          <button type="button" onClick={() => onNewVersion(deck.id)} style={{ width: '100%', marginTop: 10, padding: '9px 12px', background: 'transparent', border: '1px dashed rgba(20,18,14,0.08)', borderRadius: 10, color: '#5A554C', fontFamily: 'inherit', fontSize: 12, fontWeight: 500, cursor: 'pointer' }}>
+          <button type="button" onClick={() => onNewVersion(deck.id)} style={{ width: '100%', minHeight: 40, marginTop: 10, padding: '9px 12px', background: 'transparent', border: '1px dashed rgba(20,18,14,0.08)', borderRadius: 10, color: '#5A554C', fontFamily: 'inherit', fontSize: 12, fontWeight: 500, cursor: 'pointer' }}>
             + New version
           </button>
           {confirmDelete ? (
-            <div style={{ marginTop: 10, padding: '10px 12px', background: '#FFF5F3', border: '1px solid rgba(194,85,59,0.18)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ flex: 1, fontSize: 12, color: '#C2553B' }}>Delete "{deck.name}" and its versions? Logged matches are kept.</span>
-              <button type="button" onClick={() => setConfirmDelete(false)} style={{ fontSize: 12, color: '#8C857A', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, padding: 0 }}>Cancel</button>
-              <button type="button" onClick={() => onDeleteDeck(deck.id)} style={{ fontSize: 12, color: '#C2553B', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600, padding: 0 }}>Delete</button>
+            <div style={{ marginTop: 10, padding: '10px 12px', background: '#FFF5F3', border: '1px solid rgba(194,85,59,0.18)', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <span style={{ fontSize: 12, color: '#C2553B' }}>Delete "{deck.name}" and its versions? Logged matches are kept.</span>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button type="button" onClick={() => setConfirmDelete(false)} style={{ ...TOUCH_CONFIRM, flex: 1, color: '#5A554C', background: '#FFFFFF', border: '1px solid rgba(20,18,14,0.12)' }}>Cancel</button>
+                <button type="button" onClick={() => onDeleteDeck(deck.id)} style={{ ...TOUCH_CONFIRM, flex: 1, color: '#FFFFFF', background: '#C2553B', border: '1px solid #C2553B' }}>Delete</button>
+              </div>
             </div>
           ) : (
-            <button type="button" onClick={() => setConfirmDelete(true)} style={{ marginTop: 8, fontSize: 12, color: '#C2553B', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, padding: 0, opacity: 0.75 }}>
+            <button type="button" onClick={() => setConfirmDelete(true)} style={{ ...TOUCH_LINK, marginTop: 8, color: '#C2553B', opacity: 0.75 }}>
               Delete deck
             </button>
           )}
@@ -999,30 +1054,13 @@ export default function DeckVersions() {
                       const key = `${c.setCode.toUpperCase()}|${c.cardNumber}`
                       const meta = roleMap[key] ?? {}
                       return (
-                        <div key={key} className="flex items-center gap-2 px-3 py-2">
-                          <span className="font-mono text-xs text-muted-foreground w-5 shrink-0">{c.quantity}×</span>
-                          <span className="flex-1 text-xs font-medium truncate">{c.name}</span>
-                          <select
-                            value={meta.role ?? ''}
-                            onChange={(e) => setRoleMap(prev => ({
-                              ...prev,
-                              [key]: { ...prev[key], role: e.target.value ? (e.target.value as CardRole) : undefined }
-                            }))}
-                            className="text-xs rounded border border-border bg-background px-1 py-0.5"
-                          >
-                            <option value="">—</option>
-                            {CARD_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => setRoleMap(prev => ({
-                              ...prev,
-                              [key]: { ...prev[key], isCritical: !prev[key]?.isCritical }
-                            }))}
-                            title={meta.isCritical ? 'Critical' : 'Mark critical'}
-                            style={{ fontSize: 15, opacity: meta.isCritical ? 1 : 0.25, background: 'none', border: 'none', cursor: 'pointer', padding: '0 2px', color: '#C99A4A' }}
-                          >★</button>
-                        </div>
+                        <CardRoleRow
+                          key={key}
+                          card={c}
+                          meta={meta}
+                          onRole={(role) => setRoleMap(prev => ({ ...prev, [key]: { ...prev[key], role } }))}
+                          onToggleCritical={() => setRoleMap(prev => ({ ...prev, [key]: { ...prev[key], isCritical: !prev[key]?.isCritical } }))}
+                        />
                       )
                     })}
                   </div>
@@ -1039,9 +1077,10 @@ export default function DeckVersions() {
             <button
               type="button"
               onClick={handleSaveDeck}
-              style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+              disabled={!!importProgress}
+              style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: importProgress ? 'not-allowed' : 'pointer', opacity: importProgress ? 0.6 : 1 }}
             >
-              Save Deck
+              {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : 'Save Deck'}
             </button>
           </div>
         </DialogContent>
@@ -1098,30 +1137,13 @@ export default function DeckVersions() {
                       const key = `${c.setCode.toUpperCase()}|${c.cardNumber}`
                       const meta = roleMap[key] ?? {}
                       return (
-                        <div key={key} className="flex items-center gap-2 px-3 py-2">
-                          <span className="font-mono text-xs text-muted-foreground w-5 shrink-0">{c.quantity}×</span>
-                          <span className="flex-1 text-xs font-medium truncate">{c.name}</span>
-                          <select
-                            value={meta.role ?? ''}
-                            onChange={(e) => setRoleMap(prev => ({
-                              ...prev,
-                              [key]: { ...prev[key], role: e.target.value ? (e.target.value as CardRole) : undefined }
-                            }))}
-                            className="text-xs rounded border border-border bg-background px-1 py-0.5"
-                          >
-                            <option value="">—</option>
-                            {CARD_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => setRoleMap(prev => ({
-                              ...prev,
-                              [key]: { ...prev[key], isCritical: !prev[key]?.isCritical }
-                            }))}
-                            title={meta.isCritical ? 'Critical' : 'Mark critical'}
-                            style={{ fontSize: 15, opacity: meta.isCritical ? 1 : 0.25, background: 'none', border: 'none', cursor: 'pointer', padding: '0 2px', color: '#C99A4A' }}
-                          >★</button>
-                        </div>
+                        <CardRoleRow
+                          key={key}
+                          card={c}
+                          meta={meta}
+                          onRole={(role) => setRoleMap(prev => ({ ...prev, [key]: { ...prev[key], role } }))}
+                          onToggleCritical={() => setRoleMap(prev => ({ ...prev, [key]: { ...prev[key], isCritical: !prev[key]?.isCritical } }))}
+                        />
                       )
                     })}
                   </div>
@@ -1138,9 +1160,10 @@ export default function DeckVersions() {
             <button
               type="button"
               onClick={handleSaveVersion}
-              style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+              disabled={!!importProgress}
+              style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: importProgress ? 'not-allowed' : 'pointer', opacity: importProgress ? 0.6 : 1 }}
             >
-              {editFromLabel ? 'Save as New Version' : 'Save Version'}
+              {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : editFromLabel ? 'Save as New Version' : 'Save Version'}
             </button>
           </div>
         </DialogContent>
