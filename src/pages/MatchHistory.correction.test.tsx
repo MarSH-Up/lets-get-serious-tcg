@@ -13,7 +13,8 @@ import type { MatchLog, SeriesRow } from '../types'
  * database, so the row the page writes and the flag it clears are the real ones.
  */
 
-vi.mock('../hooks/useIsDesktop', () => ({ useIsDesktop: () => true }))
+const layout = vi.hoisted(() => ({ desktop: true }))
+vi.mock('../hooks/useIsDesktop', () => ({ useIsDesktop: () => layout.desktop }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 beforeAll(() => {
@@ -58,6 +59,7 @@ async function renderHistory() {
 }
 
 beforeEach(async () => {
+  layout.desktop = true
   await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear()])
   vi.mocked(toast.success).mockClear()
   vi.mocked(toast.error).mockClear()
@@ -178,5 +180,70 @@ describe('Deleting a verified match and undoing it', () => {
     await waitFor(async () => expect(await db.matchLogs.count()).toBe(2))
     expect(await db.series.get('bo3')).toEqual(row)
     expect((await db.matchLogs.toArray()).map(g => g.id).sort()).toEqual(['g1', 'g2'])
+  })
+})
+
+function orphanRow(overrides: Partial<SeriesRow> = {}): SeriesRow {
+  return {
+    id: 'orphan',
+    sessionId: 's1',
+    bestOf: 3,
+    verification: 'verified',
+    end: 'decided',
+    context: {
+      sessionId: 's1', sessionDate: '2026-08-18', sessionType: 'league', location: 'Local league',
+      myDeck: 'Dragapult Dusknoir', myDeckVersion: 'v1.0.0', bestOf: 3,
+      opponentDeck: 'Gardevoir ex', opponentDeckConfidence: 'certain', primaryCause: '',
+    },
+    createdAt: '2026-08-18T10:00:00.000Z',
+    updatedAt: '2026-08-18T10:00:00.000Z',
+    ...overrides,
+  }
+}
+
+describe('A match whose games no longer match its record', () => {
+  // An older build deleted the games of a decided match and left its row behind.
+  for (const desktop of [true, false]) {
+    describe(desktop ? 'desktop' : 'mobile', () => {
+      beforeEach(async () => {
+        layout.desktop = desktop
+        await db.series.put(orphanRow())
+      })
+
+      it('says why in visible text, not only in a tooltip', async () => {
+        await renderHistory()
+        expect(screen.getByText('Check this match')).toBeTruthy()
+        expect(screen.getByText(/do not match how this match ended/)).toBeTruthy()
+        expect(screen.getByText(/left out of your stats/)).toBeTruthy()
+      })
+
+      it('excludes it from the record and says it needs attention', async () => {
+        await renderHistory()
+        expect(screen.getByText('0 matches · 0 games · 1 days')).toBeTruthy()
+        expect(screen.getByText('1 match needs attention, excluded (see History)')).toBeTruthy()
+      })
+
+      it('can be deleted from the row and the delete undone', async () => {
+        await renderHistory()
+        fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+
+        await waitFor(() => expect(toast.success).toHaveBeenCalled())
+        expect(await db.series.get('orphan')).toBeUndefined()
+        await waitFor(() => expect(screen.queryByText('Check this match')).toBeNull())
+
+        successOptions().action.onClick()
+        await waitFor(() => expect(screen.getByText('Check this match')).toBeTruthy())
+        expect((await db.series.get('orphan'))?.end).toBe('decided')
+      })
+    })
+  }
+
+  it('flags a decided best of three left with one game', async () => {
+    await db.series.put(orphanRow({ id: 'bo3' }))
+    await db.matchLogs.put(game())
+    await renderHistory()
+    expect(screen.getByText(/do not match how this match ended/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Fix' })).toBeNull()
   })
 })

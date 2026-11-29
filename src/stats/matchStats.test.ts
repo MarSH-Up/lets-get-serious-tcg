@@ -105,6 +105,22 @@ describe('matchRecord', () => {
     const series = build([{ games: [], rows: [row('z', { end: 'administrative', resultOverride: 'win' })] }])
     expect(matchRecord(series)).toMatchObject({ wins: 1, n: 1 })
   })
+
+  it('excludes inconsistent series from W/L/T and counts them separately', () => {
+    const series = build([
+      verified('a', ['win', 'win']),
+      // A decided match whose games were lost (old-build delete, or not synced yet).
+      { games: [], rows: [row('orphan', { end: 'decided' })] },
+      // A decided best of three with only one game: the games do not decide it.
+      verified('half', ['loss']),
+    ])
+    expect(matchRecord(series)).toMatchObject({ wins: 1, losses: 0, ties: 0, n: 1, notFinalized: 0, inconsistent: 2 })
+  })
+
+  it('keeps an abandoned series under not finished even when its games disagree', () => {
+    const series = build([verified('gone', ['win', 'loss'], { end: 'abandoned', bestOf: 1 })])
+    expect(matchRecord(series)).toMatchObject({ n: 0, notFinalized: 1, inconsistent: 0 })
+  })
 })
 
 describe('rates', () => {
@@ -145,7 +161,7 @@ describe('selfAssessments', () => {
   })
 
   it('game-scoped assessments count per game', () => {
-    const series = build([verified('a', ['win', 'loss'], { assessmentScope: 'game' })])
+    const series = build([verified('a', ['win', 'loss'], { assessmentScope: 'game', end: 'time' })])
     const result = selfAssessments(series)
     expect(result).toHaveLength(2)
     expect(result.every(a => a.unit === 'game')).toBe(true)
@@ -186,16 +202,24 @@ describe('streak', () => {
   it('counts matches, not games', () => {
     const series = build([
       { ...verified('a', ['loss']), rows: [row('a', { bestOf: 1, createdAt: '2026-08-18T10:00:00.000Z' })] },
-      { ...verified('b', ['win']), rows: [row('b', { createdAt: '2026-08-18T11:00:00.000Z' })] },
+      { ...verified('b', ['win']), rows: [row('b', { bestOf: 1, createdAt: '2026-08-18T11:00:00.000Z' })] },
       { ...verified('c', ['win', 'loss', 'win']), rows: [row('c', { createdAt: '2026-08-18T12:00:00.000Z' })] },
     ])
     expect(streak(series)).toEqual({ result: 'win', count: 2 })
   })
 
+  it('skips inconsistent series', () => {
+    const series = build([
+      verified('a', ['win', 'win']),
+      { games: [], rows: [row('orphan', { end: 'decided', createdAt: '2026-08-19T00:00:00.000Z' })] },
+    ])
+    expect(streak(series)).toEqual({ result: 'win', count: 1 })
+  })
+
   it('skips abandoned series', () => {
     const series = build([
-      { ...verified('a', ['loss']), rows: [row('a', { createdAt: '2026-08-18T10:00:00.000Z' })] },
-      { ...verified('b', ['win']), rows: [row('b', { createdAt: '2026-08-18T11:00:00.000Z' })] },
+      { ...verified('a', ['loss']), rows: [row('a', { bestOf: 1, createdAt: '2026-08-18T10:00:00.000Z' })] },
+      { ...verified('b', ['win']), rows: [row('b', { bestOf: 1, createdAt: '2026-08-18T11:00:00.000Z' })] },
       { ...verified('c', ['loss'], { end: 'abandoned' }), rows: [row('c', { end: 'abandoned', createdAt: '2026-08-18T12:00:00.000Z' })] },
     ])
     expect(streak(series)).toEqual({ result: 'win', count: 1 })

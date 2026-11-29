@@ -21,7 +21,7 @@ import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { opponentGroupKey, resolveOpponentGroup } from '@/utils/opponentMerge'
 import { groupIntoSeries } from '@/utils/series'
 import type { MatchSeries } from '@/utils/series'
-import { matchRecord, matchWinRate, streak } from '@/stats/matchStats'
+import { matchRecord, matchWinRate, needsAttentionText, streak } from '@/stats/matchStats'
 import type { Deck, MatchResult } from '@/types'
 
 // ── Design tokens ──────────────────────────────────────────────────────────────
@@ -271,6 +271,8 @@ export default function Home() {
   const allWr = Math.round((matchWinRate(allRecord)?.rate ?? 0) * 100)
   const notFinishedNote = notFinishedText(allRecord.notFinalized)
   const sessionNotFinishedNote = notFinishedText(sessionRecord.notFinalized)
+  const attentionNote = needsAttentionText(allRecord)
+  const sessionAttentionNote = needsAttentionText(sessionRecord)
 
   // Desktop streak
   const sessionType = activeSession?.type?.replace(/_/g, ' ') ?? ''
@@ -405,6 +407,9 @@ export default function Home() {
 
         {notFinishedNote && (
           <p style={{ fontSize: 12, color: T.ink3, marginTop: 12 }}>{notFinishedNote}</p>
+        )}
+        {attentionNote && (
+          <p style={{ fontSize: 12, color: T.loss, marginTop: 4 }}>{attentionNote}</p>
         )}
 
         <InfoDialog open={infoOpen} onOpenChange={setInfoOpen} />
@@ -631,6 +636,9 @@ export default function Home() {
               {sessionNotFinishedNote && (
                 <p style={{ fontSize: 12, color: T.ink3, marginTop: 8 }}>{sessionNotFinishedNote}</p>
               )}
+              {sessionAttentionNote && (
+                <p style={{ fontSize: 12, color: T.loss, marginTop: 4 }}>{sessionAttentionNote}</p>
+              )}
             </div>
 
             {/* Log CTA */}
@@ -834,6 +842,9 @@ export default function Home() {
         )}
         {sessionNotFinishedNote && (
           <p className="text-xs text-muted-foreground mt-2">{sessionNotFinishedNote}</p>
+        )}
+        {sessionAttentionNote && (
+          <p className="text-xs text-destructive mt-1">{sessionAttentionNote}</p>
         )}
       </div>
 

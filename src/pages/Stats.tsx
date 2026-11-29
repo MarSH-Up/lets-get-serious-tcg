@@ -5,7 +5,7 @@ import { useArchetypes } from '@/hooks/useArchetypes'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { opponentGroupKey, resolveOpponentGroup } from '@/utils/opponentMerge'
 import { groupIntoSeries } from '@/utils/series'
-import { matchRecord, selfAssessments } from '@/stats/matchStats'
+import { matchRecord, needsAttentionText, selfAssessments } from '@/stats/matchStats'
 import { useSeriesRows } from '@/hooks/useSeriesRows'
 import { winRate } from '@/utils/wilson'
 import { PRIMARY_CAUSES } from '@/constants/enums'
@@ -106,6 +106,7 @@ export default function Stats() {
   const notFinishedNote = record.notFinalized > 0
     ? `${record.notFinalized} match${record.notFinalized !== 1 ? 'es' : ''} not finished, excluded`
     : ''
+  const attentionNote = needsAttentionText(record)
 
   // Without the rows a verified or abandoned series would briefly count as legacy.
   if (seriesRows === undefined) return null
@@ -116,6 +117,7 @@ export default function Stats() {
         <p style={{ fontSize: 15, fontWeight: 500, color: T.ink2, marginBottom: 6 }}>No matches logged yet</p>
         <p style={{ fontSize: 13 }}>Stats appear once you start logging games.</p>
         {notFinishedNote && <p style={{ fontSize: 12, marginTop: 8 }}>{notFinishedNote}</p>}
+        {attentionNote && <p style={{ fontSize: 12, marginTop: 4, color: T.loss }}>{attentionNote}</p>}
         <button
           type="button"
           onClick={() => navigate('/')}
@@ -389,6 +391,7 @@ export default function Stats() {
           </div>
         </div>
         {notFinishedNote && <p style={{ fontSize: 12, color: T.ink3, marginTop: 12 }}>{notFinishedNote}</p>}
+        {attentionNote && <p style={{ fontSize: 12, color: T.loss, marginTop: 4 }}>{attentionNote}</p>}
       </div>
     )
   }
@@ -410,6 +413,7 @@ export default function Stats() {
       <Matchups />
       <SessionTypes />
       {notFinishedNote && <p style={{ fontSize: 12, color: T.ink3 }}>{notFinishedNote}</p>}
+      {attentionNote && <p style={{ fontSize: 12, color: T.loss }}>{attentionNote}</p>}
     </div>
   )
 }

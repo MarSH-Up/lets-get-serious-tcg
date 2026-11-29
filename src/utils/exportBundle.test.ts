@@ -253,6 +253,18 @@ describe('bundle v2', () => {
     expect(fields.legacy_assumed_finalized).toBeDefined()
   })
 
+  it('leaves a decided match without its games out of the win rate and counts it as inconsistent', () => {
+    const bundle = bundleOf(
+      [game({ id: 'g1', seriesId: 'real', result: 'win' })],
+      { seriesRows: [seriesRowOf({ id: 'orphan', end: 'decided', resultOverride: undefined })] },
+    )
+    expect(bundle.summary.inconsistentMatches).toBe(1)
+    expect((bundle.summary.overallWinRate as Record<string, number>).matches).toBe(1)
+    expect(bundle.codebook.fields.status).toContain('row_games_mismatch')
+    expect(bundle.matches.find(m => m.seriesId === 'orphan')?.inconsistent).toBe(true)
+    expect(bundle.matches.find(m => m.seriesId === 'real')?.inconsistent).toBeUndefined()
+  })
+
   it('reports a null win rate when there are no finalized matches', () => {
     expect(bundleOf([]).summary.overallWinRate).toBeNull()
     const abandoned = bundleOf([], { seriesRows: [seriesRowOf({ end: 'abandoned', resultOverride: undefined })] })

@@ -149,6 +149,16 @@ describe('Home', () => {
     await screen.findByText('1 match not finished, excluded')
   })
 
+  it('leaves out a decided match whose games are gone and says it needs attention', async () => {
+    await seed({
+      games: [game({ result: 'win' })],
+      series: [seriesRow('orphan', { end: 'decided' })],
+    })
+    renderPage(<Home />)
+    await screen.findByText('1 match needs attention, excluded (see History)')
+    expect(screen.getByText('1–0–0')).toBeTruthy()
+  })
+
   it('streak counts matches, not games', async () => {
     const session: Session = {
       id: 's1', type: 'league', location: 'store', sessionDate: '2026-08-18',
@@ -243,6 +253,22 @@ describe('DeckVersions', () => {
   })
 })
 
+describe('DeckVersions needs attention', () => {
+  it('leaves out a decided match whose games are gone and says so', async () => {
+    await seed({
+      decks: [deck('dA', 'Dragapult')],
+      versions: [version('vA', 'dA')],
+      games: [game({ myDeckId: 'dA', myDeckVersionId: 'vA', result: 'win' })],
+      series: [seriesRow('orphan', { end: 'decided', myDeckId: 'dA', myDeckVersionId: 'vA' })],
+    })
+    renderPage(<DeckVersions />)
+    await screen.findAllByRole('button', { name: /Dragapult/ })
+    for (const button of screen.getAllByRole('button', { name: /Dragapult/ })) fireEvent.click(button)
+    expect(screen.getByText('1 match needs attention, excluded (see History)')).toBeTruthy()
+    expect(screen.getByText('100%')).toBeTruthy()
+  })
+})
+
 describe('Stats', () => {
   it('session type performance is match-level', async () => {
     await seed({
@@ -268,6 +294,15 @@ describe('Stats', () => {
     })
     renderPage(<Stats />)
     await waitFor(() => expect(screen.getByText('1 match not finished, excluded')).toBeTruthy())
+  })
+
+  it('leaves out a decided match whose games are gone and says it needs attention', async () => {
+    await seed({
+      games: [game({ result: 'win' })],
+      series: [seriesRow('orphan', { end: 'decided' })],
+    })
+    renderPage(<Stats />)
+    await waitFor(() => expect(screen.getByText('1 match needs attention, excluded (see History)')).toBeTruthy())
   })
 
   it('counts a best-of-three answer logged once per series as one series', async () => {

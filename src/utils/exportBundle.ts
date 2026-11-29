@@ -67,7 +67,7 @@ export const CODEBOOK = {
       'Id of the deck version played. Absent means the version is unknown (a legacy log with no session to infer it from); never guess it from myDeckVersion, which is only a display label.',
     end: 'How the match ended: decided | time | concession | administrative | intentional_draw | abandoned. Absent on legacy matches, where it was never recorded.',
     status:
-      'verified (the end was recorded) | legacy_assumed_finalized (no recorded end; counted as finished with the result taken from the games) | not_finalized (abandoned; excluded from match statistics).',
+      'verified (the end was recorded) | legacy_assumed_finalized (no recorded end; counted as finished with the result taken from the games) | not_finalized (abandoned; excluded from match statistics). A match marked `inconsistent: true` (flag row_games_mismatch: its recorded end disagrees with its games, e.g. a decided match whose games are missing) is also excluded from match statistics until fixed; summary.inconsistentMatches counts them.',
     legacy_assumed_finalized:
       'Status of a match logged before series records existed. It is counted as finished and its result comes from its games, but how it ended was never recorded and is not invented. Treat as lower confidence.',
     resultOverride:
@@ -119,6 +119,8 @@ export interface ExportBundle {
     end?: SeriesEnd
     status: SeriesStatus
     resultOverride?: MatchResult
+    /** True when the recorded end disagrees with the games; excluded from statistics. */
+    inconsistent?: true
     /** Empty for a series recorded with no games (an intentional draw, say). */
     games: MatchLog[]
   }[]
@@ -174,6 +176,7 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
       sessions: sessions.length,
       decks: decks.length,
       notFinalizedMatches: record.notFinalized,
+      inconsistentMatches: record.inconsistent,
       legacyAssumedMatches: record.legacyAssumed,
       overallWinRate: overall && {
         wins: record.wins,
@@ -201,6 +204,7 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
       end: s.end,
       status: s.status,
       resultOverride: s.row?.resultOverride,
+      inconsistent: s.suspicious.includes('row_games_mismatch') || undefined,
       games: s.games.map(g => (includeGameLogs ? g : { ...g, gameLog: undefined })),
     })),
   }

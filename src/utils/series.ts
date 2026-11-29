@@ -27,6 +27,7 @@ export interface MatchSeries extends SeriesRecord {
   row?: SeriesRow
   end?: SeriesEnd
   status: SeriesStatus
+  /** False when abandoned, or while the row and the games disagree (row_games_mismatch). */
   finalized: boolean
   suspicious: Suspicion[]
 }
@@ -118,8 +119,10 @@ function legacySuspicions(games: MatchLog[], isBO3: boolean, record: SeriesRecor
 function rowMismatch(row: SeriesRow, games: MatchLog[]): boolean {
   if (row.bestOf === 1 && games.length > 1) return true
   if (row.bestOf === 3 && games.length > 3) return true
+  if (row.verification !== 'verified') return false
   const needsGames = row.end === 'decided' || row.end === 'time'
-  return row.verification === 'verified' && needsGames && games.length === 0
+  if (needsGames && games.length === 0) return true
+  return row.end === 'decided' && !gamesDecideMatch(row.bestOf ?? 1, games.map(g => g.result))
 }
 
 /**
@@ -156,7 +159,8 @@ export function groupIntoSeries(matches: MatchLog[], rows: SeriesRow[] = []): Ma
       if (!row || row.verification === 'legacy_assumed') {
         suspicious.push(...legacySuspicions(games, isBO3, seriesRecord(games)))
       }
-      if (row && rowMismatch(row, games)) suspicious.push('row_games_mismatch')
+      const mismatch = row !== undefined && rowMismatch(row, games)
+      if (mismatch) suspicious.push('row_games_mismatch')
 
       return {
         seriesId,
@@ -169,7 +173,8 @@ export function groupIntoSeries(matches: MatchLog[], rows: SeriesRow[] = []): Ma
         row,
         end: row?.end,
         status,
-        finalized: status !== 'not_finalized',
+        // Spec 6.15: a series whose row and games disagree waits until they agree again.
+        finalized: status !== 'not_finalized' && !mismatch,
         suspicious,
       }
     })

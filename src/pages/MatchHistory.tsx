@@ -11,7 +11,7 @@ import { SeriesEntry } from '@/components/SeriesEntry'
 import { SeriesCorrectionDialog, type LegacyFix } from '@/components/SeriesCorrectionDialog'
 import { Button } from '@/components/ui/button'
 import { groupIntoSeries, type MatchSeries } from '@/utils/series'
-import { matchRecord, matchWinRate } from '@/stats/matchStats'
+import { matchRecord, matchWinRate, needsAttentionText } from '@/stats/matchStats'
 import { correctLegacySeries, SeriesValidationError, UndoConflictError, type Mutation } from '@/db/seriesRepo'
 import { db } from '@/db/database'
 
@@ -76,6 +76,7 @@ export default function MatchHistory() {
   const estimate = matchWinRate(record)
   const wr = estimate ? Math.round(estimate.rate * 100) : null
   const gameCount = matches.length
+  const attentionNote = needsAttentionText(record)
 
   // After a sync two devices can both have an active session: the newest wins.
   const activeSessions = (sessions ?? [])
@@ -167,6 +168,7 @@ export default function MatchHistory() {
             {total} matches · {gameCount} games · {dates.length} days
           </span>
         </div>
+        {attentionNote && <p style={{ fontSize: 13, color: T.loss, marginTop: 6 }}>{attentionNote}</p>}
 
         {banner && <div style={{ marginTop: 18 }}>{banner}</div>}
 
@@ -252,6 +254,7 @@ export default function MatchHistory() {
         <div>
           <h1 className="text-lg font-semibold tracking-tight">History</h1>
           <p className="text-xs text-muted-foreground">{total} matches · {gameCount} games · {dates.length} days</p>
+          {attentionNote && <p className="text-xs text-destructive">{attentionNote}</p>}
         </div>
         <button
           type="button"

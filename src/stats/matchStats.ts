@@ -11,6 +11,8 @@ export interface MatchRecord {
   n: number
   /** Abandoned series, excluded from every other figure. */
   notFinalized: number
+  /** Series whose row and games disagree (row_games_mismatch), excluded until fixed. */
+  inconsistent: number
   /** Finalized series counted on an assumption, never verified. */
   legacyAssumed: number
 }
@@ -26,10 +28,11 @@ export interface Assessment {
 
 /** One series is one match: BO3 games never count separately. */
 export function matchRecord(series: MatchSeries[]): MatchRecord {
-  const record: MatchRecord = { wins: 0, losses: 0, ties: 0, n: 0, notFinalized: 0, legacyAssumed: 0 }
+  const record: MatchRecord = { wins: 0, losses: 0, ties: 0, n: 0, notFinalized: 0, inconsistent: 0, legacyAssumed: 0 }
   for (const s of series) {
     if (!s.finalized) {
-      record.notFinalized += 1
+      if (s.status === 'not_finalized') record.notFinalized += 1
+      else record.inconsistent += 1
       continue
     }
     record.n += 1
@@ -39,6 +42,13 @@ export function matchRecord(series: MatchSeries[]): MatchRecord {
     if (s.status === 'legacy_assumed_finalized') record.legacyAssumed += 1
   }
   return record
+}
+
+/** Footnote for series left out of the figures because their row and games disagree. */
+export function needsAttentionText(r: MatchRecord): string {
+  const count = r.inconsistent
+  if (count === 0) return ''
+  return `${count} match${count !== 1 ? 'es need' : ' needs'} attention, excluded (see History)`
 }
 
 /** W / (W + L + T). Null when there are no matches, never 0%. */

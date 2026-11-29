@@ -39,7 +39,13 @@ const SUSPICION_REASONS: Record<Suspicion, string> = {
   game_number_gap: 'A game number is missing',
   game_number_duplicate: 'Two games share a number',
   mixed_context: 'Games disagree on session, opponent or deck version',
-  row_games_mismatch: 'The games do not match the match record',
+  row_games_mismatch: 'The games do not match how this match ended, so it is left out of your stats. Delete it if it should not be here',
+}
+
+/** Row actions stay at least 40 px tall so they are easy to hit on a phone. */
+const ACTION_BUTTON: React.CSSProperties = {
+  minHeight: 40, minWidth: 40, fontSize: 12, fontWeight: 600, background: 'none',
+  borderRadius: 8, padding: '0 12px', cursor: 'pointer', flexShrink: 0,
 }
 
 function Chip({ children, color, title }: { children: string; color: string; title?: string }) {
@@ -104,6 +110,9 @@ export function SeriesEntry({
   const lead = series.lead
   const endTag = series.end ? END_TAGS[series.end] : undefined
   const canCorrect = onCorrect !== undefined && series.status === 'legacy_assumed_finalized' && !noGames
+  // A verified match cannot be corrected; when its games disagree with it, deleting is the way out.
+  const canDeleteInline = !canCorrect && series.suspicious.includes('row_games_mismatch')
+  const reasons = series.suspicious.map(k => SUSPICION_REASONS[k]).join('. ')
   const time = new Date(series.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
   function primaryAction() {
@@ -152,9 +161,12 @@ export function SeriesEntry({
             {series.status === 'not_finalized' && <Chip color={T.tie}>Not finalized</Chip>}
             {series.status === 'legacy_assumed_finalized' && <Chip color={T.ink4}>Legacy · assumed finished</Chip>}
             {series.suspicious.length > 0 && (
-              <Chip color={T.loss} title={series.suspicious.map(k => SUSPICION_REASONS[k]).join('. ')}>Check this match</Chip>
+              <Chip color={T.loss}>Check this match</Chip>
             )}
           </div>
+          {reasons && (
+            <div style={{ marginTop: 4, fontSize: 12, lineHeight: 1.35, color: T.loss }}>{reasons}.</div>
+          )}
         </div>
 
         {multiGame && (
@@ -172,6 +184,15 @@ export function SeriesEntry({
             style={{ fontSize: 12, fontWeight: 600, color: T.loss, background: 'none', border: `1px solid ${T.loss}55`, borderRadius: 8, padding: '3px 10px', cursor: 'pointer', flexShrink: 0 }}
           >
             Fix
+          </button>
+        )}
+        {canDeleteInline && (
+          <button
+            type="button"
+            onClick={e => { e.stopPropagation(); onDeleteSeries() }}
+            style={{ ...ACTION_BUTTON, color: T.loss, border: `1px solid ${T.loss}55` }}
+          >
+            Delete
           </button>
         )}
         {series.isBO3 && (

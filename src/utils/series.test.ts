@@ -311,6 +311,34 @@ describe('groupIntoSeries with series rows and legacy status', () => {
     expect(missing.suspicious).toContain('row_games_mismatch')
   })
 
+  it('a verified decided or time series without games is not finalized', () => {
+    const [decided] = groupIntoSeries([], [row({ end: 'decided' })])
+    const [time] = groupIntoSeries([], [row({ id: 'r2', end: 'time' })])
+    for (const s of [decided, time]) {
+      expect(s.suspicious).toContain('row_games_mismatch')
+      expect(s.finalized).toBe(false)
+      expect(s.status).toBe('verified')
+    }
+  })
+
+  it('flags a verified decided series whose games do not decide it', () => {
+    const [s] = groupIntoSeries(
+      [game({ seriesId: 'r1', gameNumber: 1, bestOf: 3, result: 'win' })],
+      [row({ bestOf: 3, end: 'decided' })],
+    )
+    expect(s.suspicious).toContain('row_games_mismatch')
+    expect(s.finalized).toBe(false)
+  })
+
+  it('a verified time series with an undecided game count stays consistent', () => {
+    const [s] = groupIntoSeries(
+      [game({ seriesId: 'r1', gameNumber: 1, bestOf: 3, result: 'win' })],
+      [row({ bestOf: 3, end: 'time' })],
+    )
+    expect(s.suspicious).toEqual([])
+    expect(s.finalized).toBe(true)
+  })
+
   it('row present without override for decided behaves like seriesRecord', () => {
     const games = [
       game({ seriesId: 'r1', gameNumber: 1, result: 'loss' }),

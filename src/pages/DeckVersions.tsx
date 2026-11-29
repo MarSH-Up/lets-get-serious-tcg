@@ -23,7 +23,7 @@ import { parseDeckList } from '@/utils/parseDeckList'
 import { computeDeckAnalysis } from '@/utils/deckStats'
 import { groupIntoSeries } from '@/utils/series'
 import type { MatchSeries } from '@/utils/series'
-import { matchRecord, matchWinRate, selfAssessments, tieRate } from '@/stats/matchStats'
+import { matchRecord, matchWinRate, needsAttentionText, selfAssessments, tieRate } from '@/stats/matchStats'
 import { CARD_ROLES } from '@/constants/enums'
 import type { CardRole, Deck, DeckCard, DeckVersion, HypothesisVerdict as HypothesisVerdictValue } from '@/types'
 
@@ -82,6 +82,7 @@ function DeckVersionStats({ deckCards, series }: { deckCards: DeckCard[]; series
   const notFinished = record.notFinalized > 0
     ? `${plural(record.notFinalized, 'match', 'matches')} not finished, excluded`
     : ''
+  const attention = needsAttentionText(record)
 
   return (
     <details style={{ marginTop: 8 }}>
@@ -127,6 +128,7 @@ function DeckVersionStats({ deckCards, series }: { deckCards: DeckCard[]; series
           )}
         </div>
         {notFinished && <div style={{ fontSize: 10, color: '#8C857A' }}>{notFinished}</div>}
+        {attention && <div style={{ fontSize: 10, color: '#C2553B' }}>{attention}</div>}
 
         {/* Phase 3: Theoretical stats */}
         {a.hasRoles && (
