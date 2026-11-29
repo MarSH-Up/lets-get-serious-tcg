@@ -9,7 +9,7 @@ import { FilterBar } from '@/components/meta/FilterBar'
 import { FilterSheet } from '@/components/meta/FilterSheet'
 import { MatrixGrid, type MatrixLabel } from '@/components/meta/MatrixGrid'
 import { MetaSheet } from '@/components/meta/MetaSheet'
-import { basedOn, filterSummary, rateText, recordText } from '@/components/meta/format'
+import { basedOn, filterSummary, plural, rateText, recordText } from '@/components/meta/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useArchetypes } from '@/hooks/useArchetypes'
@@ -186,9 +186,7 @@ function OverallBody(props: { view: MatrixView; rowId: string; includeMirrors: b
       <span className="text-xs font-medium text-muted-foreground">{view.labels.get(rowId)?.name ?? rowId}</span>
       <span className="mt-1 font-mono text-[26px] leading-none font-semibold tracking-tight tabular-nums">{rateText(overall.rate)}</span>
       <span className="mt-1.5 text-xs text-muted-foreground tabular-nums">
-        {withMirror
-          ? `${recordText({ wins: nonMirror.W, losses: nonMirror.L, ties: nonMirror.T })} + mirror ${recordText({ wins: withMirror.W, losses: withMirror.L, ties: withMirror.T })} · n = ${nonMirror.n + withMirror.n}`
-          : `${recordText({ wins: nonMirror.W, losses: nonMirror.L, ties: nonMirror.T })} · n = ${nonMirror.n}`}
+        {`${recordText({ wins: nonMirror.W, losses: nonMirror.L, ties: nonMirror.T })}${withMirror ? ' non-mirror' : ''} · n = ${nonMirror.n + (withMirror?.n ?? 0)}`}
       </span>
       {interval && (
         <span className="text-xs text-muted-foreground tabular-nums">
@@ -207,8 +205,12 @@ function OverallBody(props: { view: MatrixView; rowId: string; includeMirrors: b
           <span className={cn('size-5 rounded-full bg-background shadow transition-transform', includeMirrors && 'translate-x-4')} />
         </span>
       </button>
-      {includeMirrors && overall.mirror && (
-        <span className="text-xs text-muted-foreground">{`Includes ${overall.mirror.n} mirror matches; the interval uses non-mirror matches only`}</span>
+      {overall.mirror && (
+        <span className="text-xs text-muted-foreground">
+          {includeMirrors
+            ? `Includes ${plural(overall.mirror.n, 'mirror match', 'mirror matches')}; the interval uses non-mirror matches only`
+            : `${plural(overall.mirror.n, 'mirror match', 'mirror matches')} not counted`}
+        </span>
       )}
     </>
   )
@@ -440,7 +442,7 @@ function LiveMatchups(): JSX.Element {
   const missing = matrix.tournaments - matrix.tournamentsWithData
   const noPairingData = missing > 0 || matrix.tournaments === 0
   const allExcluded = !noPairingData && matrix.cells.length === 0
-  const unclassified = matrix.exclusions.unclassified > 0
+  const onlyUnclassified = matrix.exclusions.unclassified === matrix.totalPairings && matrix.totalPairings > 0
   const notice = noPairingData ? (
     <MissingDataNotice
       text={
@@ -451,13 +453,17 @@ function LiveMatchups(): JSX.Element {
     />
   ) : allExcluded ? (
     <p className="text-sm">
-      {unclassified
-        ? `Every pairing was left out: ${matrix.exclusions.unclassified} of ${matrix.totalPairings} have players who are not classified. Open a tournament in `
-        : 'Every pairing was left out by the filters or the outcome. The Valid pairing record tile lists why. Browse '}
-      <Link to="/meta/tournaments" className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
-        Tournaments
-      </Link>
-      {unclassified ? ' to map their archetypes.' : '.'}
+      {onlyUnclassified
+        ? `Every pairing was left out: all ${matrix.totalPairings} have players who are not classified. Open a tournament in `
+        : 'Every pairing was left out (byes, unclassified players, unknown outcomes or the filters). The Valid pairing record tile lists each reason.'}
+      {onlyUnclassified && (
+        <>
+          <Link to="/meta/tournaments" className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
+            Tournaments
+          </Link>
+          {' to map their archetypes.'}
+        </>
+      )}
     </p>
   ) : undefined
 

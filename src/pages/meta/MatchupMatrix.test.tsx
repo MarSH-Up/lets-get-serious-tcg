@@ -210,6 +210,8 @@ describe('MatchupMatrix (mobile)', () => {
     expect(overall.textContent).toContain('67%')
     expect(overall.textContent).toContain('4-1-1 · n = 6')
     expect(overall.textContent).not.toContain('Includes')
+    expect(within(overall).getByText('4-1-1 · n = 6')).toBeTruthy()
+    expect(within(overall).getByText('4 mirror matches not counted')).toBeTruthy()
     const toggle = within(overall).getByRole('switch', { name: 'Include mirrors' })
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     expect(toggle.className).toMatch(/min-h-10/)
@@ -218,7 +220,8 @@ describe('MatchupMatrix (mobile)', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     expect(overall.textContent).toContain('50%')
     expect(overall.textContent).toContain('Includes 4 mirror matches; the interval uses non-mirror matches only')
-    expect(overall.textContent).toContain('4-1-1 + mirror 3-3-2 · n = 10')
+    expect(within(overall).getByText('4-1-1 non-mirror · n = 10')).toBeTruthy()
+    expect(overall.textContent).not.toContain('3-3-2')
     expect(localStorage.getItem(MATRIX_MIRRORS_KEY)).toBe('true')
 
     view.unmount()
@@ -239,6 +242,38 @@ describe('MatchupMatrix (mobile)', () => {
     const zeta = within(list).getByRole('link', { name: 'Zeta Box' }).closest('li') as HTMLElement
     for (const text of ['1-3-1', 'n = 5', '20%']) expect(zeta.textContent).toContain(text)
     expect(within(list).getByText('Mirror · No data')).toBeTruthy()
+  })
+
+  it('an archetype without a mirror cell prints no mirror line, on or off', async () => {
+    await seedMatrix()
+    renderMatrix()
+    await findGrid()
+    fireEvent.click(within(screen.getByRole('group', { name: 'Archetype' })).getByRole('button', { name: 'Gamma Toolbox' }))
+    const overall = tileOf('Overall')
+    expect(within(overall).getByText('1-3-1 · n = 5')).toBeTruthy()
+    expect(within(overall).queryByText(/mirror match/i)).toBeNull()
+    fireEvent.click(within(overall).getByRole('switch', { name: 'Include mirrors' }))
+    expect(within(overall).getByText('1-3-1 · n = 5')).toBeTruthy()
+    expect(within(overall).queryByText(/mirror match/i)).toBeNull()
+  })
+
+  it('one mirror match reads in the singular', async () => {
+    await db.metaSnapshots.put(
+      sampleSnapshot({
+        matchupCells: [
+          { a: 'dragapult-ex', b: 'gardevoir-ex', W: 2, L: 1, T: 0, n: 3 },
+          { a: 'gardevoir-ex', b: 'dragapult-ex', W: 1, L: 2, T: 0, n: 3 },
+          { a: 'dragapult-ex', b: 'dragapult-ex', W: 1, L: 1, T: 0, n: 1 },
+        ],
+      }),
+    )
+    renderMatrix('/meta/matchups?snapshot=snap-1')
+    await findGrid()
+    const overall = tileOf('Overall')
+    expect(within(overall).getByText('1 mirror match not counted')).toBeTruthy()
+    fireEvent.click(within(overall).getByRole('switch', { name: 'Include mirrors' }))
+    expect(within(overall).getByText('2-1-0 non-mirror · n = 4')).toBeTruthy()
+    expect(within(overall).getByText('Includes 1 mirror match; the interval uses non-mirror matches only')).toBeTruthy()
   })
 
   describe('top N chips', () => {
@@ -380,6 +415,17 @@ describe('MatchupMatrix (mobile)', () => {
     expect(notice.textContent).not.toMatch(/download/i)
     expect(notice.textContent).not.toMatch(/no pairing data yet/i)
     expect(within(notice.closest('p') as HTMLElement).getByRole('link').getAttribute('href')).toBe('/meta/tournaments')
+  })
+
+  it('a mix of exclusions points to the breakdown, not to the mapping', async () => {
+    await metaDb.tournaments.bulkPut([T1])
+    await metaDb.standings.bulkPut(tenStandings(T1).map(st => ({ ...st, archetype: null })))
+    await metaDb.pairings.bulkPut([pairing(T1, 1, 1, 6, 'player1Win'), pairing(T1, 1, 5, null, 'bye')])
+    renderMatrix()
+    const notice = await screen.findByText(/every pairing was left out/i)
+    expect(notice.textContent).toContain('Valid pairing record')
+    expect(notice.textContent).not.toMatch(/map/i)
+    expect(within(notice.closest('p') as HTMLElement).queryByRole('link')).toBeNull()
   })
 
   describe('snapshot mode', () => {

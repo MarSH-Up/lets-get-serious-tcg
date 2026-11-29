@@ -75,7 +75,7 @@ export function CellSheet(props: {
   cells: MatchupCell[]
   ctx: Ctx
   /** The page's coverage line (`basedOn(...)`), repeated so a cell carries its denominator. */
-  coverageLine?: string
+  coverageLine: string
 }): JSX.Element {
   const { open, onOpenChange, a, b, cells, ctx, coverageLine } = props
   const cell = findCell(cells, a.id, b.id)
