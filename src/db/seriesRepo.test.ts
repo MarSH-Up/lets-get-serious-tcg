@@ -663,7 +663,7 @@ describe('linking an opponent text to an archetype (Merge opponents)', () => {
 
     const updated = await linkOpponentArchetype('Gardevoir ex', 'gardevoir')
 
-    expect(updated).toBe(4)
+    expect(updated).toBe(3)
     expect((await db.series.get(decided.row.id))?.context.opponentArchetypeId).toBe('gardevoir')
     expect((await db.series.get(draw.row.id))?.context.opponentArchetypeId).toBe('gardevoir')
     expect((await db.series.get(other.row.id))?.context.opponentArchetypeId).toBeUndefined()
@@ -675,6 +675,18 @@ describe('linking an opponent text to an archetype (Merge opponents)', () => {
     expect(keys[draw.row.id]).toBe('gardevoir')
     expect(keys['legacy-1']).toBe('gardevoir')
     expect(keys[other.row.id]).toBe('legacy:Charizard ex')
+  })
+
+  it('counts matches linked, so a series with no games counts and a best of three counts once', async () => {
+    await createSeries(input({ end: 'intentional_draw', resultOverride: 'tie', games: [] }))
+    expect(await linkOpponentArchetype('Gardevoir ex', 'gardevoir')).toBe(1)
+
+    await createSeries(input())
+    await db.matchLogs.put(legacyLog({ id: 'legacy-a', seriesId: 'legacy-1', opponentDeck: 'Charizard ex' }))
+    await db.matchLogs.put(legacyLog({ id: 'legacy-b', seriesId: 'legacy-1', opponentDeck: 'Charizard ex' }))
+    await db.matchLogs.put(legacyLog({ id: 'legacy-c', seriesId: undefined, opponentDeck: 'Charizard ex' }))
+    expect(await linkOpponentArchetype('Gardevoir ex', 'gardevoir')).toBe(1)
+    expect(await linkOpponentArchetype('Charizard ex', 'charizard')).toBe(2)
   })
 
   it('leaves games and rows already linked to another archetype alone', async () => {
