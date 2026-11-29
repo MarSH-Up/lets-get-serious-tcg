@@ -8,9 +8,31 @@ import { metaDb } from '@/meta/db'
 import { ensurePeriodSeed } from '@/meta/periods'
 import { AUTO_SYNC_KEY } from '@/meta/sync/useMetaSync'
 import { NOW, held, playTournament, seedArchetypeMappings, tenStandings } from '@/meta/__fixtures__/metaRows'
+import type { DiscoveryRun } from '@/meta/types'
+import { toast } from 'sonner'
 import { MetaOverview } from './MetaOverview'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
+
+/** When set, queueing a confirmed download rejects (quota, blocked transaction). */
+const failing = vi.hoisted(() => ({ downloads: false }))
+vi.mock('@/meta/sync/useMetaSync', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/meta/sync/useMetaSync')>()
+  return {
+    ...actual,
+    requestDownload: (...args: Parameters<typeof actual.requestDownload>) =>
+      failing.downloads ? Promise.reject(new Error('QuotaExceededError')) : actual.requestDownload(...args),
+  }
+})
+
+/** A discovery run that finished a minute ago, so the overview starts no new one. */
+function finishedRun(overrides: Partial<DiscoveryRun> = {}): DiscoveryRun {
+  return {
+    id: 'run-1', provider: 'limitless-play', startedAt: new Date(NOW.getTime() - 120_000).toISOString(),
+    finishedAt: new Date(NOW.getTime() - 60_000).toISOString(), windowFrom: '2026-10-30', pages: 1, seen: 2, added: 2,
+    reachedWindowStart: true, error: null, oldestByPage: {}, ...overrides,
+  }
+}
 
 let desktop = false
 beforeAll(() => {
@@ -34,6 +56,8 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  vi.mocked(toast.error).mockClear()
+  failing.downloads = false
 })
 
 function Where() {
@@ -127,6 +151,24 @@ describe('Meta overview on a phone', () => {
     expect(localStorage.getItem(AUTO_SYNC_KEY)).toBe('false')
     await screen.findByRole('region', { name: '1 matching tournament not downloaded' })
     expect(screen.queryByRole('region', { name: 'Download the default meta?' })).toBeNull()
+    expect(await nonDiscoveryJobs()).toHaveLength(0)
+  })
+
+  it('a download that cannot be queued says so, from the first-download and the filter prompts', async () => {
+    await metaDb.tournaments.bulkPut([playTournament(0, 3), playTournament(1, 4, { players: 40 })])
+    await metaDb.discoveryRuns.put(finishedRun())
+    failing.downloads = true
+    renderOverview('/meta?min=32')
+    const first = await screen.findByRole('region', { name: 'Download the default meta?' })
+    await waitFor(() => expect(within(first).getByRole('button', { name: 'Start' }).hasAttribute('disabled')).toBe(false))
+    fireEvent.click(within(first).getByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not queue the download'))
+    vi.mocked(toast.error).mockClear()
+
+    const extra = await screen.findByRole('region', { name: '1 matching tournament not downloaded' })
+    await waitFor(() => expect(within(extra).getByRole('button', { name: 'Download' }).hasAttribute('disabled')).toBe(false))
+    fireEvent.click(within(extra).getByRole('button', { name: 'Download' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not queue the download'))
     expect(await nonDiscoveryJobs()).toHaveLength(0)
   })
 

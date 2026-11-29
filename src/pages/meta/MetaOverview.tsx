@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import { BentoGrid, BentoTile, StatTile } from '@/components/bento'
 import { ArchetypeShareList } from '@/components/meta/ArchetypeShareList'
 import { CoveragePanel } from '@/components/meta/CoveragePanel'
@@ -136,7 +137,7 @@ export function MetaOverview(): JSX.Element {
   function startDefault() {
     setAutoConsent(true)
     setConsent({ answered: true, granted: true })
-    requestDownload(defaultSpecs).catch(() => undefined)
+    requestDownload(defaultSpecs).catch(() => toast.error('Could not queue the download'))
   }
   function declineDefault() {
     setAutoConsent(false)
@@ -164,7 +165,7 @@ export function MetaOverview(): JSX.Element {
       title={`${plural(tournamentCount(extraSpecs), 'matching tournament')} not downloaded`}
       description="Your filters reach beyond what is downloaded. Nothing downloads until you confirm."
       onConfirm={() => {
-        requestDownload(extraSpecs).catch(() => undefined)
+        requestDownload(extraSpecs).catch(() => toast.error('Could not queue the download'))
       }}
       onCancel={() => setDismissed(extraKey)}
     />
