@@ -103,7 +103,8 @@ describe('Archetype detail on a phone', () => {
     const rate = headingTile('Win rate (valid pairing record)')
     expect(rate.textContent).toContain('67%')
     expect(rate.textContent).toContain('2-1-0')
-    expect(rate.textContent).toContain('n = 3')
+    expect(rate.textContent).toContain('2-1-0 · n=3')
+    expect(rate.textContent).toContain('Small sample')
     expect(rate.textContent).toContain('Based on 2 of 2 matching tournaments')
     expect(rate.textContent).not.toContain('32-28-0')
 
@@ -153,8 +154,26 @@ describe('Archetype detail on a phone', () => {
     expect(mirror.textContent).not.toContain('n = 4')
 
     fireEvent.click(within(tile).getByRole('switch', { name: 'Include mirrors' }))
-    await waitFor(() => expect(tile.textContent).toContain('Includes 2 mirror matches; the interval uses non-mirror matches only'))
+    await waitFor(() => expect(tile.textContent).toContain('Includes 2 mirror matches'))
+    // The sample is matches: 3 non-mirror + 2 mirror; the mirror cell's own W-L-T never form a record.
+    expect(tile.textContent).toContain('2-1-0 non-mirror · n=5')
+    expect(tile.textContent).not.toContain('3-2-2')
     expect(tile.textContent).not.toContain('67%')
+    expect(localStorage.getItem('lgs.meta.matrix.mirrors')).toBe('true')
+  })
+
+  it('reads the stored mirrors preference', async () => {
+    await seed()
+    await metaDb.pairings.bulkPut([pairing(T1, 4, 4, 5, 'player1Win'), pairing(T2, 1, 1, 2, 'tie')])
+    localStorage.setItem('lgs.meta.matrix.mirrors', 'true')
+    renderDetail('ext-zeta')
+    const tile = await waitFor(() => headingTile('Win rate (valid pairing record)'))
+    await waitFor(() => expect(tile.textContent).toContain('2-1-0 non-mirror · n=5'))
+    const toggle = within(tile).getByRole('switch', { name: 'Include mirrors' })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(toggle)
+    expect(localStorage.getItem('lgs.meta.matrix.mirrors')).toBe('false')
+    await waitFor(() => expect(tile.textContent).toContain('2 mirror matches not counted'))
   })
 
   it('trend tile shows the last four weeks and links to trends', async () => {
@@ -179,11 +198,15 @@ describe('Archetype detail on a phone', () => {
     const tile = await waitFor(() => headingTile('Decklists (3)'))
     const rows = await within(tile).findAllByRole('button', { name: /Fictional Cup/ })
     expect(rows.map(r => r.textContent)).toEqual([
-      expect.stringContaining('Fictional Cup 1 · Nov 26 · 1st · 3-3-0'),
-      expect.stringContaining('Fictional Cup 1 · Nov 26 · 3rd · 5-1-0'),
-      expect.stringContaining('Fictional Cup 2 · Nov 25 · 1st · 3-3-0'),
+      expect.stringContaining('Fictional Cup 1 · Nov 26'),
+      expect.stringContaining('Fictional Cup 1 · Nov 26'),
+      expect.stringContaining('Fictional Cup 2 · Nov 25'),
     ])
-    expect(rows[1].textContent).toContain('Official record')
+    // Placing and the labeled official record sit on their own wrapping line, never on a truncated title.
+    expect(rows[0].textContent).toContain('1st · Official record 3-3-0')
+    expect(rows[1].textContent).toContain('3rd · Official record 5-1-0')
+    expect(rows[2].textContent).toContain('1st · Official record 3-3-0')
+    expect(rows[1].querySelector('.truncate')).toBeNull()
     expect(rows[1].getAttribute('aria-expanded')).toBe('false')
     expect(rows[1].className).toMatch(/min-h-1[01]/)
 
@@ -212,6 +235,25 @@ describe('Archetype detail on a phone', () => {
     expect(within(tile).queryByRole('button', { name: 'Show more' })).toBeNull()
   })
 
+  it('opening another archetype from a matchup resets the decklist list', async () => {
+    await metaDb.tournaments.put(T1)
+    const zeta = Array.from({ length: 25 }, (_, i) => i + 1)
+    const gamma = Array.from({ length: 25 }, (_, i) => i + 26)
+    await metaDb.standings.bulkPut([...zeta.map(n => standing(T1, n, 'ext-zeta')), ...gamma.map(n => standing(T1, n, 'ext-gamma'))])
+    await metaDb.decklists.bulkPut([...zeta, ...gamma].map(n => listOf(T1, `player-${String(n).padStart(2, '0')}`)))
+    await metaDb.pairings.put(pairing(T1, 1, 1, 26, 'player1Win'))
+    renderDetail('ext-zeta')
+    const tile = await waitFor(() => headingTile('Decklists (25)'))
+    fireEvent.click(await within(tile).findByRole('button', { name: 'Show more' }))
+    expect(within(tile).getAllByRole('button', { name: /Fictional Cup 1/ })).toHaveLength(25)
+
+    fireEvent.click(within(headingTile('Matchups')).getByRole('link', { name: 'Gamma Toolbox' }))
+    const next = await waitFor(() => headingTile('Decklists (25)'))
+    await waitFor(() => expect(within(headingTile('Gamma Toolbox')).getByText('Meta share')).toBeTruthy())
+    expect(within(next).getAllByRole('button', { name: /Fictional Cup 1/ })).toHaveLength(20)
+    expect(within(next).getByRole('button', { name: 'Show more' })).toBeTruthy()
+  })
+
   it('tournaments without decklists counted with a link, nothing enqueued', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     const noLists = { ...held(playTournament(1, 4)), hasDecklists: true }
@@ -226,6 +268,35 @@ describe('Archetype detail on a phone', () => {
     expect(within(tile).getByRole('link', { name: 'Open tournaments' }).getAttribute('href')).toBe('/meta/tournaments')
     expect(await metaDb.syncJobs.count()).toBe(jobsBefore)
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('a tournament lacking lists where the archetype has no entry is not counted', async () => {
+    const other = { ...held(playTournament(1, 4)), hasDecklists: true }
+    await metaDb.tournaments.bulkPut([T1, other])
+    await metaDb.standings.bulkPut([
+      ...tenStandings(T1),
+      ...Array.from({ length: 10 }, (_, i) => standing(other, i + 1, 'ext-gamma')),
+    ])
+    await metaDb.decklists.put(listOf(T1, 'player-01'))
+    renderDetail('ext-zeta')
+    const tile = await waitFor(() => headingTile('Decklists (1)'))
+    expect(tile.textContent).not.toContain('not downloaded')
+  })
+
+  it('cached lists with no standing are mentioned, not silently dropped', async () => {
+    await seed()
+    await metaDb.decklists.bulkPut([listOf(T1, 'player-77'), listOf(T2, 'player-78')])
+    renderDetail('ext-zeta')
+    const tile = await waitFor(() => headingTile('Decklists (3)'))
+    expect(await within(tile).findByText('2 cached lists have no standing and are not shown')).toBeTruthy()
+  })
+
+  it('one cached list without a standing reads in the singular', async () => {
+    await seed()
+    await metaDb.decklists.put(listOf(T1, 'player-77'))
+    renderDetail('ext-zeta')
+    const tile = await waitFor(() => headingTile('Decklists (3)'))
+    expect(await within(tile).findByText('1 cached list has no standing and is not shown')).toBeTruthy()
   })
 
   it('a tournament whose source has no decklists is not counted as not downloaded', async () => {

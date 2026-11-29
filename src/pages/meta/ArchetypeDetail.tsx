@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { useArchetypes } from '@/hooks/useArchetypes'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { cn } from '@/lib/utils'
-import { useArchetypeDecklistRows, type ArchetypeListRow } from '@/meta/archetypeDecklists'
+import { useArchetypeDecklists, type ArchetypeListRow } from '@/meta/archetypeDecklists'
 import { useMetaDataset, type MetaDataset } from '@/meta/dataset'
 import { useMetaFilters } from '@/meta/filters'
 import { useMetaTournaments } from '@/meta/hooks'
@@ -21,12 +21,29 @@ import { archetypeHref, matchupsHref, META_PATHS } from '@/meta/paths'
 import { useCompetitivePeriods } from '@/meta/periods'
 import { shareTrend } from '@/meta/trends'
 import type { MetaTournament } from '@/meta/types'
-import { formatPct } from '@/utils/wilson'
+import { formatPct, winRate } from '@/utils/wilson'
 
 const TREND_WEEKS = 4
 const PAGE_SIZE = 20
 const RATE_TITLE = 'Win rate (valid pairing record)'
 const TOURNAMENTS_PATH = '/meta/tournaments'
+const MIRRORS_KEY = 'lgs.meta.matrix.mirrors'
+
+function readMirrors(): boolean {
+  try {
+    return localStorage.getItem(MIRRORS_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function writeMirrors(on: boolean): void {
+  try {
+    localStorage.setItem(MIRRORS_KEY, String(on))
+  } catch {
+    return
+  }
+}
 
 function dayLabel(day: string): string {
   return new Date(`${day.slice(0, 10)}T00:00:00.000Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
@@ -108,14 +125,20 @@ function RateBody(props: { data: MetaDataset; archetypeId: string; includeMirror
   const { matrix } = data
   const overall = archetypeOverall(matrix.cells, archetypeId, includeMirrors)
   const { nonMirror, mirror, interval } = overall
-  const counted = includeMirrors && mirror ? { W: nonMirror.W + mirror.W, L: nonMirror.L + mirror.L, T: nonMirror.T + mirror.T } : nonMirror
-  const n = counted.W + counted.L + counted.T
+  // The sample is matches: the non-mirror matches plus, when mirrors are on, the mirror cell's match count.
+  // The mirror cell's own W-L-T are player observations (two per match) and never form a record or a sample.
+  const mirrorCounted = includeMirrors && mirror !== null
+  const n = nonMirror.n + (mirrorCounted ? mirror.n : 0)
+  const hasRate = overall.rate !== null
   return (
     <>
       <span className="font-mono text-[26px] leading-none font-semibold tracking-tight tabular-nums">{rateText(overall.rate)}</span>
-      {overall.rate !== null && (
-        <span className="mt-1.5 text-xs text-muted-foreground tabular-nums">{`${recordText({ wins: counted.W, losses: counted.L, ties: counted.T })} · n = ${n}`}</span>
+      {hasRate && (
+        <span className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+          {`${recordText({ wins: nonMirror.W, losses: nonMirror.L, ties: nonMirror.T })}${mirrorCounted ? ' non-mirror' : ''} · n=${n}`}
+        </span>
       )}
+      {hasRate && winRate(nonMirror.W, n).small && <span className="text-xs font-medium text-muted-foreground">Small sample</span>}
       {interval && (
         <span className="text-xs text-muted-foreground tabular-nums">
           {`95% Wilson interval ${formatPct(interval.low)} to ${formatPct(interval.high)}, descriptive, assumes independent matches`}
@@ -240,20 +263,22 @@ function TrendBody({ data, archetypeId, hasEntries }: { data: MetaDataset; arche
 
 function DecklistRow({ row, open, onToggle }: { row: ArchetypeListRow; open: boolean; onToggle: () => void }): JSX.Element {
   const { tournament, standing, decklist } = row
-  const title = [tournament.name, dayLabel(tournament.date), placingText(standing.placing), recordText(standing.record)].join(' · ')
+  const title = `${tournament.name} · ${dayLabel(tournament.date)}`
   return (
     <li className="grid rounded-xl border border-border bg-card">
       <button type="button" aria-expanded={open} onClick={onToggle} className="grid min-h-10 min-w-0 px-3 py-2 text-left text-sm">
-        <span className="truncate font-medium tabular-nums">{title}</span>
-        <span className="truncate text-xs text-muted-foreground">{`${standing.displayName} · Official record`}</span>
+        <span className="font-medium break-words">{title}</span>
+        <span className="text-xs break-words text-muted-foreground tabular-nums">
+          {`${placingText(standing.placing)} · Official record ${recordText(standing.record)} · ${standing.displayName}`}
+        </span>
       </button>
       {open && <DecklistCards d={decklist} />}
     </li>
   )
 }
 
-function DecklistsBody(props: { rows: ArchetypeListRow[]; notDownloaded: number }): JSX.Element {
-  const { rows, notDownloaded } = props
+function DecklistsBody(props: { rows: ArchetypeListRow[]; notDownloaded: number; withoutStanding: number }): JSX.Element {
+  const { rows, notDownloaded, withoutStanding } = props
   const [open, setOpen] = useState<string | null>(null)
   const [shown, setShown] = useState(PAGE_SIZE)
   return (
@@ -271,6 +296,11 @@ function DecklistsBody(props: { rows: ArchetypeListRow[]; notDownloaded: number 
         <Button variant="outline" className="mt-2 min-h-10 self-start" onClick={() => setShown(n => n + PAGE_SIZE)}>
           Show more
         </Button>
+      )}
+      {withoutStanding > 0 && (
+        <span className="mt-3 text-sm text-muted-foreground">
+          {withoutStanding === 1 ? '1 cached list has no standing and is not shown' : `${withoutStanding} cached lists have no standing and are not shown`}
+        </span>
       )}
       {notDownloaded > 0 && (
         <div className="mt-3 grid gap-2">
@@ -307,15 +337,16 @@ export function ArchetypeDetail(): JSX.Element {
   const tournaments = useMetaTournaments()
   const { periods } = useCompetitivePeriods()
   const { getArchetype, loading: catalogLoading } = useArchetypes()
-  const rows = useArchetypeDecklistRows(id, data)
-  const [includeMirrors, setIncludeMirrors] = useState(false)
+  const decklistData = useArchetypeDecklists(id, data)
+  const [includeMirrors, setIncludeMirrors] = useState(readMirrors)
   const [filtersOpen, setFiltersOpen] = useState(false)
 
   const organizers = useMemo(() => organizerOptions(tournaments ?? []), [tournaments])
   const countries = useMemo(() => [...new Set((tournaments ?? []).flatMap(t => (t.country ? [t.country] : [])))].sort(), [tournaments])
 
-  if (!data || !rows || catalogLoading) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>
+  if (!data || !decklistData || catalogLoading) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>
 
+  const { rows, withoutStanding } = decklistData
   const { meta, matrix } = data
   const catalog = getArchetype(id)
   const shareRow = meta.share.rows.find(r => r.archetypeId === id)
@@ -346,7 +377,8 @@ export function ArchetypeDetail(): JSX.Element {
   const coverage = `${basedOn(meta.share.tournamentsWithData, total)}${pending > 0 ? ` · ${pending} pending` : ''}`
   const provisional = meta.share.provisional || meta.result.awaitingDetails.length > 0
   const summary = filterSummary(filters, meta.window)
-  const notDownloaded = meta.deduped.filter(t => !t.granularity.includes('decklists') && t.hasDecklists !== false).length
+  const appearsIn = new Set(data.standings.filter(s => s.archetype && data.resolve(s.archetype.provider, s.archetype.externalId) === id).map(s => s.tournamentId))
+  const notDownloaded = meta.deduped.filter(t => appearsIn.has(t.id) && !t.granularity.includes('decklists') && t.hasDecklists !== false).length
   const cut = shareRow?.topCut
   const record = shareRow && shareRow.officialRecordEntries > 0 ? shareRow : null
 
@@ -380,7 +412,10 @@ export function ArchetypeDetail(): JSX.Element {
   )
   const rate = (
     <BentoTile size="2x1" title={RATE_TITLE}>
-      <RateBody data={data} archetypeId={id} includeMirrors={includeMirrors} onToggle={() => setIncludeMirrors(v => !v)} />
+      <RateBody data={data} archetypeId={id} includeMirrors={includeMirrors} onToggle={() => {
+        writeMirrors(!includeMirrors)
+        setIncludeMirrors(!includeMirrors)
+      }} />
     </BentoTile>
   )
   const matchups = (
@@ -395,7 +430,7 @@ export function ArchetypeDetail(): JSX.Element {
   )
   const decklists = (
     <BentoTile size="2x2" title={`Decklists (${rows.length})`}>
-      <DecklistsBody rows={rows} notDownloaded={notDownloaded} />
+      <DecklistsBody key={id} rows={rows} notDownloaded={notDownloaded} withoutStanding={withoutStanding} />
     </BentoTile>
   )
   const sheet = (

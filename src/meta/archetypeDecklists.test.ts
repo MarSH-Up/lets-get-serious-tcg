@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { held, playTournament, standing } from './__fixtures__/metaRows'
-import { archetypeDecklists } from './archetypeDecklists'
+import { archetypeDecklists, decklistsWithoutStanding } from './archetypeDecklists'
 import type { ArchetypeResolver, MetaDecklist, MetaStanding, MetaTournament } from './types'
 
 const byExternal =
@@ -74,5 +74,15 @@ describe('archetypeDecklists', () => {
 
   it('no selection gives no rows', () => {
     expect(archetypeDecklists('zeta', [], [], [], RESOLVE)).toEqual([])
+  })
+})
+
+describe('decklistsWithoutStanding', () => {
+  it('counts lists of the selection whose player has no standing', () => {
+    const standings = [standing(NEWER, 1, 'ext-zeta')]
+    const decklists = [list(NEWER, 1), list(NEWER, 2), list(OLDER, 1)]
+    expect(decklistsWithoutStanding([NEWER], standings, decklists)).toBe(1)
+    expect(decklistsWithoutStanding([NEWER, OLDER], standings, decklists)).toBe(2)
+    expect(decklistsWithoutStanding([], standings, decklists)).toBe(0)
   })
 })

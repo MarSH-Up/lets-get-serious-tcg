@@ -70,11 +70,30 @@ function useCachedDecklists(key: string | undefined): MetaDecklist[] | undefined
   }, [key])
 }
 
+/** Cached lists of the given tournaments whose player has no standing row: they cannot be attributed to an archetype. */
+export function decklistsWithoutStanding(tournaments: MetaTournament[], standings: MetaStanding[], decklists: MetaDecklist[]): number {
+  const selected = new Set(tournaments.map(t => t.id))
+  const known = new Set(standings.map(s => playerKey(s.tournamentId, s.player)))
+  return decklists.filter(d => selected.has(d.tournamentId) && !known.has(playerKey(d.tournamentId, d.player))).length
+}
+
+/** The rows of `archetypeId` and the count of cached lists without a standing; undefined while loading. Never downloads. */
+export function useArchetypeDecklists(
+  archetypeId: string,
+  dataset: MetaDataset | undefined,
+): { rows: ArchetypeListRow[]; withoutStanding: number } | undefined {
+  const decklists = useCachedDecklists(dataset?.meta.deduped.map(t => t.id).join('\n'))
+  return useMemo(() => {
+    if (!dataset || !decklists) return undefined
+    const { deduped } = dataset.meta
+    return {
+      rows: archetypeDecklists(archetypeId, deduped, dataset.standings, decklists, dataset.resolve),
+      withoutStanding: decklistsWithoutStanding(deduped, dataset.standings, decklists),
+    }
+  }, [archetypeId, dataset, decklists])
+}
+
 /** Live decklists of `archetypeId` for the dataset's tournaments; undefined while loading. Never downloads. */
 export function useArchetypeDecklistRows(archetypeId: string, dataset: MetaDataset | undefined): ArchetypeListRow[] | undefined {
-  const decklists = useCachedDecklists(dataset?.meta.deduped.map(t => t.id).join('\n'))
-  return useMemo(
-    () => (dataset && decklists ? archetypeDecklists(archetypeId, dataset.meta.deduped, dataset.standings, decklists, dataset.resolve) : undefined),
-    [archetypeId, dataset, decklists],
-  )
+  return useArchetypeDecklists(archetypeId, dataset)?.rows
 }
