@@ -1,0 +1,122 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, cleanup, within } from '@testing-library/react'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
+import { MobileNav } from './MobileNav'
+import type { CloudSyncState } from '../hooks/useCloudSync'
+
+let cloud: CloudSyncState = { enabled: false, signedIn: false, phase: 'initial', label: 'Starting up' }
+vi.mock('../hooks/useCloudSync', () => ({ useCloudSync: () => cloud }))
+
+afterEach(cleanup)
+beforeEach(() => {
+  cloud = { enabled: false, signedIn: false, phase: 'initial', label: 'Starting up' }
+})
+
+function Where() {
+  return <div data-testid="where">{useLocation().pathname}</div>
+}
+
+function renderNav(path = '/') {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes><Route path="*" element={<Where />} /></Routes>
+      <MobileNav />
+    </MemoryRouter>,
+  )
+}
+
+const MORE_DESTINATIONS: Array<[string, string]> = [
+  ['Decks', '/decks'],
+  ['Sessions', '/sessions'],
+  ['Export & backup', '/export'],
+  ['Import game log', '/import-log'],
+  ['Settings', '/settings'],
+]
+
+describe('Mobile navigation (N1, N2, N3)', () => {
+  it('shows the most used destinations as a persistent bar', () => {
+    renderNav()
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    for (const [name, href] of [['Home', '/'], ['Log', '/quick-log'], ['History', '/history'], ['Stats', '/stats']]) {
+      expect(within(nav).getByRole('link', { name }).getAttribute('href')).toBe(href)
+    }
+    expect(within(nav).getByRole('button', { name: 'More' })).toBeTruthy()
+  })
+
+  it('makes every bar target at least 40 px tall and respects the iOS safe area', () => {
+    renderNav()
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    expect(nav.className).toContain('pb-[env(safe-area-inset-bottom)]')
+    for (const el of [...within(nav).getAllByRole('link'), within(nav).getByRole('button', { name: 'More' })]) {
+      expect(el.className).toContain('min-h-12')
+    }
+  })
+
+  it('marks the current screen', () => {
+    renderNav('/stats')
+    expect(screen.getByRole('link', { name: 'Stats' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('link', { name: 'Home' }).getAttribute('aria-current')).toBeNull()
+  })
+
+  it('keeps the rest of the screens one tap behind More', () => {
+    renderNav()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    const sheet = screen.getByRole('dialog', { name: 'More' })
+    for (const [name, href] of MORE_DESTINATIONS) {
+      const link = within(sheet).getByRole('link', { name })
+      expect(link.getAttribute('href')).toBe(href)
+      expect(link.className).toContain('min-h-12')
+    }
+  })
+
+  it('navigates and closes the sheet when a destination is chosen', () => {
+    renderNav()
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'More' })).getByRole('link', { name: 'Sessions' }))
+    expect(screen.getByTestId('where').textContent).toBe('/sessions')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('closes the sheet from its close control', () => {
+    renderNav()
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close menu' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('highlights More when the current screen lives in it', () => {
+    renderNav('/sessions')
+    expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-current')).toBe('page')
+  })
+})
+
+describe('Mobile sync status (N4)', () => {
+  it('is hidden when cloud is not enabled', () => {
+    renderNav()
+    expect(screen.queryByRole('button', { name: /sync status/i })).toBeNull()
+  })
+
+  it('shows the same label as desktop when signed in, and opens Settings', () => {
+    cloud = { enabled: true, signedIn: true, email: 'a@b.c', phase: 'in-sync', label: 'Up to date' }
+    renderNav()
+    const status = screen.getByRole('button', { name: /sync status/i })
+    expect(status.textContent).toContain('Up to date')
+    expect(status.className).toContain('min-h-10')
+    fireEvent.click(status)
+    expect(screen.getByTestId('where').textContent).toBe('/settings')
+  })
+
+  it('says This device only when not signed in', () => {
+    cloud = { enabled: true, signedIn: false, phase: 'initial', label: 'Starting up' }
+    renderNav()
+    expect(screen.getByRole('button', { name: /sync status/i }).textContent).toContain('This device only')
+  })
+
+  it('shows a sync problem as text, not only a colour', () => {
+    cloud = { enabled: true, signedIn: true, phase: 'error', label: 'Sync problem' }
+    renderNav()
+    expect(screen.getByRole('button', { name: /sync status/i }).textContent).toContain('Sync problem')
+  })
+})

@@ -15,6 +15,7 @@ import SessionList from '@/pages/SessionList'
 import Stats from '@/pages/Stats'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { DesktopLayout } from '@/components/DesktopLayout'
+import { MobileNav } from '@/components/MobileNav'
 
 function AppContent() {
   const isDesktop = useIsDesktop()
@@ -46,6 +47,7 @@ function AppContent() {
   return (
     <div className="max-w-[430px] mx-auto min-h-svh bg-background shadow-xl relative">
       {routes}
+      <MobileNav />
     </div>
   )
 }
