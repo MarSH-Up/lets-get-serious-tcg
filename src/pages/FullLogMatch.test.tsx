@@ -7,7 +7,7 @@ import FullLogMatch from './FullLogMatch'
 import { db } from '../db/database'
 import { createSeries, type NewGame } from '../db/seriesRepo'
 import { groupIntoSeries } from '../utils/series'
-import type { Archetype, Deck, DeckVersion, MatchLog, Session } from '../types'
+import type { Archetype, Deck, DeckVersion, MatchLog, PlanFormat, Session, TestingPlan } from '../types'
 
 const { navigate, toast, active } = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -99,7 +99,17 @@ function newGame(overrides: Partial<NewGame> = {}): NewGame {
   }
 }
 
-async function seedSeries(games: NewGame[], scope: 'game' | 'series' = 'game') {
+function plan(id: string, format: PlanFormat = 'bo3'): TestingPlan {
+  return {
+    id, name: `Plan ${id}`, deckId: 'd1', deckVersionId: 'v1', deckName: 'Dragapult Dusknoir', versionLabel: 'v1.0.0',
+    hypothesis: 'Beats Gardevoir', format,
+    targets: [{ archetypeId: 'gardevoir', archetypeName: 'Gardevoir ex', targetMatches: 5 }],
+    skillObjectives: [], origin: { kind: 'manual' }, revisions: [], status: 'active',
+    createdAt: '2026-08-01T00:00:00.000Z', updatedAt: '2026-08-01T00:00:00.000Z',
+  }
+}
+
+async function seedSeries(games: NewGame[], scope: 'game' | 'series' = 'game', testingPlanId?: string) {
   return createSeries({
     session: SESSION,
     deck: DECK,
@@ -109,6 +119,7 @@ async function seedSeries(games: NewGame[], scope: 'game' | 'series' = 'game') {
     end: 'decided',
     assessmentScope: scope,
     games,
+    testingPlanId,
   })
 }
 
@@ -172,7 +183,7 @@ beforeEach(async () => {
   toast.error.mockClear()
   active.current = { activeSession: null, activeDeck: null, activeVersion: null }
   await db.open()
-  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear()])
+  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear(), db.testingPlans.clear()])
   await db.sessions.add(SESSION)
 })
 
@@ -408,6 +419,28 @@ describe('Editing a game of a series', () => {
   })
 })
 
+describe('Plan membership while editing', () => {
+  it('FullLog edit keeps plan membership', async () => {
+    await db.testingPlans.add(plan('p1'))
+    const { row, games } = await seedSeries([newGame(), newGame()], 'game', 'p1')
+    renderEditScreen(games[0].id)
+    await waitForLoaded()
+    // Editing one game never offers to change the plan.
+    expect(screen.queryByRole('radiogroup', { name: 'Testing plan' })).toBeNull()
+
+    fireEvent.change(screen.getByPlaceholderText('Any additional notes'), { target: { value: 'misplayed turn 2' } })
+    typeOpponent('Chariz')
+    fireEvent.click(await screen.findByText('Charizard ex'))
+    fireEvent.click(screen.getByText('Update match'))
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/history'))
+    const stored = await db.series.get(row.id)
+    expect(stored?.testingPlanId).toBe('p1')
+    expect(stored?.addedToPlanAt).toBe(row.addedToPlanAt)
+    expect(stored?.context.opponentArchetypeId).toBe('charizard')
+  })
+})
+
 describe('Logging a new match', () => {
   beforeEach(() => {
     active.current = { activeSession: SESSION, activeDeck: DECK, activeVersion: VERSION }
@@ -488,6 +521,38 @@ describe('Logging a new match', () => {
     expect(row.end).toBe('concession')
     expect(row.resultOverride).toBe('win')
     expect(await db.matchLogs.count()).toBe(1)
+  })
+
+  it('logs into the plan chosen in the picker', async () => {
+    await db.testingPlans.add(plan('p1'))
+    renderNewLog()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Plan p1' }))
+    typeOpponent('Gardevoir ex')
+    playGame(1, 'WIN')
+    playGame(2, 'WIN')
+    chooseSetupAndBrick()
+
+    fireEvent.click(screen.getByText('Save match'))
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/'))
+    const [row] = await db.series.toArray()
+    expect(row.testingPlanId).toBe('p1')
+  })
+
+  it('explicit No plan overrides the session default', async () => {
+    await db.testingPlans.add(plan('p1'))
+    active.current = { activeSession: { ...SESSION, testingPlanId: 'p1' }, activeDeck: DECK, activeVersion: VERSION }
+    renderNewLog()
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Plan p1' }).getAttribute('aria-checked')).toBe('true'))
+    fireEvent.click(screen.getByRole('radio', { name: 'No plan' }))
+    typeOpponent('Gardevoir ex')
+    fireEvent.click(screen.getByRole('radio', { name: 'Intentional draw' }))
+
+    fireEvent.click(screen.getByText('Save match'))
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/'))
+    const [row] = await db.series.toArray()
+    expect(row.testingPlanId).toBeUndefined()
   })
 
   it('surfaces repository validation errors', async () => {

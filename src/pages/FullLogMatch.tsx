@@ -18,6 +18,8 @@ import { endTakesOverride, gamesDecideMatch, resolveSeriesResult } from '@/utils
 import { CardMultiPicker } from '@/components/CardMultiPicker'
 import { OpponentDeckField } from '@/components/OpponentDeckField'
 import { SeriesEndField, type ChosenEnd } from '@/components/SeriesEndField'
+import { PlanPicker } from '@/components/testing/PlanPicker'
+import { resolvePlanChoice, type PlanChoice } from '@/components/testing/planChoice'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import {
   OPPONENT_CONFIDENCE, SETUP_QUALITY, BRICK_LEVELS, PRIMARY_CAUSES,
@@ -269,6 +271,8 @@ export default function FullLogMatch() {
   const [seriesRow, setSeriesRow] = useState<SeriesRow | null>(null)
   const [seriesGames, setSeriesGames] = useState<MatchLog[]>([])
   const [confirmDelete, setConfirmDelete] = useState(false)
+  // New logs only: editing a game never changes plan membership.
+  const [planChoice, setPlanChoice] = useState<PlanChoice>(undefined)
   const [opponentDeck, setOpponentDeck] = useState('')
   const [opponentArchetypeId, setOpponentArchetypeId] = useState<string | undefined>(undefined)
   const [opponentConfidence, setOpponentConfidence] = useState<OpponentConfidence>('certain')
@@ -525,6 +529,7 @@ export default function FullLogMatch() {
         resultOverride: endTakesOverride(end) ? override ?? undefined : undefined,
         // The full log asks setup and brick once for the whole BO3 too.
         assessmentScope: isBO3 ? 'series' : 'game',
+        testingPlanId: await resolvePlanChoice(planChoice, activeSession, bestOf),
         games: newGames,
       })
     } catch (e) {
@@ -539,6 +544,9 @@ export default function FullLogMatch() {
 
   // Derive series result tag for the header
   const seriesTag = isBO3 ? matchResult : null
+  const planPicker = !isEditing && activeSession
+    ? <PlanPicker session={activeSession} bestOf={bestOf} value={planChoice} onChange={setPlanChoice} />
+    : null
 
   if (isDesktop) {
     return (
@@ -575,6 +583,8 @@ export default function FullLogMatch() {
 
           {/* LEFT column */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+
+            {planPicker}
 
             {/* Card 1: Series / Opponent */}
             <div style={{ background: '#FFFFFF', borderRadius: 18, boxShadow: '0 1px 2px rgba(20,18,14,0.04), 0 0 0 1px rgba(20,18,14,0.04)', padding: 20 }}>
@@ -977,6 +987,8 @@ export default function FullLogMatch() {
       </div>
 
       <main className="flex-1 overflow-auto px-4 py-4 flex flex-col gap-5">
+
+        {planPicker}
 
         {/* Opponent */}
         <div className="bg-card rounded-2xl p-4 flex flex-col gap-3" style={{ boxShadow: '0 1px 2px rgba(20,18,14,0.04), 0 0 0 1px rgba(20,18,14,0.04)' }}>
