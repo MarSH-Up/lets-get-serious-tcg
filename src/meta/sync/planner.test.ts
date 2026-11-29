@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DatasetGranularity, ProviderId } from '../../providers/types'
 import type { MetaTournament, SyncEndpoint, SyncJob } from '../types'
 import { etaMs, type BudgetStatus } from './budget'
 import { jobId, type JobSpec } from './jobs'
 import { downloadEstimate, planAutomatic, planRefresh, planRevalidation, planSelection } from './planner'
+
+// A mutable scope so one test can lower AUTO_SCOPE.minPlayers below the recent64 threshold.
+const scope = vi.hoisted(() => ({ days: 30, minPlayers: 64 }))
+vi.mock('../limits', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  AUTO_SCOPE: scope,
+}))
 
 const NOW = new Date('2026-11-29T12:00:00.000Z')
 const HOUR = 3_600_000
@@ -43,14 +50,19 @@ function tournament(
   }
 }
 
-function doneJob(t: MetaTournament, endpoint: SyncEndpoint, fetchedAgoMs: number): SyncJob {
+function doneJob(
+  t: MetaTournament,
+  endpoint: SyncEndpoint,
+  fetchedAgoMs: number,
+  status: SyncJob['status'] = 'done',
+): SyncJob {
   const spec = { provider: t.provider, endpoint, tournamentId: t.id, page: null }
   return {
     ...spec,
     id: jobId(spec),
     windowFrom: null,
     runId: null,
-    status: 'done',
+    status,
     priority: 0,
     reason: 'manual',
     attempts: 0,
@@ -74,6 +86,10 @@ function summary(specs: JobSpec[]): Record<string, string[]> {
 }
 
 describe('progressive download planner', () => {
+  afterEach(() => {
+    scope.minPlayers = 64
+  })
+
   it('bands', () => {
     const ts = [
       tournament('a', 3 * DAY, 130),
@@ -138,7 +154,34 @@ describe('progressive download planner', () => {
       doneJob(fresh, 'standings', 10 * 60_000),
     ]
     expect(summary(planRevalidation([live, completed, fresh], jobs, NOW))).toEqual({
+      'limitless-play:live': ['standings:revalidate'],
+    })
+  })
+
+  it('planRevalidation only re-plans endpoints whose own job is done and stale', () => {
+    const live = tournament('live', 2 * HOUR, 200)
+    const failed = doneJob(live, 'pairings', 2 * HOUR, 'failed')
+    const cancelled = doneJob(live, 'pairings', 2 * HOUR, 'cancelled')
+    const staleStandings = doneJob(live, 'standings', 2 * HOUR)
+    expect(summary(planRevalidation([live], [staleStandings, failed], NOW))).toEqual({
+      'limitless-play:live': ['standings:revalidate'],
+    })
+    expect(summary(planRevalidation([live], [staleStandings, cancelled], NOW))).toEqual({
+      'limitless-play:live': ['standings:revalidate'],
+    })
+    expect(planRevalidation([live], [doneJob(live, 'standings', 2 * HOUR, 'failed')], NOW)).toEqual([])
+    expect(summary(planRevalidation([live], [staleStandings, doneJob(live, 'pairings', 2 * HOUR)], NOW))).toEqual({
       'limitless-play:live': ['standings:revalidate', 'pairings:revalidate'],
+    })
+  })
+
+  it('recent64 requires 64 players even when the automatic scope is wider', () => {
+    scope.minPlayers = 32
+    const ts = [tournament('small', 3 * DAY, 40), tournament('mid', 3 * DAY, 64), tournament('top', 3 * DAY, 128)]
+    expect(summary(planAutomatic(ts, new Set(), NOW))).toEqual({
+      'limitless-play:small': ['standings:window', 'details:window', 'pairings:window'],
+      'limitless-play:mid': ['standings:recent64', 'details:recent64', 'pairings:recent64'],
+      'limitless-play:top': ['standings:recent128', 'details:recent128', 'pairings:recent128'],
     })
   })
 
