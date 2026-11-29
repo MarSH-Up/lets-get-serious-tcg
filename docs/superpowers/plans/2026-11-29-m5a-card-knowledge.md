@@ -469,7 +469,7 @@ const index = createCardIndex(parseCardKnowledgeText(await readFile(path.join(pr
 
 **Guarantees M6 can rely on**
 - Lookups never guess: no fuzzy matching; `collision`, `unknown_set`, `unknown_card` and `ambiguous` are explicit, and every unresolved or incomplete line appears in `CoverageReport.limitations`.
-- `legality.standard` is `'unknown'` whenever `regulationMark` is missing; `'not_legal'` only when the source says so for a marked card.
+- `legality.standard` is `'unknown'` whenever `regulationMark` is missing; `'not_legal'` only when the source says so for a marked card. Exception (ruling 2026-11-29): basic Energy (TCGdex `energyType` 'Normal') is always `legal` in Standard and Expanded with no mark or legality gap, whatever the source flags say, because basic Energy is always legal by game rule.
 - `rulesText` is the printed effect of Trainer and Energy cards; rule-box text is absent for every card (artifact limitation `field_not_in_source`). Prize rules must not be read from `rulesText`.
 - `describeLimitation` output is safe to show and to place in prompts (no usernames, no URLs).
 - Scope: TCGdex series `sv` and `me` (except `mfb`); cards outside it return `unknown_set` / `unknown_card`.
