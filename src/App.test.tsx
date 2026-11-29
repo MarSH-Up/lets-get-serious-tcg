@@ -25,14 +25,20 @@ describe('App shell navigation', () => {
     expect(screen.getByRole('navigation', { name: 'Main' })).toBeTruthy()
   })
 
-  it('keeps the bar in the flow after the content, so it never covers it', () => {
+  it('fixes the bar to the 430 px column and reserves its height in the flow', () => {
     setViewport(false)
     const { container } = render(<App />)
     const shell = container.firstElementChild as HTMLElement
-    const nav = screen.getByRole('navigation', { name: 'Main' })
-    expect(nav.parentElement?.parentElement).toBe(shell)
-    expect(nav.parentElement?.className).toContain('sticky')
-    expect(nav.parentElement?.className).toContain('bottom-0')
+    const fixed = shell.querySelector('[data-nav-fixed]') as HTMLElement
+    const spacer = shell.querySelector('[data-nav-spacer]') as HTMLElement
+    expect(fixed.className).toContain('fixed')
+    expect(fixed.className).toContain('bottom-0')
+    expect(fixed.className).toContain('max-w-[430px]')
+    expect(fixed.className).not.toContain('sticky')
+    expect(spacer.parentElement).toBe(shell)
+    expect(spacer.getAttribute('aria-hidden')).toBe('true')
+    expect(spacer.className).toContain('invisible')
+    expect(spacer.querySelector('nav')?.className).toContain('pb-[env(safe-area-inset-bottom)]')
   })
 
   it('leaves the desktop layout without the bottom bar', () => {

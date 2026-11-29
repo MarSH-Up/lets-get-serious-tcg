@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useCloudSync } from '../hooks/useCloudSync'
 
@@ -57,66 +57,96 @@ function SyncStatus() {
   )
 }
 
+function BarBody({ pathname, moreOpen, onToggleMore }: { pathname: string; moreOpen: boolean; onToggleMore: () => void }) {
+  const moreActive = MORE.some(item => isActive(pathname, item))
+  return (
+    <nav aria-label="Main" className="bg-background border-t border-border pb-[env(safe-area-inset-bottom)]">
+      <SyncStatus />
+      <div className="grid grid-cols-5">
+        {BAR.map(item => {
+          const active = isActive(pathname, item)
+          return (
+            <Link
+              key={item.to}
+              to={item.to}
+              aria-current={active ? 'page' : undefined}
+              className={`${ITEM} ${active ? 'text-foreground font-semibold' : 'text-muted-foreground'}`}
+            >
+              {item.label}
+            </Link>
+          )
+        })}
+        <button
+          type="button"
+          aria-expanded={moreOpen}
+          aria-current={moreActive ? 'page' : undefined}
+          onClick={onToggleMore}
+          className={`${ITEM} bg-transparent border-0 ${moreActive || moreOpen ? 'text-foreground font-semibold' : 'text-muted-foreground'}`}
+        >
+          More
+        </button>
+      </div>
+    </nav>
+  )
+}
+
+/**
+ * The bar is fixed to the bottom of the 430 px column. An invisible in-flow
+ * copy of it (same content, so it tracks the sync row and safe-area inset)
+ * reserves the same height, so the bar never covers a page's last content.
+ */
 export function MobileNav() {
   const { pathname } = useLocation()
-  // The sheet belongs to the screen it was opened on, so navigating closes it.
-  const [openedOn, setOpenedOn] = useState<string | null>(null)
-  const moreOpen = openedOn === pathname
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [sheetPath, setSheetPath] = useState(pathname)
 
-  const moreActive = MORE.some(item => isActive(pathname, item))
+  // Any navigation closes the sheet, so it can never reappear on its own.
+  if (sheetPath !== pathname) {
+    setSheetPath(pathname)
+    setMoreOpen(false)
+  }
+
+  useEffect(() => {
+    if (!moreOpen) return
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setMoreOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [moreOpen])
 
   return (
-    <div className="sticky bottom-0 z-40">
-      {moreOpen && (
-        <div className="absolute bottom-full inset-x-0">
-          <button
-            type="button"
-            aria-label="Close menu"
-            onClick={() => setOpenedOn(null)}
-            className="fixed inset-0 bg-black/20 border-0 cursor-default -z-10"
-          />
-          <div role="dialog" aria-label="More" className="bg-background border-t border-border rounded-t-2xl shadow-lg px-4 pt-2 pb-2">
-            {MORE.map(item => (
-              <Link
-                key={item.to + item.label}
-                to={item.to}
-                aria-current={isActive(pathname, item) ? 'page' : undefined}
-                className="min-h-12 flex items-center text-[15px] text-foreground no-underline border-b border-border last:border-b-0"
-                style={{ fontWeight: isActive(pathname, item) ? 600 : 500 }}
-              >
-                {item.label}
-              </Link>
-            ))}
+    <>
+      <div data-nav-spacer aria-hidden inert className="invisible">
+        <BarBody pathname={pathname} moreOpen={false} onToggleMore={() => {}} />
+      </div>
+      <div data-nav-fixed className="fixed bottom-0 inset-x-0 mx-auto w-full max-w-[430px] z-40">
+        {moreOpen && (
+          <div className="absolute bottom-full inset-x-0">
+            <button
+              type="button"
+              aria-label="Close menu"
+              onClick={() => setMoreOpen(false)}
+              className="fixed inset-0 bg-black/20 border-0 cursor-default -z-10"
+            />
+            <div role="dialog" aria-modal="true" aria-label="More" className="bg-background border-t border-border rounded-t-2xl shadow-lg px-4 pt-2 pb-2">
+              {MORE.map(item => (
+                <Link
+                  key={item.to + item.label}
+                  to={item.to}
+                  onClick={() => setMoreOpen(false)}
+                  aria-current={isActive(pathname, item) ? 'page' : undefined}
+                  className="min-h-12 flex items-center text-[15px] text-foreground no-underline border-b border-border last:border-b-0"
+                  style={{ fontWeight: isActive(pathname, item) ? 600 : 500 }}
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </div>
           </div>
-        </div>
-      )}
-      <nav aria-label="Main" className="bg-background border-t border-border pb-[env(safe-area-inset-bottom)]">
-        <SyncStatus />
-        <div className="grid grid-cols-5">
-          {BAR.map(item => {
-            const active = isActive(pathname, item)
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                aria-current={active ? 'page' : undefined}
-                className={`${ITEM} ${active ? 'text-foreground font-semibold' : 'text-muted-foreground'}`}
-              >
-                {item.label}
-              </Link>
-            )
-          })}
-          <button
-            type="button"
-            aria-expanded={moreOpen}
-            aria-current={moreActive ? 'page' : undefined}
-            onClick={() => setOpenedOn(moreOpen ? null : pathname)}
-            className={`${ITEM} bg-transparent border-0 ${moreActive || moreOpen ? 'text-foreground font-semibold' : 'text-muted-foreground'}`}
-          >
-            More
-          </button>
-        </div>
-      </nav>
-    </div>
+        )}
+        <BarBody pathname={pathname} moreOpen={moreOpen} onToggleMore={() => setMoreOpen(open => !open)} />
+      </div>
+    </>
   )
 }

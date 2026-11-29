@@ -79,6 +79,30 @@ describe('Mobile navigation (N1, N2, N3)', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('does not reopen the sheet when returning to a screen it was opened on', () => {
+    renderNav('/')
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'More' })).getByRole('link', { name: 'Sessions' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Home' }))
+    expect(screen.getByTestId('where').textContent).toBe('/')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('closes the sheet when the item for the current screen is tapped', () => {
+    renderNav('/sessions')
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'More' })).getByRole('link', { name: 'Sessions' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('closes the sheet with Escape and declares itself modal', () => {
+    renderNav()
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    expect(screen.getByRole('dialog', { name: 'More' }).getAttribute('aria-modal')).toBe('true')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('closes the sheet from its close control', () => {
     renderNav()
     fireEvent.click(screen.getByRole('button', { name: 'More' }))
@@ -89,6 +113,25 @@ describe('Mobile navigation (N1, N2, N3)', () => {
   it('highlights More when the current screen lives in it', () => {
     renderNav('/sessions')
     expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-current')).toBe('page')
+  })
+})
+
+describe('Mobile nav reserved space', () => {
+  it('is fixed, with an in-flow copy that tracks the sync row', () => {
+    cloud = { enabled: true, signedIn: true, phase: 'in-sync', label: 'Up to date' }
+    const { container } = renderNav()
+    const fixed = container.querySelector('[data-nav-fixed]') as HTMLElement
+    const spacer = container.querySelector('[data-nav-spacer]') as HTMLElement
+    expect(fixed.className).toContain('fixed')
+    expect(spacer.textContent).toBe(fixed.textContent)
+    expect(spacer.textContent).toContain('Up to date')
+  })
+
+  it('reserves less when there is no sync row', () => {
+    const { container } = renderNav()
+    const spacer = container.querySelector('[data-nav-spacer]') as HTMLElement
+    expect(spacer.textContent).not.toContain('This device only')
+    expect(spacer.querySelectorAll('button').length).toBe(1)
   })
 })
 
