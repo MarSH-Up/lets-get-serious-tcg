@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Info } from 'lucide-react'
+import { ChartColumn, Download, FileInput, FlaskConical, Info, Layers, List, Plus, Power, Settings as SettingsIcon, Zap } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -18,6 +18,7 @@ import { useDecks } from '@/hooks/useDecks'
 import { db } from '@/db/database'
 import { LGSWordmark } from '@/components/LGSWordmark'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
+import { BentoGrid, BentoTile, StatTile } from '@/components/bento'
 import { opponentGroupKey, resolveOpponentGroup } from '@/utils/opponentMerge'
 import { groupIntoSeries } from '@/utils/series'
 import type { MatchSeries } from '@/utils/series'
@@ -108,70 +109,49 @@ function ResultStrip({ results, size = 20 }: { results: MatchResult[]; size?: nu
   )
 }
 
-// ── Metric number ──────────────────────────────────────────────────────────────
+// ── Icons ──────────────────────────────────────────────────────────────────────
 
-function MetricNum({ value, color = '#1A1814', unit }: { value: number | string; color?: string; unit?: string }) {
-  return (
-    <div className="flex items-baseline gap-0.5">
-      <span style={{
-        fontFamily: T.mono,
-        fontSize: 26, fontWeight: 600, color,
-        fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.025em', lineHeight: 1,
-      }}>
-        {value}
-      </span>
-      {unit && <span style={{ color: '#8C857A', fontSize: 13, fontWeight: 500 }}>{unit}</span>}
-    </div>
-  )
-}
-
-// ── Icon buttons ───────────────────────────────────────────────────────────────
-
-const ZapIcon = () => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
-    <path d="M13 2 3 14h7l-1 8 10-12h-7l1-8Z"/>
-  </svg>
-)
-const ListIcon = () => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-    <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>
-  </svg>
-)
-const LayersIcon = () => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
-    <path d="m12 2 9 4-9 4-9-4 9-4ZM3 14l9 4 9-4M3 10l9 4 9-4"/>
-  </svg>
-)
-const DownloadIcon = () => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
-    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>
-  </svg>
-)
 const ArrowRightIcon = ({ size = 18 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
     <path d="M5 12h14M13 6l6 6-6 6"/>
   </svg>
 )
 
-// ── Action card ────────────────────────────────────────────────────────────────
+// ── Mobile building blocks ─────────────────────────────────────────────────────
 
-function ActionCard({ label, sub, icon, onClick }: { label: string; sub: string; icon: React.ReactNode; onClick: () => void }) {
+function MobileHeader({ onInfo }: { onInfo: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="bg-card border border-border rounded-2xl p-3.5 text-left flex flex-col gap-2 cursor-pointer hover:bg-muted/50 transition-colors"
-      style={{ boxShadow: '0 1px 2px rgba(20,18,14,0.04), 0 0 0 1px rgba(20,18,14,0.04)' }}
-    >
-      <span className="w-[30px] h-[30px] rounded-lg bg-muted inline-flex items-center justify-center text-muted-foreground">
-        {icon}
-      </span>
-      <div>
-        <div className="text-sm font-semibold text-foreground tracking-tight">{label}</div>
-        <div className="text-xs text-muted-foreground mt-0.5">{sub}</div>
-      </div>
-    </button>
+    <div className="flex items-center justify-between">
+      <LGSWordmark />
+      <button
+        type="button"
+        onClick={onInfo}
+        className="w-10 h-10 rounded-full flex items-center justify-center border border-border bg-card text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+        aria-label="About this app"
+      >
+        <Info size={16} />
+      </button>
+    </div>
   )
+}
+
+/** Body of a primary (ink) action tile: an eyebrow line, the action, an arrow. */
+function CtaBody({ eyebrow, title }: { eyebrow: string; title: string }) {
+  return (
+    <span className="flex flex-1 items-center justify-between gap-3">
+      <span>
+        <span className="block text-xs font-medium opacity-60 mb-1">{eyebrow}</span>
+        <span className="block text-[17px] font-semibold tracking-tight">{title}</span>
+      </span>
+      <span aria-hidden className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center bg-primary-foreground/10">
+        <ArrowRightIcon />
+      </span>
+    </span>
+  )
+}
+
+function ActionSub({ text }: { text: string }) {
+  return <span className="mt-0.5 text-xs text-muted-foreground">{text}</span>
 }
 
 // ── Deck performance ───────────────────────────────────────────────────────────
@@ -462,146 +442,110 @@ export default function Home() {
   // ── Mobile: no active session ──────────────────────────────────────────────
   if (!activeSession) {
     const { deckPerf, matchupPerf, recentStrip } = dashboardPanels(allFinal, decks, archetypes)
-    const tiles: { label: string; value: number | string; color: string }[] = [
-      { label: 'Matches', value: allTotal, color: T.ink },
-      { label: 'Win rate', value: `${allWr}%`, color: T.win },
-      { label: 'Record', value: `${allWins}–${allLosses}–${allTies}`, color: T.ink },
-      { label: 'Sessions', value: sessionCount, color: T.ink },
-    ]
+    const hasMatches = allTotal > 0
     return (
-      <div className="relative min-h-svh flex flex-col items-center justify-center bg-background px-4 py-14 gap-6">
-        <button
-          type="button"
-          onClick={() => setInfoOpen(true)}
-          className="absolute top-2 right-2 w-10 h-10 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
-          aria-label="About this app"
-        >
-          <Info size={18} />
-        </button>
+      <div className="min-h-svh flex flex-col gap-3 bg-background px-4 pt-2.5 pb-6">
+        <MobileHeader onInfo={() => setInfoOpen(true)} />
+        <p className="text-sm text-muted-foreground">No active session. Start one to begin logging.</p>
 
-        <div className="flex flex-col items-center gap-4 text-center">
-          <LGSWordmark />
-          <p className="text-muted-foreground text-sm">No active session. Start one to begin logging.</p>
-        </div>
+        <BentoGrid>
+          <BentoTile size="2x1" tone="ink" to="/create-session" label="Start a session">
+            <CtaBody eyebrow="Ready to track?" title="Start a session" />
+          </BentoTile>
 
-        <button
-          type="button"
-          onClick={() => navigate('/create-session')}
-          className="w-full max-w-sm flex items-center justify-between text-left px-5 py-5 rounded-2xl cursor-pointer transition-colors"
-          style={{ background: '#1A1814', color: '#fff', boxShadow: '0 4px 14px rgba(20,18,14,0.15)' }}
-        >
-          <div>
-            <div className="text-xs font-medium opacity-60 mb-1">Ready to track?</div>
-            <div className="text-base font-semibold tracking-tight">Start a session</div>
-          </div>
-          <div className="w-9 h-9 rounded-full flex items-center justify-center" style={{ background: 'rgba(255,255,255,0.12)' }}>
-            <ArrowRightIcon />
-          </div>
-        </button>
+          {hasMatches ? (
+            <>
+              <StatTile
+                size="2x2"
+                tone="win"
+                label="Win rate"
+                value={`${allWr}%`}
+                sub={`${matchCountText(allTotal)}, all time`}
+                valueClassName="text-lgs-win"
+              />
+              <StatTile label="Matches" value={allTotal} />
+              <StatTile label="Record" value={`${allWins}–${allLosses}–${allTies}`} />
+              <StatTile label="Sessions" value={sessionCount} />
+              <BentoTile size="1x1" to="/stats" icon={<ChartColumn />} title="Stats">
+                <ActionSub text="full breakdown" />
+              </BentoTile>
 
-        <div className="flex flex-col gap-2.5 w-full max-w-sm">
-          <button
-            type="button"
-            onClick={() => navigate('/history')}
-            className="w-full px-4 py-3.5 rounded-xl text-sm font-medium border border-border bg-card text-foreground hover:bg-muted/50 transition-colors"
-          >
-            Match History
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/decks')}
-            className="w-full px-4 py-3.5 rounded-xl text-sm font-medium border border-border bg-card text-foreground hover:bg-muted/50 transition-colors"
-          >
-            Deck Versions
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/export')}
-            className="w-full px-4 py-3.5 rounded-xl text-sm font-medium border border-border bg-card text-foreground hover:bg-muted/50 transition-colors"
-          >
-            Export data
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/stats')}
-            className="w-full px-4 py-3.5 rounded-xl text-sm font-medium border border-border bg-card text-foreground hover:bg-muted/50 transition-colors"
-          >
-            Stats
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/settings')}
-            className="w-full px-4 py-3 text-xs text-muted-foreground hover:text-foreground transition-colors"
-          >
-            Settings
-          </button>
-        </div>
-
-        {allTotal === 0 ? (
-          <section className="w-full max-w-sm rounded-2xl border border-border bg-card px-4 py-6 text-center">
-            <p className="text-sm font-medium text-foreground/70">No matches logged yet</p>
-            <p className="text-xs text-muted-foreground mt-1.5">Start a session and log your first match to see stats here.</p>
-          </section>
-        ) : (
-          <>
-            <div className="w-full max-w-sm grid grid-cols-2 gap-2.5">
-              {tiles.map(({ label, value, color }) => (
-                <div key={label} className="rounded-2xl border border-border bg-card px-4 py-3.5">
-                  <div className="text-xs text-muted-foreground mb-1.5">{label}</div>
-                  <div style={{ fontFamily: T.mono, fontSize: 22, fontWeight: 600, color, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>{value}</div>
-                </div>
-              ))}
-            </div>
-
-            <section className="w-full max-w-sm rounded-2xl border border-border bg-card px-4 py-3">
-              <h2 className="text-sm font-semibold text-foreground mb-1">Deck performance</h2>
-              {deckPerf.map(d => (
-                <div key={d.key} className="flex items-center gap-2.5 py-2 border-t border-border/50 first-of-type:border-t-0">
-                  {d.pokemon && <ArchetypeSprite icons={d.pokemon} name={d.name} size={22} />}
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium text-foreground truncate">{d.name}</div>
-                    <div className="text-xs text-muted-foreground" style={{ fontFamily: T.mono }}>{d.w}–{d.l}{d.t > 0 ? `–${d.t}` : ''} · {d.total} matches</div>
+              <BentoTile size="2x1" title="Deck performance">
+                {deckPerf.map(d => (
+                  <div key={d.key} className="flex items-center gap-2.5 py-2 border-t border-border/50 first-of-type:border-t-0">
+                    {d.pokemon && <ArchetypeSprite icons={d.pokemon} name={d.name} size={22} />}
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-medium text-foreground truncate">{d.name}</div>
+                      <div className="text-xs text-muted-foreground" style={{ fontFamily: T.mono }}>{d.w}–{d.l}{d.t > 0 ? `–${d.t}` : ''} · {d.total} matches</div>
+                    </div>
+                    <span style={{ fontFamily: T.mono, fontSize: 12, fontWeight: 700, color: d.wr >= 60 ? T.win : d.wr >= 45 ? T.ink2 : T.loss }}>{d.wr}%</span>
                   </div>
-                  <span style={{ fontFamily: T.mono, fontSize: 12, fontWeight: 700, color: d.wr >= 60 ? T.win : d.wr >= 45 ? T.ink2 : T.loss }}>{d.wr}%</span>
-                </div>
-              ))}
-            </section>
+                ))}
+              </BentoTile>
 
-            <section className="w-full max-w-sm rounded-2xl border border-border bg-card px-4 py-3">
-              <h2 className="text-sm font-semibold text-foreground mb-1">Top matchups</h2>
-              {matchupPerf.map(o => (
-                <div key={o.key} className="flex items-center gap-2.5 py-2 border-t border-border/50 first-of-type:border-t-0">
-                  <ArchetypeSprite icons={o.icons} name={o.name} size={22} />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium text-foreground truncate">{o.name}</div>
-                    <div className="text-xs text-muted-foreground" style={{ fontFamily: T.mono }}>{o.w}–{o.l}{o.t > 0 ? `–${o.t}` : ''} · {matchCountText(o.total)}</div>
+              <BentoTile size="2x1" title="Top matchups">
+                {matchupPerf.map(o => (
+                  <div key={o.key} className="flex items-center gap-2.5 py-2 border-t border-border/50 first-of-type:border-t-0">
+                    <ArchetypeSprite icons={o.icons} name={o.name} size={22} />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-medium text-foreground truncate">{o.name}</div>
+                      <div className="text-xs text-muted-foreground" style={{ fontFamily: T.mono }}>{o.w}–{o.l}{o.t > 0 ? `–${o.t}` : ''} · {matchCountText(o.total)}</div>
+                    </div>
+                    <span style={{ fontFamily: T.mono, fontSize: 12, fontWeight: 700, color: o.wr >= 60 ? T.win : o.wr >= 45 ? T.ink2 : T.loss }}>{o.wr}%</span>
                   </div>
-                  <span style={{ fontFamily: T.mono, fontSize: 12, fontWeight: 700, color: o.wr >= 60 ? T.win : o.wr >= 45 ? T.ink2 : T.loss }}>{o.wr}%</span>
-                </div>
-              ))}
-              {matchupPerf.length === 0 && <p className="text-xs text-muted-foreground py-2">No opponent data yet</p>}
-            </section>
+                ))}
+                {matchupPerf.length === 0 && <p className="text-xs text-muted-foreground py-2">No opponent data yet</p>}
+              </BentoTile>
 
-            {recentStrip.length > 0 && (
-              <section className="w-full max-w-sm rounded-2xl border border-border bg-card px-4 py-3">
-                <div className="flex items-center justify-between mb-2">
-                  <h2 className="text-sm font-semibold text-foreground">Recent form</h2>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/history')}
-                    className="min-h-10 px-2 -mr-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-                  >
-                    History →
-                  </button>
-                </div>
-                <ResultStrip results={recentStrip} size={22} />
-              </section>
-            )}
-          </>
-        )}
+              {recentStrip.length > 0 && (
+                <BentoTile size="2x1">
+                  <div className="flex items-center justify-between mb-2">
+                    <h2 className="text-sm font-semibold tracking-tight">Recent form</h2>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/history')}
+                      className="min-h-10 px-2 -mr-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+                    >
+                      History →
+                    </button>
+                  </div>
+                  <ResultStrip results={recentStrip} size={22} />
+                </BentoTile>
+              )}
+            </>
+          ) : (
+            <>
+              <BentoTile size="2x1" className="items-center justify-center text-center">
+                <p className="text-sm font-medium text-foreground/70">No matches logged yet</p>
+                <p className="text-xs text-muted-foreground mt-1.5">Start a session and log your first match to see stats here.</p>
+              </BentoTile>
+              <BentoTile size="1x1" to="/stats" icon={<ChartColumn />} title="Stats">
+                <ActionSub text="full breakdown" />
+              </BentoTile>
+            </>
+          )}
+
+          <BentoTile size="1x1" to="/history" icon={<List />} title="Match History">
+            <ActionSub text="every match" />
+          </BentoTile>
+          <BentoTile size="1x1" to="/decks" icon={<Layers />} title="Deck Versions">
+            <ActionSub text="builds & versions" />
+          </BentoTile>
+          <BentoTile size="1x1" to="/testing" icon={<FlaskConical />} title="Testing Lab">
+            <ActionSub text="test deck changes" />
+          </BentoTile>
+          <BentoTile size="1x1" to="/import-log" icon={<FileInput />} title="Import game log">
+            <ActionSub text="from PTCG Live" />
+          </BentoTile>
+          <BentoTile size="1x1" to="/export" icon={<Download />} title="Export data">
+            <ActionSub text="backup & analysis" />
+          </BentoTile>
+          {/* Without figures the Stats tile moves down here, so Settings closes the odd row. */}
+          <BentoTile size={hasMatches ? '1x1' : '2x1'} to="/settings" icon={<SettingsIcon />} title="Settings" />
+        </BentoGrid>
 
         {(notFinishedNote || attentionNote) && (
-          <div className="w-full max-w-sm flex flex-col gap-1">
+          <div className="flex flex-col gap-1">
             {notFinishedNote && <p className="text-xs text-muted-foreground">{notFinishedNote}</p>}
             {attentionNote && <p className="text-xs text-destructive">{attentionNote}</p>}
           </div>
@@ -863,43 +807,27 @@ export default function Home() {
   }
 
   // ── Mobile: active session ─────────────────────────────────────────────────
+  const sessionTypeLabel = activeSession.type.replace(/_/g, ' ')
+  const showSessionForm = last7.length > 0 || sessionNotFinishedNote !== '' || sessionAttentionNote !== ''
   return (
-    <div className="min-h-svh flex flex-col bg-background">
+    <div className="min-h-svh flex flex-col gap-3 bg-background px-4 pt-2.5 pb-6">
+      <MobileHeader onInfo={() => setInfoOpen(true)} />
 
-      {/* Top bar */}
-      <div className="flex items-center justify-between px-4 pt-2.5 pb-2">
-        <LGSWordmark />
-        <button
-          type="button"
-          onClick={() => setInfoOpen(true)}
-          className="w-10 h-10 rounded-full flex items-center justify-center text-xs font-semibold border border-border bg-card text-foreground cursor-pointer"
-          aria-label="About this app"
-        >
-          <Info size={14} className="text-muted-foreground" />
-        </button>
-      </div>
-
-      {/* Session card */}
-      <div
-        className="mx-4 rounded-[18px] p-[18px] bg-card relative overflow-hidden"
-        style={{ boxShadow: '0 1px 2px rgba(20,18,14,0.04), 0 4px 12px rgba(20,18,14,0.05), 0 0 0 1px rgba(20,18,14,0.04)' }}
-      >
-        {/* Live row */}
-        <div className="flex items-center justify-between mb-3.5">
-          <div className="flex items-center gap-2">
-            <span className="relative inline-flex w-2 h-2">
-              <span className="absolute inset-0 rounded-full animate-ping opacity-35" style={{ background: '#2F7D5C' }} />
-              <span className="w-2 h-2 rounded-full" style={{ background: '#2F7D5C' }} />
-            </span>
-            <span className="text-sm font-semibold" style={{ color: '#2F7D5C' }}>
-              Live · {activeSession.location}
-            </span>
+      <BentoGrid>
+        {/* Session */}
+        <BentoTile size="2x1">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <span className="relative inline-flex w-2 h-2">
+                <span className="absolute inset-0 rounded-full animate-ping opacity-35 bg-lgs-win" />
+                <span className="w-2 h-2 rounded-full bg-lgs-win" />
+              </span>
+              <span className="text-sm font-semibold text-lgs-win">
+                Live · {activeSession.location}
+              </span>
+            </div>
+            <span className="text-xs text-muted-foreground">{activeSession.sessionDate}</span>
           </div>
-          <span className="text-xs text-muted-foreground">{activeSession.sessionDate}</span>
-        </div>
-
-        {/* Deck */}
-        <div className="mb-4">
           <div className="text-xs text-muted-foreground">Piloting</div>
           <h2 className="mt-0.5 text-[22px] font-semibold tracking-tight leading-tight text-foreground flex items-center gap-2">
             {activeDeck?.pokemon && activeDeck.pokemon.length > 0 && <ArchetypeSprite icons={activeDeck.pokemon} name={activeDeck.name} size={28} />}
@@ -917,149 +845,109 @@ export default function Home() {
               </span>
             )}
             <span className="text-xs font-medium px-2.5 py-1 rounded-full border border-border bg-secondary text-foreground/70 capitalize">
-              {activeSession.type.replace(/_/g, ' ')}
+              {sessionTypeLabel}
             </span>
           </div>
-        </div>
+        </BentoTile>
 
-        {/* Metrics */}
-        <div className="grid grid-cols-3 gap-3.5 pt-3.5 border-t border-border">
-          <div>
-            <div className="text-xs text-muted-foreground">Win rate</div>
-            <div className="mt-1.5">
-              <MetricNum value={total > 0 ? wr : '—'} color="#2F7D5C" unit={total > 0 ? '%' : undefined} />
-            </div>
-          </div>
-          <div>
-            <div className="text-xs text-muted-foreground">Logged</div>
-            <div className="mt-1.5">
-              <MetricNum value={total} />
-            </div>
-          </div>
-          <div>
-            <div className="text-xs text-muted-foreground">Record</div>
-            <div className="mt-1.5 flex items-baseline gap-1 font-semibold text-lg tracking-tight" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              <span style={{ color: '#2F7D5C' }}>{wins}</span>
-              <span className="text-muted-foreground font-normal text-sm">–</span>
-              <span style={{ color: '#C2553B' }}>{losses}</span>
-              <span className="text-muted-foreground font-normal text-sm">–</span>
-              <span style={{ color: '#C99A4A' }}>{ties}</span>
-            </div>
-          </div>
-        </div>
+        {/* Primary action */}
+        <BentoTile size="2x1" tone="ink" to="/full-log" label="Log next match">
+          <CtaBody eyebrow={`${sessionTypeLabel} · match ${total + 1}`} title="Log next match" />
+        </BentoTile>
+      </BentoGrid>
 
-        {/* Result strip */}
-        {last7.length > 0 && (
-          <div className="mt-4">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-medium text-foreground/70">
-                Last {last7.length} match{last7.length !== 1 ? 'es' : ''}
-              </span>
-              {streakText && <span className="text-xs text-muted-foreground">{streakText}</span>}
-            </div>
-            <ResultStrip results={last7.map(m => m.result)} />
-          </div>
+      {/* This session's figures */}
+      <BentoGrid label="This session">
+        <StatTile
+          size="2x2"
+          tone="win"
+          label="Win rate"
+          value={total > 0 ? `${wr}%` : '—'}
+          sub={`${matchCountText(total)} this session`}
+          valueClassName="text-lgs-win"
+        />
+        <StatTile label="Logged" value={total} />
+        <StatTile
+          label="Record"
+          value={(
+            <>
+              <span className="text-lgs-win">{wins}</span>
+              <span className="text-muted-foreground font-normal">–</span>
+              <span className="text-lgs-loss">{losses}</span>
+              <span className="text-muted-foreground font-normal">–</span>
+              <span className="text-lgs-tie">{ties}</span>
+            </>
+          )}
+        />
+        {showSessionForm && (
+          <BentoTile size="2x1">
+            {last7.length > 0 && (
+              <>
+                <div className="flex items-center justify-between mb-2">
+                  <h2 className="text-sm font-semibold tracking-tight">
+                    Last {last7.length} match{last7.length !== 1 ? 'es' : ''}
+                  </h2>
+                  {streakText && <span className="text-xs text-muted-foreground">{streakText}</span>}
+                </div>
+                <ResultStrip results={last7.map(m => m.result)} />
+              </>
+            )}
+            {sessionNotFinishedNote && (
+              <p className="text-xs text-muted-foreground mt-2">{sessionNotFinishedNote}</p>
+            )}
+            {sessionAttentionNote && (
+              <p className="text-xs text-destructive mt-1">{sessionAttentionNote}</p>
+            )}
+          </BentoTile>
         )}
-        {sessionNotFinishedNote && (
-          <p className="text-xs text-muted-foreground mt-2">{sessionNotFinishedNote}</p>
-        )}
-        {sessionAttentionNote && (
-          <p className="text-xs text-destructive mt-1">{sessionAttentionNote}</p>
-        )}
-      </div>
-
-      {/* Primary CTA */}
-      <div className="px-4 pt-3.5">
-        <button
-          type="button"
-          onClick={() => navigate('/full-log')}
-          className="w-full flex items-center justify-between text-left px-[18px] py-[18px] rounded-2xl cursor-pointer transition-colors"
-          style={{ background: '#1A1814', color: '#fff', boxShadow: '0 4px 14px rgba(20,18,14,0.15)' }}
-        >
-          <div>
-            <div className="text-xs font-medium opacity-60 mb-0.5">
-              {activeSession.type.replace(/_/g, ' ')} · match {total + 1}
-            </div>
-            <div className="text-[17px] font-semibold tracking-tight">Log next match</div>
-          </div>
-          <div className="w-10 h-10 rounded-full flex items-center justify-center" style={{ background: 'rgba(255,255,255,0.12)' }}>
-            <ArrowRightIcon />
-          </div>
-        </button>
-      </div>
+      </BentoGrid>
 
       {/* All-time */}
-      <div className="mx-4 mt-2.5 rounded-2xl border border-border bg-card px-4 py-3">
-        <div className="text-xs font-medium text-foreground/70 mb-2">All-time</div>
-        <div className="grid grid-cols-4 gap-2">
-          {([
-            { label: 'Matches', value: String(allTotal), color: T.ink },
-            { label: 'Win rate', value: allTotal > 0 ? `${allWr}%` : '—', color: T.win },
-            { label: 'Wins', value: String(allWins), color: T.win },
-            { label: 'Losses', value: String(allLosses), color: T.loss },
-          ]).map(({ label, value, color }) => (
-            <div key={label}>
-              <div className="text-xs text-muted-foreground">{label}</div>
-              <div style={{ fontFamily: T.mono, fontSize: 17, fontWeight: 600, color, fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>{value}</div>
-            </div>
-          ))}
-        </div>
-      </div>
+      <BentoGrid>
+        <BentoTile size="2x1" title="All-time">
+          <div className="grid grid-cols-4 gap-2 mt-1">
+            {([
+              { label: 'Matches', value: String(allTotal), color: 'text-foreground' },
+              { label: 'Win rate', value: allTotal > 0 ? `${allWr}%` : '—', color: 'text-lgs-win' },
+              { label: 'Wins', value: String(allWins), color: 'text-lgs-win' },
+              { label: 'Losses', value: String(allLosses), color: 'text-lgs-loss' },
+            ]).map(({ label, value, color }) => (
+              <div key={label}>
+                <div className="text-xs text-muted-foreground">{label}</div>
+                <div className={`mt-0.5 font-mono text-[17px] font-semibold tabular-nums ${color}`}>{value}</div>
+              </div>
+            ))}
+          </div>
+        </BentoTile>
+      </BentoGrid>
 
-      {/* Action grid */}
-      <div className="px-4 pt-2.5 grid grid-cols-2 gap-2">
-        <ActionCard
-          label="Quick log"
-          sub="~30s · result only"
-          icon={<ZapIcon />}
-          onClick={() => navigate('/quick-log')}
-        />
-        <ActionCard
-          label="History"
-          sub={`${total} match${total !== 1 ? 'es' : ''}`}
-          icon={<ListIcon />}
-          onClick={() => navigate('/history')}
-        />
-        <ActionCard
-          label="Decks"
-          sub="builds & versions"
-          icon={<LayersIcon />}
-          onClick={() => navigate('/decks')}
-        />
-        <ActionCard
-          label="Export"
-          sub="backup & analysis"
-          icon={<DownloadIcon />}
-          onClick={() => navigate('/export')}
-        />
-      </div>
-
-      {/* Footer */}
-      <div className="mt-auto px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] flex gap-2">
-        <button
-          type="button"
-          onClick={() => navigate('/create-session')}
-          className="flex-1 py-3 text-sm font-medium border border-border bg-card text-foreground/70 rounded-xl cursor-pointer hover:bg-muted/50 transition-colors"
-        >
-          New session
-        </button>
-        <button
-          type="button"
-          onClick={handleEndSession}
-          className="flex-1 py-3 text-sm font-medium rounded-xl cursor-pointer transition-colors"
-          style={{ background: 'transparent', color: '#C2553B', border: '1px solid rgba(194,85,59,0.2)' }}
-        >
-          End session
-        </button>
-      </div>
-
-      <button
-        type="button"
-        onClick={() => navigate('/settings')}
-        className="min-h-10 mb-3 text-xs text-muted-foreground hover:text-foreground transition-colors"
-      >
-        Settings
-      </button>
+      {/* Actions */}
+      <BentoGrid>
+        <BentoTile size="1x1" to="/quick-log" icon={<Zap />} title="Quick log">
+          <ActionSub text="~30s · result only" />
+        </BentoTile>
+        <BentoTile size="1x1" to="/history" icon={<List />} title="History">
+          <ActionSub text={matchCountText(total)} />
+        </BentoTile>
+        <BentoTile size="1x1" to="/decks" icon={<Layers />} title="Decks">
+          <ActionSub text="builds & versions" />
+        </BentoTile>
+        <BentoTile size="1x1" to="/stats" icon={<ChartColumn />} title="Stats">
+          <ActionSub text="full breakdown" />
+        </BentoTile>
+        <BentoTile size="1x1" to="/testing" icon={<FlaskConical />} title="Testing Lab">
+          <ActionSub text="test deck changes" />
+        </BentoTile>
+        <BentoTile size="1x1" to="/import-log" icon={<FileInput />} title="Import game log">
+          <ActionSub text="from PTCG Live" />
+        </BentoTile>
+        <BentoTile size="1x1" to="/export" icon={<Download />} title="Export">
+          <ActionSub text="backup & analysis" />
+        </BentoTile>
+        <BentoTile size="1x1" to="/settings" icon={<SettingsIcon />} title="Settings" />
+        <BentoTile size="1x1" to="/create-session" icon={<Plus />} title="New session" />
+        <BentoTile size="1x1" tone="loss" onClick={handleEndSession} icon={<Power />} title="End session" />
+      </BentoGrid>
 
       <InfoDialog open={infoOpen} onOpenChange={setInfoOpen} />
     </div>
