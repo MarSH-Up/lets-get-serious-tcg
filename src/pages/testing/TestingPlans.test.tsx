@@ -9,7 +9,7 @@ import TestingPlanForm from './TestingPlanForm'
 import { SegmentedResultBar } from '../../components/testing/SegmentedResultBar'
 import { db } from '../../db/database'
 import { ARCHETYPE_SEED } from '../../data/archetypeSeed'
-import { createPlan, type PlanInput } from '../../db/testingPlanRepo'
+import { assignSeriesToPlan, createPlan, type PlanInput } from '../../db/testingPlanRepo'
 import { createSeries, type NewSeriesInput } from '../../db/seriesRepo'
 import type { Deck, DeckVersion, Session } from '../../types'
 
@@ -72,6 +72,8 @@ function bo1(planId: string, result: 'win' | 'loss' = 'win'): NewSeriesInput {
  */
 const SLOW = { timeout: 3000 }
 
+type DeleteToast = { duration: number; action: { label: string; onClick: () => void } }
+
 function Where() {
   return <div data-testid="where">{useLocation().pathname}</div>
 }
@@ -106,6 +108,7 @@ beforeEach(async () => {
   desktop = false
   vi.mocked(toast.success).mockClear()
   vi.mocked(toast.error).mockClear()
+  vi.mocked(toast).mockClear()
   await db.open()
   await Promise.all([
     db.matchLogs.clear(), db.sessions.clear(), db.decks.clear(), db.deckVersions.clear(),
@@ -425,13 +428,48 @@ describe('Plan form', () => {
     expect(await db.matchLogs.count()).toBe(1)
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/testing'), SLOW)
 
-    const [message, options] = vi.mocked(toast.success).mock.calls[0] as unknown as [string, { action: { label: string; onClick: () => void } }]
+    const [message, options] = vi.mocked(toast.success).mock.calls[0] as unknown as [string, DeleteToast]
     expect(message).toBe('Plan deleted')
+    expect(options.duration).toBe(10000)
     expect(options.action.label).toBe('Undo')
     options.action.onClick()
 
     await waitFor(async () => expect((await db.testingPlans.get(plan.id))?.name).toBe('Gardevoir test'), SLOW)
     expect((await db.series.get(row.id))?.testingPlanId).toBe(plan.id)
+    expect(vi.mocked(toast)).not.toHaveBeenCalled()
+  })
+
+  it('undoing a delete says how many matches stayed in their new plan', async () => {
+    const plan = await createPlan(PLAN)
+    const other = await createPlan({ ...PLAN, name: 'Other plan' })
+    const { row: moved } = await createSeries(bo1(plan.id))
+    await createSeries(bo1(plan.id))
+    renderAt(`/testing/${plan.id}/edit`)
+    await screen.findByLabelText('Plan name')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete plan' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled(), SLOW)
+
+    await assignSeriesToPlan(moved.id, other.id)
+    const [, options] = vi.mocked(toast.success).mock.calls[0] as unknown as [string, DeleteToast]
+    options.action.onClick()
+
+    await waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalledWith('Plan restored. 1 match stayed in its new plan'), SLOW)
+    expect((await db.series.get(moved.id))?.testingPlanId).toBe(other.id)
+  })
+
+  it('tells the user when undoing a delete fails', async () => {
+    const plan = await createPlan(PLAN)
+    renderAt(`/testing/${plan.id}/edit`)
+    await screen.findByLabelText('Plan name')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete plan' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled(), SLOW)
+
+    const put = vi.spyOn(db.testingPlans, 'put').mockRejectedValueOnce(new Error('disk full'))
+    const [, options] = vi.mocked(toast.success).mock.calls[0] as unknown as [string, DeleteToast]
+    options.action.onClick()
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not restore the plan'), SLOW)
+    put.mockRestore()
   })
 
   it('says so when the plan does not exist', async () => {

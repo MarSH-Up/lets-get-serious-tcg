@@ -15,6 +15,7 @@ import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { db } from '@/db/database'
 import {
   PlanLockedError, PlanValidationError, createPlan, deletePlan, duplicatePlan, restorePlan, setPlanStatus,
+  type DeletedPlan,
   updatePlan, validatePlanInput, validateTargets, type PlanInput, type PlanPatch,
 } from '@/db/testingPlanRepo'
 import { exportPlanTemplate } from '@/utils/planJson'
@@ -93,6 +94,18 @@ function downloadTemplate(plan: TestingPlan): void {
   a.download = `testing-plan-${slug || 'template'}.json`
   a.click()
   URL.revokeObjectURL(url)
+}
+
+/** Undo for a plan delete; a match that joined another plan meanwhile stays there, and the user is told. */
+async function undoDelete(deleted: DeletedPlan): Promise<void> {
+  try {
+    const { seriesKeptElsewhere: kept } = await restorePlan(deleted)
+    if (kept > 0) {
+      toast(`Plan restored. ${kept === 1 ? '1 match stayed in its new plan' : `${kept} matches stayed in their new plan`}`)
+    }
+  } catch {
+    toast.error('Could not restore the plan')
+  }
 }
 
 function formatDate(iso: string): string {
@@ -270,7 +283,10 @@ function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
     if (!plan) return
     try {
       const deleted = await deletePlan(plan.id)
-      toast.success('Plan deleted', { action: { label: 'Undo', onClick: () => { void restorePlan(deleted) } } })
+      toast.success('Plan deleted', {
+        duration: 10000,
+        action: { label: 'Undo', onClick: () => { void undoDelete(deleted) } },
+      })
       navigate('/testing')
     } catch {
       showErrors(['Could not delete the plan. Try again.'])
