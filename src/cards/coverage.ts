@@ -1,5 +1,5 @@
 import { cardKey, normalizeCardName, normalizeSetCode } from './keys.ts'
-import { lookupByKey } from './lookup.ts'
+import { compareCardKeys, lookupByKey } from './lookup.ts'
 import type {
   CardIndex,
   CardKey,
@@ -7,7 +7,13 @@ import type {
   CardRef,
   CoverageEntry,
   CoverageReport,
+  KeyLookup,
 } from './types.ts'
+
+interface Evaluated {
+  entry: CoverageEntry
+  result: KeyLookup
+}
 
 const KIND_ORDER: CardLimitation['kind'][] = [
   'unknown_set',
@@ -21,51 +27,64 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
-function evaluate(index: CardIndex, ref: CardRef): CoverageEntry {
+function evaluate(index: CardIndex, ref: CardRef): Evaluated {
   const key = cardKey(ref.set, ref.number)
   const result = lookupByKey(index, ref.set, ref.number)
+  const unresolved = (status: CoverageEntry['status']): Evaluated => ({
+    entry: { ref, key, status, card: null, gaps: [] },
+    result,
+  })
   switch (result.status) {
     case 'unknown_set':
-      return { ref, key, status: 'unknown_set', card: null, gaps: [] }
+      return unresolved('unknown_set')
     case 'unknown_card':
-      return { ref, key, status: 'unknown_card', card: null, gaps: [] }
+      return unresolved('unknown_card')
     case 'collision':
-      return { ref, key, status: 'collision', card: null, gaps: [] }
+      return unresolved('collision')
     case 'found': {
-      if (normalizeCardName(ref.name) !== normalizeCardName(result.card.name)) {
-        return { ref, key, status: 'name_mismatch', card: null, gaps: [] }
-      }
-      const gaps = result.card.gaps
-      return { ref, key, status: gaps.length > 0 ? 'resolved_with_gaps' : 'resolved', card: result.card, gaps }
+      if (normalizeCardName(ref.name) !== normalizeCardName(result.card.name)) return unresolved('name_mismatch')
+      const gaps = [...result.card.gaps]
+      const status = gaps.length > 0 ? 'resolved_with_gaps' : 'resolved'
+      return { entry: { ref, key, status, card: result.card, gaps }, result }
     }
   }
 }
 
-function collectLimitations(index: CardIndex, entries: CoverageEntry[]): CardLimitation[] {
+function collectLimitations(evaluated: Evaluated[]): CardLimitation[] {
   const unknownSets = new Map<string, number>()
   const unknownCards = new Map<CardKey, boolean>()
   const collisions = new Map<CardKey, string[]>()
   const mismatches = new Map<string, Extract<CardLimitation, { kind: 'name_mismatch' }>>()
   const incomplete = new Map<CardKey, Extract<CardLimitation, { kind: 'incomplete_record' }>>()
 
-  for (const entry of entries) {
-    const result = lookupByKey(index, entry.ref.set, entry.ref.number)
-    if (entry.status === 'unknown_set') {
-      const code = normalizeSetCode(entry.ref.set)
-      unknownSets.set(code, (unknownSets.get(code) ?? 0) + 1)
-    } else if (entry.status === 'unknown_card' && result.status === 'unknown_card') {
-      unknownCards.set(entry.key, result.sourceFailure)
-    } else if (entry.status === 'collision' && result.status === 'collision') {
-      collisions.set(entry.key, result.candidates.map((c) => c.sourceId))
-    } else if (entry.status === 'name_mismatch' && result.status === 'found') {
-      mismatches.set(`${entry.key}\u0000${entry.ref.name}`, {
-        kind: 'name_mismatch',
-        key: entry.key,
-        referenced: entry.ref.name,
-        found: result.card.name,
-      })
-    } else if (entry.status === 'resolved_with_gaps') {
-      incomplete.set(entry.key, { kind: 'incomplete_record', key: entry.key, gaps: entry.gaps })
+  for (const { entry, result } of evaluated) {
+    switch (result.status) {
+      case 'unknown_set': {
+        const code = normalizeSetCode(entry.ref.set)
+        unknownSets.set(code, (unknownSets.get(code) ?? 0) + 1)
+        break
+      }
+      case 'unknown_card':
+        unknownCards.set(entry.key, result.sourceFailure)
+        break
+      case 'collision':
+        collisions.set(entry.key, result.candidates.map((c) => c.sourceId).sort(compareText))
+        break
+      case 'found':
+        if (entry.status === 'name_mismatch') {
+          const id = `${entry.key}\u0000${normalizeCardName(entry.ref.name)}`
+          if (!mismatches.has(id)) {
+            mismatches.set(id, {
+              kind: 'name_mismatch',
+              key: entry.key,
+              referenced: entry.ref.name,
+              found: result.card.name,
+            })
+          }
+        } else if (entry.status === 'resolved_with_gaps') {
+          incomplete.set(entry.key, { kind: 'incomplete_record', key: entry.key, gaps: [...entry.gaps] })
+        }
+        break
     }
   }
 
@@ -76,43 +95,37 @@ function collectLimitations(index: CardIndex, entries: CoverageEntry[]): CardLim
     ...mismatches.values(),
     ...incomplete.values(),
   ]
-
-  return limitations.sort((a, b) => {
-    const byKind = KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)
-    if (byKind !== 0) return byKind
-    return compareText(sortKey(a), sortKey(b))
-  })
+  return limitations.sort(compareLimitations)
 }
 
-function sortKey(l: CardLimitation): string {
-  switch (l.kind) {
-    case 'unknown_set':
-      return l.setCode
-    case 'name_mismatch':
-      return `${l.key}\u0000${l.referenced}`
-    case 'unknown_card':
-    case 'key_collision':
-    case 'incomplete_record':
-      return l.key
-    case 'ambiguous_name':
-    case 'name_not_found':
-      return l.name
+function compareLimitations(a: CardLimitation, b: CardLimitation): number {
+  const byKind = KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)
+  if (byKind !== 0) return byKind
+  if (a.kind === 'unknown_set' && b.kind === 'unknown_set') return compareText(a.setCode, b.setCode)
+  if (a.kind === 'name_mismatch' && b.kind === 'name_mismatch') {
+    return (
+      compareCardKeys(a.key, b.key) ||
+      compareText(normalizeCardName(a.referenced), normalizeCardName(b.referenced))
+    )
   }
+  if ('key' in a && 'key' in b) return compareCardKeys(a.key, b.key)
+  return 0
 }
 
 export function coverageFor(index: CardIndex, refs: ReadonlyArray<CardRef>): CoverageReport {
-  const entries = refs.map((ref) => evaluate(index, ref))
-  const isResolved = (e: CoverageEntry): boolean => e.status === 'resolved' || e.status === 'resolved_with_gaps'
+  const evaluated = refs.map((ref) => evaluate(index, ref))
+  const entries = evaluated.map((e) => e.entry)
+  const resolved = entries.filter((e) => e.status === 'resolved' || e.status === 'resolved_with_gaps')
 
   return {
     dataVersion: index.artifact.dataVersion,
     entries,
-    lines: { total: entries.length, resolved: entries.filter(isResolved).length },
+    lines: { total: entries.length, resolved: resolved.length },
     cards: {
       total: entries.reduce((sum, e) => sum + e.ref.count, 0),
-      resolved: entries.filter(isResolved).reduce((sum, e) => sum + e.ref.count, 0),
+      resolved: resolved.reduce((sum, e) => sum + e.ref.count, 0),
     },
-    limitations: collectLimitations(index, entries),
+    limitations: collectLimitations(evaluated),
     complete: entries.every((e) => e.status === 'resolved'),
   }
 }

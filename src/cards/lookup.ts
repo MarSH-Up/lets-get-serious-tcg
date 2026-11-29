@@ -21,10 +21,34 @@ interface IndexData {
 
 const GAP_ORDER: CardGap[] = ['regulationMark', 'legality', 'text', 'hp', 'retreat']
 
-const keyCollator = new Intl.Collator('en', { numeric: true })
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
 
-function compareKeys(a: CardKey, b: CardKey): number {
-  return keyCollator.compare(a, b)
+// Digit runs compare by value, other runs by code unit; no Intl, so every runtime agrees.
+function compareNumbers(a: string, b: string): number {
+  const partsA = a.match(/\d+|\D+/g) ?? []
+  const partsB = b.match(/\d+|\D+/g) ?? []
+  for (let i = 0; i < Math.min(partsA.length, partsB.length); i += 1) {
+    const x = partsA[i]
+    const y = partsB[i]
+    const digits = /^\d/.test(x) && /^\d/.test(y)
+    const order = digits ? compareDigitRuns(x, y) : compareText(x, y)
+    if (order !== 0) return order
+  }
+  return partsA.length - partsB.length
+}
+
+function compareDigitRuns(a: string, b: string): number {
+  const x = a.replace(/^0+(?=\d)/, '')
+  const y = b.replace(/^0+(?=\d)/, '')
+  return x.length !== y.length ? x.length - y.length : compareText(x, y)
+}
+
+export function compareCardKeys(a: CardKey, b: CardKey): number {
+  const [setA, ...restA] = a.split('|')
+  const [setB, ...restB] = b.split('|')
+  return compareText(setA, setB) || compareNumbers(restA.join('|'), restB.join('|'))
 }
 
 function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
@@ -82,9 +106,15 @@ export function lookupByKey(index: CardIndex, setCode: string, number: string): 
   return { status: 'found', key, card, set, reprintKeys: reprintsFrom(data, card).filter((c) => c.key !== key).map((c) => c.key) }
 }
 
+function isCleanKey(data: IndexData, key: CardKey): boolean {
+  return (data.byKey.get(key)?.length ?? 0) === 1
+}
+
 function reprintsFrom(data: IndexData, card: CardRecord): CardRecord[] {
   const sameName = data.byName.get(normalizeCardName(card.name)) ?? []
-  return sameName.filter((c) => c.rulesId === card.rulesId).sort((a, b) => compareKeys(a.key, b.key))
+  return sameName
+    .filter((c) => c.rulesId === card.rulesId && isCleanKey(data, c.key))
+    .sort((a, b) => compareCardKeys(a.key, b.key))
 }
 
 export function reprintsOf(index: CardIndex, key: CardKey): CardRecord[] {
@@ -97,20 +127,20 @@ export function reprintsOf(index: CardIndex, key: CardKey): CardRecord[] {
 export function lookupByName(index: CardIndex, name: string): NameLookup {
   const data = dataOf(index)
   const normalizedName = normalizeCardName(name)
-  const records = data.byName.get(normalizedName) ?? []
+  const records = (data.byName.get(normalizedName) ?? []).filter((c) => isCleanKey(data, c.key))
 
   const byRules = new Map<string, CardRecord[]>()
   for (const record of records) pushTo(byRules, record.rulesId, record)
 
   const variants: CardVariant[] = [...byRules.entries()].map(([rulesId, group]) => {
-    const sorted = [...group].sort((a, b) => compareKeys(a.key, b.key))
+    const sorted = [...group].sort((a, b) => compareCardKeys(a.key, b.key))
     return {
       rulesId,
       representative: sorted[0],
       printKeys: [...new Set(sorted.map((c) => c.key))],
     }
   })
-  variants.sort((a, b) => compareKeys(a.printKeys[0], b.printKeys[0]))
+  variants.sort((a, b) => compareCardKeys(a.printKeys[0], b.printKeys[0]))
 
   const status = variants.length === 0 ? 'not_found' : variants.length === 1 ? 'unique' : 'ambiguous'
   return { query: name, normalizedName, status, ambiguous: status === 'ambiguous', variants }

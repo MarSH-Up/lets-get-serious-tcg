@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { smallArtifact } from './__fixtures__/artifact.ts'
-import { artifactSummary, createCardIndex, lookupByKey, lookupByName, reprintsOf } from './lookup.ts'
+import { artifactSummary, compareCardKeys, createCardIndex, lookupByKey, lookupByName, reprintsOf } from './lookup.ts'
+import type { CardRecord } from './types.ts'
 
 const index = createCardIndex(smallArtifact)
 
@@ -104,5 +105,71 @@ describe('artifactSummary', () => {
   it('has no newest set for an empty artifact', () => {
     const empty = createCardIndex({ ...smallArtifact, sets: [], cards: [], limitations: [] })
     expect(artifactSummary(empty).newestSet).toBeNull()
+  })
+})
+
+describe('collisions in prints', () => {
+  const base = smallArtifact.cards.find((c) => c.key === 'TST|1') as CardRecord
+  const clone = (number: string, sourceId: string, overrides: Partial<CardRecord> = {}): CardRecord => ({
+    ...base,
+    number,
+    key: `TST|${number}`,
+    sourceId,
+    ...overrides,
+  })
+  const withCollision = createCardIndex({
+    ...smallArtifact,
+    cards: [
+      ...smallArtifact.cards,
+      clone('50', 'dup-a', { name: 'Dupmon', rulesId: 'r-dup' }),
+      clone('50', 'dup-b', { name: 'Dupmon', rulesId: 'r-dup' }),
+      clone('51', 'dup-c', { name: 'Dupmon', rulesId: 'r-dup' }),
+      clone('60', 'two-a', { name: 'Twinmon', rulesId: 'r-twin' }),
+      clone('60', 'two-b', { name: 'Twinmon', rulesId: 'r-twin' }),
+    ],
+  })
+
+  it('excludes collision keys from reprintKeys and reprintsOf, without duplicates', () => {
+    const found = lookupByKey(withCollision, 'TST', '51')
+    expect(found.status).toBe('found')
+    if (found.status === 'found') expect(found.reprintKeys).toEqual([])
+    expect(reprintsOf(withCollision, 'TST|51').map((c) => c.key)).toEqual(['TST|51'])
+    expect(reprintsOf(withCollision, 'TST|50')).toEqual([])
+  })
+
+  it('excludes collision keys from printKeys', () => {
+    const result = lookupByName(withCollision, 'Dupmon')
+    expect(result.status).toBe('unique')
+    expect(result.variants[0].printKeys).toEqual(['TST|51'])
+    expect(result.variants[0].representative.key).toBe('TST|51')
+  })
+
+  it('returns not_found when every print of the name is a collision key', () => {
+    for (const name of ['Alphamon', 'Twinmon']) {
+      expect(lookupByName(withCollision, name)).toMatchObject({ status: 'not_found', ambiguous: false, variants: [] })
+    }
+  })
+})
+
+describe('compareCardKeys', () => {
+  it('orders set codes by code unit and numbers numerically', () => {
+    const keys = ['TSU|10', 'TSU|9', 'TST|1', 'TSU|9A', 'TSU|2', 'TSU|B', 'TSU|0', 'AAA|100', 'AAA|99']
+    expect([...keys].sort(compareCardKeys)).toEqual([
+      'AAA|99',
+      'AAA|100',
+      'TST|1',
+      'TSU|0',
+      'TSU|2',
+      'TSU|9',
+      'TSU|9A',
+      'TSU|10',
+      'TSU|B',
+    ])
+  })
+
+  it('is stable for equal keys and prefixes', () => {
+    expect(compareCardKeys('TST|1', 'TST|1')).toBe(0)
+    expect(compareCardKeys('TST|1', 'TST|1A')).toBeLessThan(0)
+    expect(compareCardKeys('TST|1A', 'TST|1')).toBeGreaterThan(0)
   })
 })
