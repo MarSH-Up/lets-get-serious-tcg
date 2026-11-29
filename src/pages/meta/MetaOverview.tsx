@@ -436,7 +436,7 @@ export function MetaOverview(): JSX.Element {
           </>
         )}
         {syncTile('2x1')}
-        <ActionTile title="Filters" sub="Source, dates, players and more" icon={<SlidersHorizontal />} onClick={() => setSheet('filters')} />
+        <ActionTile title="Filters" sub="Source, date, size" icon={<SlidersHorizontal />} onClick={() => setSheet('filters')} />
         {tournamentsTile}
         {importTile}
         {periodsTile}

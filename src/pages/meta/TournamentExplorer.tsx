@@ -139,7 +139,7 @@ function TournamentRow(props: RowProps) {
           {t.name}
         </Link>
       </td>
-      <td className="py-2 pr-3 tabular-nums">{facts.day}</td>
+      <td className="py-2 pr-3 whitespace-nowrap tabular-nums">{facts.day}</td>
       <td className="py-2 pr-3 tabular-nums">{t.players ?? '—'}</td>
       <td className="py-2 pr-3">{facts.setting}</td>
       <td className="py-2 pr-3">{facts.status}</td>
