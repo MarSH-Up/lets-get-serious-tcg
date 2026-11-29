@@ -158,7 +158,7 @@ export function SeriesCorrectionDialog({
 }) {
   return (
     <Dialog open={series !== null} onOpenChange={open => { if (!open) onClose() }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
         {series && <CorrectionForm key={series.seriesId} series={series} onClose={onClose} onConfirm={onConfirm} />}
       </DialogContent>
     </Dialog>

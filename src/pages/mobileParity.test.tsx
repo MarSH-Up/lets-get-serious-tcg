@@ -114,7 +114,7 @@ describe('Fix dialog on a phone (Y4)', () => {
     await renderHistory()
     fireEvent.click(screen.getByRole('button', { name: 'Fix' }))
     const dialog = await screen.findByRole('dialog')
-    expect(dialog.className).toContain('max-h-[90vh]')
+    expect(dialog.className).toContain('max-h-[90dvh]')
     expect(dialog.className).toContain('overflow-y-auto')
     expect(within(dialog).getByRole('button', { name: 'Save correction' })).toBeTruthy()
   })
