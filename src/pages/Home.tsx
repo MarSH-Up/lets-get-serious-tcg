@@ -277,6 +277,10 @@ function HomeSkeleton({ isDesktop }: { isDesktop: boolean }) {
   )
 }
 
+function matchCountText(count: number): string {
+  return `${count} match${count !== 1 ? 'es' : ''}`
+}
+
 function notFinishedText(count: number): string {
   return count > 0 ? `${count} match${count !== 1 ? 'es' : ''} not finished, excluded` : ''
 }
@@ -420,7 +424,7 @@ export default function Home() {
                       <ArchetypeSprite icons={o.icons} name={o.name} size={22} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 13, fontWeight: 500, color: T.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{o.name}</div>
-                        <div style={{ fontSize: 11, color: T.ink3, marginTop: 1, fontFamily: T.mono }}>{o.w}–{o.l}{o.t > 0 ? `–${o.t}` : ''} · {o.total} games</div>
+                        <div style={{ fontSize: 11, color: T.ink3, marginTop: 1, fontFamily: T.mono }}>{o.w}–{o.l}{o.t > 0 ? `–${o.t}` : ''} · {matchCountText(o.total)}</div>
                       </div>
                       <span style={{ fontFamily: T.mono, fontSize: 12, fontWeight: 700, color: o.wr >= 60 ? T.win : o.wr >= 45 ? T.ink2 : T.loss, background: o.wr >= 60 ? T.winSoft : o.wr >= 45 ? T.bg2 : T.lossSoft, borderRadius: 999, padding: '2px 8px', flexShrink: 0 }}>{o.wr}%</span>
                     </div>
@@ -570,7 +574,7 @@ export default function Home() {
                   <ArchetypeSprite icons={o.icons} name={o.name} size={22} />
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-medium text-foreground truncate">{o.name}</div>
-                    <div className="text-xs text-muted-foreground" style={{ fontFamily: T.mono }}>{o.w}–{o.l}{o.t > 0 ? `–${o.t}` : ''} · {o.total} games</div>
+                    <div className="text-xs text-muted-foreground" style={{ fontFamily: T.mono }}>{o.w}–{o.l}{o.t > 0 ? `–${o.t}` : ''} · {matchCountText(o.total)}</div>
                   </div>
                   <span style={{ fontFamily: T.mono, fontSize: 12, fontWeight: 700, color: o.wr >= 60 ? T.win : o.wr >= 45 ? T.ink2 : T.loss }}>{o.wr}%</span>
                 </div>

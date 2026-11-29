@@ -165,9 +165,9 @@ function expectDashboard() {
 
   expect(screen.getByText('Top matchups')).toBeTruthy()
   expect(screen.getByText('Gardevoir ex')).toBeTruthy()
-  expect(screen.getByText('1–1 · 2 games')).toBeTruthy()
+  expect(screen.getByText('1–1 · 2 matches')).toBeTruthy()
   expect(screen.getByText('Charizard ex')).toBeTruthy()
-  expect(screen.getByText('1–0 · 1 games')).toBeTruthy()
+  expect(screen.getByText('1–0 · 1 match')).toBeTruthy()
 
   expect(screen.getByText('Recent form')).toBeTruthy()
   expect(screen.getAllByText('W')).toHaveLength(2)
