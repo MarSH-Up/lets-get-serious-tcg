@@ -7,6 +7,8 @@ import { db } from '@/db/database'
 import { metaDb } from '@/meta/db'
 import * as archetypeSync from '@/meta/archetypeSync'
 import fixture from '@/meta/__fixtures__/official-dataset.v1.json'
+import { importOfficialDataset } from '@/meta/officialImport/importer'
+import { parseOfficialDataset } from '@/meta/officialImport/schema'
 import { OfficialImportDialog } from './OfficialImportDialog'
 
 /** Phone viewport (useIsDesktop false): the dialog is a full-screen sheet. */
@@ -27,6 +29,7 @@ beforeAll(() => {
 
 beforeEach(async () => {
   vi.mocked(toast.success).mockClear()
+  vi.mocked(toast.error).mockClear()
   vi.mocked(toast.warning).mockClear()
   await Promise.all(metaDb.tables.map((t) => t.clear()))
   await db.archetypeMappings.clear()
@@ -72,6 +75,35 @@ describe('OfficialImportDialog on a phone', () => {
     expect(await metaDb.officialImports.count()).toBe(1)
     expect(await metaDb.tournaments.count()).toBe(2)
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('an import can be deleted after confirming: gone from every view and from exports', async () => {
+    await importOfficialDataset(parseOfficialDataset(JSON.stringify(fixture)), '2026-11-28T10:00:00.000Z')
+    expect(await metaDb.tournaments.where('provider').equals('manual-import').count()).toBe(2)
+    renderDialog()
+    const list = await screen.findByRole('list', { name: 'Imported datasets' })
+    const item = within(list).getByText('Sample Official Results').closest('li') as HTMLElement
+    expect(item.textContent).toContain('2026-11-28')
+    expect(item.textContent).toContain('2 tournaments')
+    expect(item.textContent).toContain('Standings')
+
+    const remove = within(item).getByRole('button', { name: 'Delete import' })
+    expect(remove.className).toContain('min-h-10')
+    fireEvent.click(remove)
+    const confirm = within(item).getByRole('alert')
+    expect(confirm.textContent).toContain('2 tournaments')
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    expect(await metaDb.officialImports.count()).toBe(1)
+
+    fireEvent.click(within(item).getByRole('button', { name: 'Delete import' }))
+    fireEvent.click(within(within(item).getByRole('alert')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Deleted Sample Official Results'))
+    // Exports read officialImports; the Official and All views read tournaments and their child rows.
+    expect(await metaDb.officialImports.count()).toBe(0)
+    expect(await metaDb.tournaments.count()).toBe(0)
+    expect(await metaDb.standings.count()).toBe(0)
+    expect(await metaDb.aggregateMeta.count()).toBe(0)
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Imported datasets' })).toBeNull())
   })
 
   it('an already imported dataset needs "Replace previous import"', async () => {

@@ -200,7 +200,7 @@ Manual imports (Import official dataset on `/meta`) take a JSON file in format `
 | `individualPairings` | `pairings[]`: `{ round, phase, table?, player1, player2?, winner? }` |
 | `decklists` | `decklists[]`: `{ player, cards[] }` |
 
-An archetype is `{ id?, name, icons? }`: it resolves by id, then by exact name; anything else stays unclassified until mapped. Imports are idempotent by tournament identity (`manual-import:<source>:<externalId>`): importing the same tournaments again asks for "Replace previous import". Imports are pinned (cache cleanup never deletes them), removed only by an explicit delete, and can be included in the full export. Example (aggregate-only tournament; the full sample with standings, pairings and decklists is `src/meta/__fixtures__/official-dataset.v1.json`):
+An archetype is `{ id?, name, icons? }`: it resolves by id, then by exact name; anything else stays unclassified until mapped. Imports are idempotent by tournament identity (`manual-import:<source>:<externalId>`): importing the same tournaments again asks for "Replace previous import". Imports are pinned (cache cleanup never deletes them), removed only by an explicit delete (Delete import, listed under Imported datasets in the import sheet, with a confirm step), and can be included in the full export. Example (aggregate-only tournament; the full sample with standings, pairings and decklists is `src/meta/__fixtures__/official-dataset.v1.json`):
 
 ```json
 {

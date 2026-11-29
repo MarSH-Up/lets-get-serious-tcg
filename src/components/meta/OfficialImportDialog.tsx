@@ -17,12 +17,14 @@ import { cn } from '@/lib/utils'
 import { metaDb } from '@/meta/db'
 import type { MetaAnalysis } from '@/meta/metaStats'
 import {
+  deleteOfficialImport,
   draftOfficialImport,
   importOfficialDataset,
   retryOfficialImportArchetypes,
   type ImportDraft,
 } from '@/meta/officialImport/importer'
 import { OfficialImportError } from '@/meta/officialImport/schema'
+import type { OfficialImport } from '@/meta/types'
 import type { DatasetGranularity } from '@/providers/types'
 
 const LEVEL_LABELS: Record<DatasetGranularity, string> = {
@@ -103,6 +105,72 @@ function useLinkedNames(draft: ImportDraft): Map<string, string> {
     if (row) names.set(row.id, `${row.name} (${row.date.slice(0, 10)}, ${row.provenance.sourceName})`)
   }
   return names
+}
+
+function ImportedDataset({ entry }: { entry: OfficialImport }) {
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const tournaments = plural(entry.tournamentIds.length, 'tournament')
+
+  async function remove() {
+    setBusy(true)
+    try {
+      await deleteOfficialImport(entry.id)
+      toast.success(`Deleted ${entry.sourceName}`)
+    } catch {
+      toast.error('Could not delete the import')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <li className="grid gap-1.5 rounded-lg border p-3">
+      <p className="font-medium break-words">{entry.sourceName}</p>
+      <p className="text-xs text-muted-foreground">
+        Imported {entry.importedAt.slice(0, 10)} · {tournaments}
+      </p>
+      <p className="text-sm">Levels: {entry.granularity.map((level) => LEVEL_LABELS[level]).join(', ')}</p>
+      {confirming ? (
+        <div role="alert" className="grid gap-2 rounded-lg border border-destructive/40 p-3 text-sm">
+          <p>
+            Delete this import? Its {tournaments}, their standings, pairings, decklists and links leave every view and
+            future exports. Your personal data is kept.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="destructive" className="min-h-10 flex-1" onClick={remove} disabled={busy}>
+              Delete
+            </Button>
+            <Button variant="outline" className="min-h-10 flex-1" onClick={() => setConfirming(false)} disabled={busy}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button variant="outline" className="min-h-10 self-start text-destructive" onClick={() => setConfirming(true)}>
+          Delete import
+        </Button>
+      )}
+    </li>
+  )
+}
+
+/** Stored imports, newest first, each with a confirmed delete. Nothing when there are none. */
+function ImportedDatasets() {
+  const headingId = useId()
+  const imports = useLiveQuery(() => metaDb.officialImports.orderBy('importedAt').reverse().toArray(), [])
+  if (!imports || imports.length === 0) return null
+  return (
+    <section aria-labelledby={headingId} className="grid gap-2">
+      <h3 id={headingId} className="text-sm font-semibold">
+        Imported datasets
+      </h3>
+      <ul aria-label="Imported datasets" className="grid gap-2">
+        {imports.map((entry) => (
+          <ImportedDataset key={entry.id} entry={entry} />
+        ))}
+      </ul>
+    </section>
+  )
 }
 
 function ReviewStep({
@@ -270,6 +338,7 @@ export function OfficialImportDialog(props: { open: boolean; onOpenChange: (open
                 className={cn('text-sm', touch)}
               />
             </div>
+            <ImportedDatasets />
           </div>
         ) : (
           <ReviewStep draft={draft} replace={replace} onReplaceChange={setReplace} />
