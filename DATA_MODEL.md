@@ -425,6 +425,98 @@ Meta filters are preferences: they live in localStorage (`lgs.meta.filters.v1`) 
 
 ---
 
+## Connected testing (M4)
+
+The meta becomes something to test against: a matchup matrix, weekly trends, an archetype page, "You vs the field" (benchmarking), saved snapshots and testing plans built from a snapshot. Every M4 view reads the local data only: it never downloads and never enqueues a download; missing data shows its coverage and links to `/meta` or `/meta/tournaments`, where the download prompts live. Routes: `/meta/matchups`, `/meta/trends`, `/meta/benchmark` (`?snapshot=`, `?archetype=`, `?version=`, `?format=bo1|bo3`), `/meta/archetypes/:id`, `/meta/snapshots`, `/meta/snapshots/:id`, `/testing/from-meta` (`?snapshot=`). The Meta overview links to them with the Matchups, Trends, You vs the field and Snapshots tiles, and its Top archetypes tile has **Save snapshot**.
+
+### Personal schema v7 (synced, in the backup)
+
+Schema v7 of `pokemon-tracker` only declares one new table, `metaSnapshots: '&id, createdAt'`, with no `upgrade()` and no data transformation (Dexie Cloud rule); versions 1 to 6 are unchanged. (v8 adds `aiReviews` for M6, documented with that milestone.) `lgs-meta` stays at v2.
+
+Two optional fields on existing rows, no migration:
+
+| Field | Meaning |
+|---|---|
+| `Deck.archetypeId?` | The competitive archetype the deck plays |
+| `DeckVersion.archetypeId?` | Overrides the deck's archetype for this version |
+
+**Effective archetype** of a version (`effectiveArchetypeId`, `src/stats/benchmark.ts`): its own `archetypeId`, else its deck's, else none. A version with none is left out of "You vs the field" and counted as unmapped.
+
+### `MetaSnapshot`
+
+A frozen copy of one meta view (`src/types/index.ts`, built by `buildSnapshot`, `src/meta/snapshotBuild.ts`, stored by `saveSnapshot`, `src/db/snapshotRepo.ts`).
+
+| Field | Content |
+|---|---|
+| `id`, `name`, `createdAt` | A UUID generated on save; a name of at most 80 characters |
+| `methodology` | The `MethodologyVersion` the figures were computed with (below) |
+| `filters` | The meta filters at save time |
+| `sources` | Every tournament counted: provider, external id, name, date, data levels held; sorted by date, then provider:externalId |
+| `period` | The current competitive period at save time (`id`, `name`, `version`) or null |
+| `coverage` | `tournaments`, `tournamentsWithData`, `totalEntries`, `classifiedEntries`, `pairingTournamentsWithData`, `totalPairings`, `validPairings`, optional `aggregateMatches`, `exclusions`, `provisional` |
+| `archetypes` | Per archetype: `entries`, the official record and its entries, and `nameAtTime` / `iconsAtTime` copied from the catalog; sorted by entries, then id |
+| `matchupCells` | The matrix cells with n > 0 |
+| `frozenMappings` | The archetype mappings in force at save time |
+| `dataRange` | UTC days: the filter window (`from`, `to`) and the first and last event in `sources` |
+
+**Immutable.** A snapshot is never edited and cannot be renamed. Rendering it never reads `lgs-meta`, the mappings or the live catalog, so clearing downloaded data, remapping an archetype or renaming a custom one leaves it exactly as saved. It cannot be deleted while a testing plan was made from it (the delete and the check share one transaction). A restore adds missing snapshots and never changes an existing one.
+
+**Exclusion keys.** `coverage.exclusions` stores prefixed keys: `pairing.*` (`multideck`, `phaseFiltered`, `bye`, `doubleLoss`, `unknownOutcome`, `unclassified`), `aggregate.*` (`mirror`, `unmapped`, `duplicate`, `phaseUnknown`) and `share.*` (`unclassified`, `multideck`). They are written and read only through `src/meta/snapshotExclusions.ts` (`snapshotExclusionsFromMatrix`, `snapshotShareExclusions`, `matrixExclusionsFromSnapshot`, `shareExclusionsFromSnapshot`, `exclusionLabel`); a missing key reads as 0.
+
+**Size.** A snapshot syncs as one record. The save sheet shows its size; above 1 MB it warns "Large snapshot" and the button reads **Save anyway**.
+
+### Methodology versions
+
+`MethodologyVersion` (`src/meta/methodology.ts`) names the rule versions a figure was computed with (spec 6.9). A meta plan copies its snapshot's methodology. Bump a string when its rule changes.
+
+| Field | Current value |
+|---|---|
+| `statsDefinitions` | `lgs-stats-6.3/1` |
+| `aggregationRules` | `sum-then-divide/1` |
+| `exclusionRules` | `valid-pairing/2` |
+| `allocationAlgorithm` | `largest-remainder/1` |
+| `period` | `{ id, version }` of the current period, or null |
+| `mappingSet` | `ms1-` + FNV-1a 32 over the sorted `provider \t externalId \t archetypeId` lines of the frozen mappings, so the same set gives the same id in any order |
+
+### Matchup matrix
+
+Built by `buildMatrix` (`src/meta/matrix.ts`) over the deduplicated tournaments of the filters, rows in meta share order. It is the **Valid pairing record**; the official tournament record (standings) is never merged into it and never appears in a cell.
+
+- **Orientation.** Cell (A, B) holds every counted match of an A pilot against a B pilot, from A's side; each non-mirror match also adds its flip to (B, A). The rate is W / (W + L + T), so ties count in the denominator and an even matchup with ties shows both sides below 50%.
+- **Sources per tournament.** Individual pairings when held, else official aggregate matchup counts when held. A pairing counts when it has two players, both archetypes classified and a known outcome; exclusions, in precedence order: multideck event, other phase, bye, double loss, unknown outcome, unclassified archetype.
+- **Aggregate rows.** When both orientations of a pair are present, only the row whose resolved A < B counts and the other is a duplicate (each match counted once). Aggregate mirror rows and rows with an unmapped archetype are excluded and counted (the dataset's mirror semantics are unknown). Aggregate rows carry no phase: under a phase filter they are left out and counted as "without phase", and an aggregate-only tournament then has no matchup data.
+- **Mirrors.** A mirror match (A against A) with D decided and T tied matches is stored once as `{ W: D, L: D, T: 2T, n: D + T }`: the rate is 50% unless ties lower it, n is the number of mirror matches, and a mirror cell shows counts and rate with no interval.
+- **Overall rate and "Include mirrors".** An archetype's overall rate sums its non-mirror cells; the interval always uses non-mirror matches only. Mirrors are off by default (preference `lgs.meta.matrix.mirrors`, shared by the matrix, trends and archetype pages). With mirrors included, the rate counts each mirror match once as a win and once as a loss (a tied one twice as a tie) while n counts each mirror match once, so the rate cannot be re-derived from the line shown. One wording everywhere (`overallLine`, `src/components/meta/format.ts`): mirrors on, `4-1-1 non-mirror · n = 10` and "Includes 4 mirror matches; the interval uses non-mirror matches only"; mirrors off, `4-1-1 · n = 6` and "4 mirror matches not counted"; no mirror cell, no note. The mirror's own W-L-T are never printed.
+- **Coverage.** "Based on X of Y matching tournaments", X = tournaments with pairings, or with aggregate matchup counts when no phase filter is on.
+- **Provisional.** When some tournament has no matchup data or is not completed. A snapshot's cells read provisional when its saved flag says so or when `pairingTournamentsWithData < tournaments`.
+- **Small sample.** n < 10.
+- **Desktop grid.** Defaults to the top 8 archetypes with chips 8 / 12 / All (preference `lgs.meta.matrix.topN`); headers stay visible while the grid scrolls. On a phone the row picker and the chosen archetype's matchups come first, and the same grid (same chips) follows in a scrollable region. Tapping a cell opens its sheet with the counts, rate, interval and coverage line.
+
+### Trends
+
+Weekly buckets start on Monday (UTC); a week clipped by the window shows its real range. Share per week = the archetype's entries / classified entries of that week. **"Small sample" also applies to weekly share cells**, with the week's classified entries as the sample (n < 10). The weekly win rate follows the matrix rules above, mirrors included.
+
+### Benchmarking ("You vs the field")
+
+`benchmark()` (`src/stats/benchmark.ts`, spec 6.10) puts my record against each opponent archetype next to the field's cell (A, B) of the matrix, where A is the archetype my version plays: never next to B's overall rate. It compares **every finalized match of the mapped versions, at any date**, with the field defined by the filters or by a snapshot (`?snapshot=`); the page states this basis. **BO1 / BO3 applies to my side only** (the field is the filtered meta). Excluded and counted, finalized series only: no version id, a version of another archetype, a version with no archetype (or no longer on this device), no opponent archetype. Not-finalized series never count. Descriptive only: no claim that a difference is significant.
+
+### Plans from the meta
+
+`/testing/from-meta` builds targets from a saved snapshot (`metaTargets`, `src/stats/metaPlan.ts`) with one of two strategies. Defaults: budget 30 matches, top 8 archetypes, at least 2% share, 1 match per target, 10 matches per cell.
+
+- **`share`**: weight = the archetype's entries.
+- **`matchup_risk`**: weight = entries × (L + T) / (W + L + T) of the cell (my deck's archetype, B), from the snapshot. A cell with fewer than the minimum matches is an **unknown matchup**: with `unknownCells: 'minimum'` it gets only the minimum, with `'exclude'` it is left out. **Unknown is never 50%.**
+
+`allocate()` (`src/stats/allocate.ts`, largest remainder): each target first gets its minimum; the rest of the budget is split by weight (weights scaled by the largest one, so no overflow or NaN); whole parts first, then the leftover matches by largest fractional remainder, ties to the smaller archetype id. Pure and deterministic, and a feasible result always sums to the budget exactly. Infeasible results are explained, never silent: `invalid_budget`, `no_candidates`, `budget_below_minimum` (with the total needed) and `zero_weight`. Unclassified entries are never allocated.
+
+The plan's targets stay editable. The plan stores `origin: { kind: 'meta', snapshotId, strategy, params, methodology }` (params: budget, topN, minShare, minPerTarget, the allocation, and for `matchup_risk` the deck archetype, minimum cell matches and unknown-cell policy). A plan whose snapshot is gone (deleted on another device, say) keeps its origin and targets and reads "Snapshot missing". Duplicating a plan keeps its meta origin; plan JSON templates carry no origin.
+
+### Preferences
+
+localStorage only: `lgs.meta.matrix.topN`, `lgs.meta.matrix.mirrors`.
+
+---
+
 ## What the App Currently Computes
 
 ### Dashboard (Home, desktop)
@@ -619,19 +711,20 @@ Useful for prep: which decks show up at a given store or event?
 
 ### Full export (JSON bundle) — `/export`
 
-`buildExportBundle` (`src/utils/exportBundle.ts`) writes a single self-describing file, **bundle version 4**: matches grouped by series with their games inside, `seriesRows` (the raw `series` table, so zero-game series survive), `testingPlans`, decks with every version's decklist, roles, card count and a **diff against the previous version**, sessions, archetypes, the M3 personal tables (`archetypeMappings`, `competitivePeriods`, `tournamentPeriodOverrides`), optionally `officialImports`, and a `summary`.
+`buildExportBundle` (`src/utils/exportBundle.ts`) writes a single self-describing file, **bundle version 5**: matches grouped by series with their games inside, `seriesRows` (the raw `series` table, so zero-game series survive), `testingPlans`, decks with every version's decklist, roles, card count and a **diff against the previous version**, sessions, archetypes, the M3 personal tables (`archetypeMappings`, `competitivePeriods`, `tournamentPeriodOverrides`), the saved `metaSnapshots` (v5), optionally `officialImports`, and a `summary`.
 
 | Part | Content |
 |---|---|
 | Each `matches[]` entry | `seriesId`, `result`, `gamesWon`, `gamesLost`, `date`, opponent, my deck labels, plus `end`, `status` (`verified` \| `legacy_assumed_finalized` \| `not_finalized`), `resultOverride` `testingPlanId` when the match is in a plan, and `inconsistent: true` when the series is flagged `row_games_mismatch`; `games` is empty for a series recorded with no games |
-| `summary` | Counts of matches, games, sessions, decks, `testingPlans`, `notFinalizedMatches`, `inconsistentMatches`, `legacyAssumedMatches`; `overallWinRate` = match win rate with a Wilson 95% interval, **`null` when there are no matches** |
-| `codebook` | Defines every field and states the caveats an analysis would otherwise get wrong: which numbers are self-reported, that `primaryCause` describes the match and is empty on wins, that `unseenCards` means prized *or* still in the deck. Entries added in v2: `myDeckVersionId`, `end`, `status`, `legacy_assumed_finalized`, `resultOverride`. Added in v3: `testingPlans`, `testingPlanId`, `addedToPlanAt`. Added in v4: `archetypeMappings`, `competitivePeriods`, `tournamentPeriodOverrides`, `officialImports` |
+| `summary` | Counts of matches, games, sessions, decks, `testingPlans`, `metaSnapshots`, `notFinalizedMatches`, `inconsistentMatches`, `legacyAssumedMatches`; `overallWinRate` = match win rate with a Wilson 95% interval, **`null` when there are no matches** |
+| `codebook` | Defines every field and states the caveats an analysis would otherwise get wrong: which numbers are self-reported, that `primaryCause` describes the match and is empty on wins, that `unseenCards` means prized *or* still in the deck. Entries added in v2: `myDeckVersionId`, `end`, `status`, `legacy_assumed_finalized`, `resultOverride`. Added in v3: `testingPlans`, `testingPlanId`, `addedToPlanAt`. Added in v4: `archetypeMappings`, `competitivePeriods`, `tournamentPeriodOverrides`, `officialImports`. Added in v5: `metaSnapshots`, `archetypeId` (deck and version), `origin` (manual or meta plan) |
 | `archetypeMappings`, `competitivePeriods`, `tournamentPeriodOverrides` (v4) | The personal v6 tables, as stored. Always present (empty arrays when there is nothing) |
+| `metaSnapshots` (v5) | Every saved snapshot, as stored. Always present (empty when there is none). Deck and version rows carry their optional `archetypeId`, and plans their `origin`, as stored |
 | `officialImports` (v4, optional) | The stored documents of manual official imports (format `lgs-official-dataset` v1), written only when the Export page box **Include imported official datasets (N)** is ticked. The box shows only when at least one import exists and is off by default. The `lgs-meta` provider cache (tournaments, standings, pairings, decklists, jobs, budget) is never in the bundle: it can be downloaded again |
 
 Raw game logs are optional to keep the file small.
 
-`parseExportBundle` reads it back and refuses anything that is not one of our exports (wrong format, a newer bundle version, missing matches or decks). **`seriesRows` are validated on restore**: each must have string `id`, `sessionId`, `createdAt`, `updatedAt`, an object `context` and a valid `verification`; otherwise the whole restore is refused as malformed. **`testingPlans` are validated too** (string ids and labels, a targets array); malformed plans refuse the whole restore. A plan's `revisions`, `skillObjectives` and `origin` may be absent in an older or hand-made file: the reader leaves them absent (see the merge rule). **The v4 tables are validated the same way** (mapping `id`, `provider`, `externalId`, `archetypeId`, `mappedBy`; period fields and enums; override `id`, `tournamentId`, `periodId`), and every `officialImports` entry must pass the official dataset schema; anything malformed refuses the whole restore. A v1, v2 or v3 bundle restores as before and leaves the M3 tables and `lgs-meta` untouched.
+`parseExportBundle` reads it back and refuses anything that is not one of our exports (wrong format, a newer bundle version, missing matches or decks). **`seriesRows` are validated on restore**: each must have string `id`, `sessionId`, `createdAt`, `updatedAt`, an object `context` and a valid `verification`; otherwise the whole restore is refused as malformed. **`testingPlans` are validated too** (string ids and labels, a targets array); malformed plans refuse the whole restore. A plan's `revisions`, `skillObjectives` and `origin` may be absent in an older or hand-made file: the reader leaves them absent (see the merge rule). **The v4 tables are validated the same way** (mapping `id`, `provider`, `externalId`, `archetypeId`, `mappedBy`; period fields and enums; override `id`, `tournamentId`, `periodId`), and every `officialImports` entry must pass the official dataset schema; anything malformed refuses the whole restore. A v1, v2 or v3 bundle restores as before and leaves the M3 tables and `lgs-meta` untouched. **`metaSnapshots` (v5) are validated** too: each needs string `id`, `name` and `createdAt`, an object `methodology` and arrays `archetypes` and `matchupCells`, otherwise the file is refused with "This backup has malformed meta snapshots and was not restored". A v1 to v4 bundle restores as before and leaves the snapshots untouched; a bundle with a version above 5 is refused as written by a newer app.
 
 ### Restore merge rule
 
@@ -640,6 +733,7 @@ Raw game logs are optional to keep the file small.
 - For `series` rows, `verification`, `end` and `resultOverride` travel **as a unit**: when the backup states a verification, its `end` and `resultOverride` replace the local ones (a `legacy_assumed` backup row drops a local `end`), so a row never ends up verified without an `end` or the reverse.
 - A plan the device does not have gets `revisions: []`, `skillObjectives: []` and `origin: { kind: 'manual' }` when the backup leaves them out. A plan that exists locally keeps its own values for any of those the backup leaves out, so restoring an older backup never wipes revision history.
 - An `archetypeMappings` row: a local `mappedBy: 'user'` row is kept as it is over a backup `auto` row. A backup `user` row replaces the local row, `auto` or `user`.
+- **Meta snapshots are never changed by a restore**: inside the same transaction, a snapshot this device lacks is added and one it has is kept exactly as it is (not even written again). A meta plan whose snapshot is not on the device restores with its origin and reads "Snapshot missing".
 - After the merge, `reconcileLegacyLinks()` runs to link deck versions and series ids.
 - **Official datasets** are restored after the personal transaction, into `lgs-meta`, through the normal import (`importOfficialDataset`). A dataset whose tournaments are already on the device is skipped (the import refuses it without writing); the others are imported again, pinned, with their archetypes resolved as on a manual import. The restore result reports `officialImports: { added, skipped }`.
 - **Dangling plan references** (series whose plan is not in the backup nor on this device) are kept as they are and reported in the restore result (`danglingPlanRefs`).

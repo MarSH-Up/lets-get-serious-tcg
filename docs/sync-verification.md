@@ -114,6 +114,52 @@ Notes for every scenario: inspect rows in the browser console with `db` (dev ser
 | Expected handling | Treated as "no plan" in stats; History shows "plan missing" with a clear action. |
 | Check | Not applicable in M1. Mark "deferred to M2". |
 
+## M4: meta snapshots and deck archetypes (pending, needs Mario's development database)
+
+Status: **pending manual check**. Not run: the Dexie Cloud development database was not available when M4 was integrated (v1.8.0). Schema v7 adds the synced table `metaSnapshots` (no upgrade function) and the optional `Deck.archetypeId` / `DeckVersion.archetypeId` fields. Do not roll schema v7 out to the production cloud database before these scenarios pass on the development instance and a full export backup exists.
+
+Setup: as above, but both profiles run the M4 build (this branch, v1.8.0), signed in to the development database with the same account. Device A and device B are two browser profiles. Each device needs some meta data downloaded (Meta, Start the default download, or a small Tournaments selection) and one deck with a version.
+
+### M4-S1. A snapshot created on A appears on B unchanged
+
+| | |
+|---|---|
+| Steps | 1. On A, Meta, Top archetypes, Save snapshot, save. 2. Sync A, then B. 3. On B open Meta, Snapshots, and the new snapshot. |
+| Expected handling | B shows the snapshot with the same name, date, filters, coverage, archetype rows and matrix cells as A. It renders from the snapshot alone, even if B's downloaded data differs (try Coverage, "Clear downloaded data" on B first). |
+| Check | `await db.metaSnapshots.toArray()` on both devices: same ids and identical rows. |
+
+### M4-S2. A plan made on B from A's snapshot
+
+| | |
+|---|---|
+| Steps | 1. On B, from the snapshot of M4-S1, tap "Plan from this snapshot" (strategy "share"), continue, save. 2. Sync B, then A. |
+| Expected handling | A shows the plan with its targets and its origin card naming the snapshot. |
+| Check | The plan row has `origin.kind === 'meta'` and `origin.snapshotId` equal to the snapshot id on both devices. Deleting that snapshot on A is refused ("Used by: ...") while the plan exists. |
+
+### M4-S3. Snapshot deleted on A while B is offline and has a plan from it
+
+| | |
+|---|---|
+| Steps | 1. Save a second snapshot on A and sync both. 2. Take B offline. 3. On B, build and save a plan from the second snapshot. 4. On A (online), delete the second snapshot (allowed: A does not know B's plan yet). 5. Bring B online and sync both. |
+| Expected handling | Both devices converge: the snapshot is gone and B's plan stays, keeps its targets and its origin, and its origin card reads "Snapshot missing". Nothing crashes on the plan, the plan list or the plan form. |
+| Check | `await db.metaSnapshots.get(id)` is undefined on both; the plan row is unchanged on both. |
+
+### M4-S4. Deck archetype set on both devices converges
+
+| | |
+|---|---|
+| Steps | 1. Take both devices offline. 2. On A set the deck's competitive archetype to X (Decks, Set competitive archetype); on B set the same deck's archetype to Y and a version's override to Z. 3. Bring both online and sync. |
+| Expected handling | Both devices end with the same `Deck.archetypeId` (last write wins, X or Y) and the version override Z on both. "You vs the field" shows the same archetype on both. |
+| Check | `await db.decks.get(id)` and `await db.deckVersions.get(versionId)` match on both devices. |
+
+### M4-S5. Restore of an older backup with snapshots present
+
+| | |
+|---|---|
+| Steps | 1. With snapshots on A, restore an export made before M4 (bundle v4) on A. 2. Sync both. |
+| Expected handling | No snapshot changes or disappears on either device; the restore only adds or merges the backup's rows. |
+| Check | `await db.metaSnapshots.toArray()` identical before and after on both devices. |
+
 ## Results
 
 Fill one row per scenario per run. Record the build (git SHA or tag) of each device.
@@ -130,5 +176,10 @@ Fill one row per scenario per run. Record the build (git SHA or tag) of each dev
 |  | M1 / M1 | S8 |  |  |
 |  | v1.4.0 / M1 | S10 |  |  |
 |  | n/a | S9 | deferred to M2 |  |
+|  | M4 / M4 | M4-S1 | pending (dev database not available) |  |
+|  | M4 / M4 | M4-S2 | pending |  |
+|  | M4 / M4 | M4-S3 | pending |  |
+|  | M4 / M4 | M4-S4 | pending |  |
+|  | M4 / M4 | M4-S5 | pending |  |
 
 Outcome: all of S1 to S8 and S10 pass (or are explicitly deferred by Mario) AND a full export backup exists, then the schema may be rolled out to the production cloud database.

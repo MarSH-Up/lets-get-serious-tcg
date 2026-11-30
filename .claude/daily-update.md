@@ -93,3 +93,11 @@ Developer: Mario
 - App version is now v1.7.0 (not deployed)
 - Clicking a player's name in a tournament's standings opens that player's decklist
 - Second on-screen check of the Meta section on desktop and phone size: tournament list, decklists, copy list, official import and its delete, filters and empty states all behave as expected; two small visual touch-ups (dates stay on one line, shorter Filters tile text)
+- Connected testing (M4) is wired into the app. The Meta page now has four new tiles: Matchups (how each archetype does against each other one, from tournament pairings), Trends (share and win rate week by week), You vs the field (your own results with a deck against the same matchups in the field) and Snapshots
+- The Meta page can save a snapshot of what it shows ("Save snapshot" next to All archetypes) and opens it right away; a saved snapshot never changes afterwards, even after clearing downloaded data
+- Matchups, Trends and the archetype page now describe mirror matches with the same words and numbers, and share one "Include mirrors" switch
+- An archetype page now says plainly that decklists without a standing belong to no archetype
+- Clear all data in Settings also removes saved snapshots
+- Backups now include saved snapshots, deck archetypes and where a plan came from. Restoring an older backup still works, never changes a saved snapshot, and keeps a plan made from a snapshot even when that snapshot is gone
+- Documented how the matchup numbers, snapshots, benchmark and plans from the meta are computed, and listed the cloud sync checks for snapshots that still need Mario's test database
+- App version is now v1.8.0 (not deployed)

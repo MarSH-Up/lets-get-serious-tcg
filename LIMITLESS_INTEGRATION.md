@@ -227,3 +227,14 @@ An archetype is `{ id?, name, icons? }`: it resolves by id, then by exact name; 
   ]
 }
 ```
+
+## M4: how the downloaded data feeds the matchup matrix (v1.8.0)
+
+M4 adds no request: the matrix, trends, archetype page, benchmark and snapshots read only what M3 already stored in `lgs-meta`, and never enqueue a download. Missing data shows as coverage ("Based on X of Y matching tournaments") with links to `/meta` and `/meta/tournaments`, where the download prompts live. The request budget stays 40 per 5 minutes.
+
+- **Limitless Play pairings** (`pairings` endpoint, `individualPairings`) are the main source. Each pairing is turned into one match between the two players' archetypes, read from their standings and resolved through the archetype mappings. It counts in the "Valid pairing record" only with two players, both archetypes classified and a known outcome. Byes, double losses, unknown outcomes, unclassified players, other-phase rounds and multideck events are excluded and counted (`validPairingRecord`, `src/meta/metaStats.ts`). Tournaments whose details are not downloaded yet (multideck unknown) are kept.
+- **Official aggregate matchup counts** (`aggregateMatchupCounts` in an imported `lgs-official-dataset`) feed the matrix only for a tournament that has no individual pairings. Each row `{ a, b, wins, losses, ties }` adds wins, losses and ties from a's side and the flip to (b, a). When a dataset carries both orientations of a pair, only one counts (the other is a duplicate). Mirror rows and rows with an archetype that does not resolve are excluded and counted, since the dataset's mirror semantics are unknown. Aggregate rows have no phase, so with a Swiss or Top cut filter they are left out and counted as "without phase".
+- **Standings** keep feeding the meta share and the official tournament record ("Official record"). That record is never merged with the valid pairing record and never appears in a matrix cell.
+- A tournament reads as provisional while it is live (the M3 completion rule), and so do the matrix figures that include it.
+
+The full matrix definitions (orientation, ties, mirrors, coverage) are in `DATA_MODEL.md`, section Connected testing (M4).
