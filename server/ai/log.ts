@@ -7,6 +7,8 @@ export interface ReviewLog {
   tier: string
   outcome: 'tool_calls' | 'completed' | 'error'
   code?: AiErrorCode
+  /** The model provider's HTTP status on an upstream failure; never its body. */
+  upstreamStatus?: number
   ms: number
   inputTokens?: number
   outputTokens?: number
@@ -29,6 +31,7 @@ export function logReview(entry: ReviewLog, sink: (line: string) => void = defau
     outcome: entry.outcome,
   }
   if (entry.code !== undefined) line.code = entry.code
+  if (entry.upstreamStatus !== undefined && Number.isInteger(entry.upstreamStatus)) line.upstreamStatus = entry.upstreamStatus
   line.ms = entry.ms
   if (entry.inputTokens !== undefined) line.inputTokens = entry.inputTokens
   if (entry.outputTokens !== undefined) line.outputTokens = entry.outputTokens

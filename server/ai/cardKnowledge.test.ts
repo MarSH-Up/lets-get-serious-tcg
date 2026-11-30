@@ -78,14 +78,39 @@ describe('card knowledge adapter', () => {
 
   it('a key miss falls back to the name and keeps both limitations', () => {
     const answer = answerCard(source, { name: 'Probe Energy', setCode: 'TST', number: '99' })
-    expect(answer.status).toBe('found')
+    // The exact print is not in the data: the name match is shown, but never as a clean found (coverage 0 of 1).
+    expect(answer.status).toBe('ambiguous')
     expect(answer.cards.map(c => c.key)).toEqual(['TST|9'])
     expect(answer.limitation).toContain('TST|99')
+    expect(answer.limitation).toContain('may be a different print')
+    expect(cardToolResult(answer, source, NOW)).toMatchObject({ coverage: { numerator: 0, denominator: 1 } })
 
     const both = answerCard(source, { name: 'Testmon', setCode: 'XXX', number: '1' })
     expect(both.status).toBe('ambiguous')
     expect(both.limitation).toContain('XXX|1')
     expect(both.limitation).toContain('2 cards')
+  })
+
+  it('a key whose card has another name is ambiguous, not found', () => {
+    const answer = answerCard(source, { name: 'Testmon', setCode: 'TST', number: '9' })
+    expect(answer.status).toBe('ambiguous')
+    expect(answer.cards.map(c => c.key)).toEqual(['TST|9'])
+    expect(answer.limitation).toContain('Probe Energy')
+  })
+
+  it('preloadCards keeps every distinct print of the deck list and resolves event names through the name lookup', () => {
+    const twoPrints = [
+      { name: 'Testmon', setCode: 'TST', number: '1', quantity: 2 },
+      { name: 'Testmon', setCode: 'TSU', number: '4', quantity: 2 },
+      { name: 'Testmon', setCode: 'tst', number: '01', quantity: 1 },
+    ]
+    const answers = preloadCards(source, game(twoPrints, [event(1, ['Testmon'])]))
+    expect(answers.map(a => a.cards.map(c => c.key))).toEqual([['TST|1'], ['TSU|4'], ['TST|1', 'TSU|4']])
+    expect(answers[2].status).toBe('ambiguous')
+    expect(answers[2].limitation).toContain('2 cards')
+
+    const onePrint = preloadCards(source, game([twoPrints[0]], [event(1, ['Testmon'])]))
+    expect(onePrint.map(a => a.status)).toEqual(['found'])
   })
 
   it('unknown name is missing with a limitation sentence', () => {
