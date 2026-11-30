@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { db } from '../db/database'
 import { removeSession, restoreRemovedSession } from './useSessions'
@@ -93,6 +93,8 @@ async function dump() {
 }
 
 describe('removing a session and its AI reviews', () => {
+  afterEach(() => vi.restoreAllMocks())
+
   beforeEach(async () => {
     await db.open()
     await Promise.all([db.sessions.clear(), db.matchLogs.clear(), db.series.clear(), db.aiReviews.clear()])
@@ -134,6 +136,37 @@ describe('removing a session and its AI reviews', () => {
     const removed = await removeSession('s1')
     expect(removed?.reviews).toEqual([])
     await restoreRemovedSession(removed!)
+
+    expect(await dump()).toEqual(before)
+  })
+
+  it('keeps the reviews of a game that lives in another session, and undo restores exactly what went', async () => {
+    // A suspicious legacy series whose games disagree on the session.
+    await db.matchLogs.put(game('g2', 's2', 'ser1'))
+    const before = await dump()
+
+    const removed = await removeSession('s1')
+
+    expect(removed?.reviews.map(r => r.id).sort()).toEqual(['r1', 'rl'])
+    expect(await db.aiReviews.get('r2')).toBeDefined()
+    expect(await db.aiReviews.get('synth')).toBeDefined()
+    expect(await db.matchLogs.get('g2')).toBeDefined()
+
+    await restoreRemovedSession(removed!)
+
+    expect(await dump()).toEqual(before)
+  })
+
+  it('a series review goes with the session only when nothing of the series stays', async () => {
+    const removed = await removeSession('s1')
+    expect(removed?.reviews.map(r => r.id)).toContain('synth')
+  })
+
+  it('a failure while deleting the reviews leaves the session, its games and its reviews', async () => {
+    const before = await dump()
+    vi.spyOn(db.aiReviews, 'bulkDelete').mockRejectedValue(new Error('disk full'))
+
+    await expect(removeSession('s1')).rejects.toThrow('disk full')
 
     expect(await dump()).toEqual(before)
   })

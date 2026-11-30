@@ -11,6 +11,24 @@ export interface DeletedSession {
 }
 
 /**
+ * Series ids that vanish with the session: no row of another session and no game
+ * outside the session is left. A legacy series whose games disagree on the session
+ * can survive in part, and its series-level reviews then stay.
+ */
+async function seriesRemovedEntirely(sessionId: string, seriesIds: string[], deletedGameIds: Set<string>): Promise<string[]> {
+  const [rows, linked, standalone] = await Promise.all([
+    db.series.bulkGet(seriesIds),
+    db.matchLogs.where('seriesId').anyOf(seriesIds).toArray(),
+    db.matchLogs.bulkGet(seriesIds),
+  ])
+  const survives = new Set<string>()
+  rows.forEach(r => { if (r && r.sessionId !== sessionId) survives.add(r.id) })
+  linked.forEach(g => { if (!deletedGameIds.has(g.id) && g.seriesId) survives.add(g.seriesId) })
+  standalone.forEach(g => { if (g && g.seriesId === undefined && !deletedGameIds.has(g.id)) survives.add(g.id) })
+  return seriesIds.filter(id => !survives.has(id))
+}
+
+/**
  * Removes a session together with everything logged in it, and returns what
  * was removed so the caller can offer an undo. Deleting a session while
  * keeping its games or series would leave rows nothing points at, so all go.
@@ -26,11 +44,13 @@ export async function removeSession(sessionId: string): Promise<DeletedSession |
     // A legacy game without a seriesId is a series keyed by its own id.
     const gameIds = games.map(g => g.id)
     const seriesIds = [...new Set([...series.map(r => r.id), ...games.map(g => g.seriesId ?? g.id)])]
+    const removedSeries = await seriesRemovedEntirely(sessionId, seriesIds, new Set(gameIds))
     const [ofGames, ofSeries] = await Promise.all([
       db.aiReviews.where('gameId').anyOf(gameIds).toArray(),
-      db.aiReviews.where('seriesId').anyOf(seriesIds).toArray(),
+      db.aiReviews.where('seriesId').anyOf(removedSeries).toArray(),
     ])
-    const reviews = [...new Map([...ofGames, ...ofSeries].map(r => [r.id, r])).values()]
+    // Per-game reviews are caught by gameId; a game of another session keeps its review.
+    const reviews = [...new Map([...ofGames, ...ofSeries.filter(r => r.gameId === undefined)].map(r => [r.id, r])).values()]
     await db.aiReviews.bulkDelete(reviews.map(r => r.id))
     await db.matchLogs.bulkDelete(gameIds)
     await db.series.bulkDelete(series.map(r => r.id))

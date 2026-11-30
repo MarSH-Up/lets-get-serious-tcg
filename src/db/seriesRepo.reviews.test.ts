@@ -220,6 +220,23 @@ describe('deleting games and series removes their AI reviews', () => {
     expect(await db.aiReviews.get('r2')).toBeUndefined()
   })
 
+  it('undo of a mutation that created games deletes their reviews with them', async () => {
+    const { row, games } = await createSeries(input())
+    const sortedGames = [...games].sort((a, b) => a.id.localeCompare(b.id))
+    const created = sortedGames[2]
+    await db.aiReviews.add(review('rc', { gameId: created.id, seriesId: row.id }))
+    const withoutNew = { ...(await db.series.get(row.id))!, id: row.id }
+    const m = {
+      before: { seriesId: row.id, row: withoutNew, games: sortedGames.slice(0, 2) },
+      after: { seriesId: row.id, row: withoutNew, games: sortedGames },
+    }
+
+    await undo(m)
+
+    expect(await db.matchLogs.get(created.id)).toBeUndefined()
+    expect(await db.aiReviews.get('rc')).toBeUndefined()
+  })
+
   it('a failure inside the transaction deletes nothing', async () => {
     const { row, games } = await seriesWithReviews()
     vi.spyOn(db.aiReviews, 'bulkDelete').mockRejectedValue(new Error('disk full'))

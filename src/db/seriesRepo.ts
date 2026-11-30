@@ -571,7 +571,12 @@ export async function undo(m: Mutation): Promise<void> {
 
     const restoredIds = new Set(m.before.games.map(g => g.id))
     const extra = current.games.filter(g => !restoredIds.has(g.id)).map(g => g.id)
-    if (extra.length > 0) await db.matchLogs.bulkDelete(extra)
+    if (extra.length > 0) {
+      await db.matchLogs.bulkDelete(extra)
+      // A review of a game created by the undone mutation goes with it, so no orphan stays.
+      // Practically reachable only inside the undo window: a review cannot finish that fast.
+      await deleteReviews(extra)
+    }
     if (m.before.games.length > 0) await db.matchLogs.bulkPut(m.before.games)
     if (m.reviews && m.reviews.length > 0) await db.aiReviews.bulkPut(m.reviews)
   })
