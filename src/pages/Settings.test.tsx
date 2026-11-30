@@ -5,6 +5,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom'
 import Settings from './Settings'
 import { db } from '../db/database'
+import { sampleSnapshot } from '../meta/__fixtures__/snapshot'
 import type { MatchLog, SeriesRow } from '../types'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
@@ -26,7 +27,7 @@ const game: MatchLog = {
 }
 
 beforeEach(async () => {
-  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear()])
+  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear(), db.metaSnapshots.clear()])
 })
 afterEach(cleanup)
 
@@ -41,5 +42,17 @@ describe('Clear all data', () => {
 
     await waitFor(async () => expect(await db.matchLogs.count()).toBe(0))
     expect(await db.series.count()).toBe(0)
+  })
+
+  it('removes saved meta snapshots too', async () => {
+    await db.metaSnapshots.put(sampleSnapshot())
+    await db.matchLogs.put(game)
+    render(<MemoryRouter><Settings /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all data' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete everything' }))
+
+    await waitFor(async () => expect(await db.matchLogs.count()).toBe(0))
+    expect(await db.metaSnapshots.count()).toBe(0)
   })
 })

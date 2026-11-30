@@ -131,6 +131,23 @@ function expectActionTile(name: string, kind: 'button' | 'link', size = '1x1') {
   return tile
 }
 
+/** The M4 entry tiles, in order after Tournaments: title, subtitle and route. */
+const ENTRY_TILES: Array<[string, string, string]> = [
+  ['Matchups', 'Valid pairing record', '/meta/matchups'],
+  ['Trends', 'Share by week', '/meta/trends'],
+  ['You vs the field', 'Benchmark', '/meta/benchmark'],
+  ['Snapshots', 'Frozen meta', '/meta/snapshots'],
+]
+
+function entryTiles(): HTMLElement[] {
+  return ENTRY_TILES.map(([title, sub, href]) => {
+    const tile = expectActionTile(title, 'link')
+    expect(tile.getAttribute('href')).toBe(href)
+    expect(within(tile).getByText(sub)).toBeTruthy()
+    return tile
+  })
+}
+
 /** Unanswered first-download question while the filters also reach beyond what is downloaded. */
 async function oneDownloadPromptAtATime() {
   await metaDb.tournaments.bulkPut([playTournament(0, 3), playTournament(1, 4, { players: 40 })])
@@ -175,11 +192,17 @@ function Where() {
   return <output data-testid="search">{search}</output>
 }
 
+function SnapshotPage() {
+  const { pathname } = useLocation()
+  return <p data-testid="snapshot-page">{pathname}</p>
+}
+
 function renderOverview(path = '/meta') {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/meta" element={<><MetaOverview /><Where /></>} />
+        <Route path="/meta/snapshots/:id" element={<SnapshotPage />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -527,12 +550,51 @@ describe('Meta overview on a phone', () => {
       sync,
       expectActionTile('Filters', 'button'),
       expectActionTile('Tournaments', 'link'),
+      ...entryTiles(),
       expectActionTile('Import official data', 'button'),
       expectActionTile('Periods', 'button'),
     ]
     const grid = sync.parentElement as HTMLElement
     expect(grid.className).toContain('grid-cols-2')
     for (const tile of tiles) expect(tile.parentElement).toBe(grid)
+  })
+
+  it('entry tiles link to matchups, trends, benchmark and snapshots', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await seedTwo()
+    renderOverview()
+    await screen.findByRole('link', { name: 'Matchups' })
+    const tiles = entryTiles()
+    const tournaments = screen.getByRole('link', { name: 'Tournaments' })
+    expect(tournaments.nextElementSibling).toBe(tiles[0])
+  })
+
+  it('Save snapshot freezes the meta shown and opens the saved snapshot', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await seedTwo()
+    renderOverview()
+    const top = await waitFor(() => tileOf('Top archetypes'))
+    const open = await within(top).findByRole('button', { name: 'Save snapshot' })
+    expect(open.className).toMatch(/min-h-1[01]/)
+    fireEvent.click(open)
+    const sheet = await screen.findByRole('dialog', { name: 'Save snapshot' })
+    const save = await within(sheet).findByRole('button', { name: 'Save snapshot' })
+    await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false))
+    fireEvent.click(save)
+    const page = await screen.findByTestId('snapshot-page')
+    const [saved] = await db.metaSnapshots.toArray()
+    expect(saved).toBeDefined()
+    expect(page.textContent).toBe(`/meta/snapshots/${saved.id}`)
+    expect(saved.coverage.classifiedEntries).toBeGreaterThan(0)
+  })
+
+  it('no Save snapshot action while nothing is classified', async () => {
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await metaDb.tournaments.bulkPut([B])
+    renderOverview()
+    await waitFor(() => tileOf('Top archetypes'))
+    expect(screen.queryByRole('button', { name: 'Save snapshot' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Snapshots' })).toBeTruthy()
   })
 
   it('shows one download prompt at a time: the first-download question, then the filter one', async () => {
@@ -574,7 +636,7 @@ describe('Meta overview on desktop', () => {
     desktop = true
     await oneDownloadPromptAtATime()
   })
-  it('desktop: four equal action tiles in one four-column grid, title kept with its summary', async () => {
+  it('desktop: eight equal action tiles in one four-column grid, title kept with its summary', async () => {
     desktop = true
     localStorage.setItem(AUTO_SYNC_KEY, 'true')
     await seedTwo()
@@ -583,6 +645,7 @@ describe('Meta overview on desktop', () => {
     const tiles = [
       expectActionTile('Sync', 'button'),
       expectActionTile('Tournaments', 'link'),
+      ...entryTiles(),
       expectActionTile('Import official data', 'button'),
       expectActionTile('Periods', 'button'),
     ]
@@ -593,6 +656,17 @@ describe('Meta overview on desktop', () => {
     // One column: a grid here lets the full-width tile create a second column and squeeze the tile rows.
     expect(page.className).toContain('flex-col')
     expect(screen.queryByRole('button', { name: 'Filters' })).toBeNull()
+  })
+  it('desktop: entry tiles and Save snapshot', async () => {
+    desktop = true
+    localStorage.setItem(AUTO_SYNC_KEY, 'true')
+    await seedTwo()
+    renderOverview()
+    await screen.findByRole('link', { name: 'Matchups' })
+    entryTiles()
+    const top = await waitFor(() => tileOf('Top archetypes'))
+    fireEvent.click(await within(top).findByRole('button', { name: 'Save snapshot' }))
+    expect(await screen.findByRole('dialog', { name: 'Save snapshot' })).toBeTruthy()
   })
   it('desktop: the Coverage tile shows download progress and the request-limit wait', async () => {
     desktop = true

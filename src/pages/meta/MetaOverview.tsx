@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { CalendarDays, FileInput, RefreshCw, SlidersHorizontal, Trophy } from 'lucide-react'
+import { CalendarDays, Camera, FileInput, Grid3x3, RefreshCw, Scale, SlidersHorizontal, TrendingUp, Trophy } from 'lucide-react'
 import { BentoGrid, BentoTile, StatTile } from '@/components/bento'
 import { ArchetypeShareList } from '@/components/meta/ArchetypeShareList'
 import { CoveragePanel } from '@/components/meta/CoveragePanel'
@@ -11,10 +12,12 @@ import { FilterSheet } from '@/components/meta/FilterSheet'
 import { MetaSheet } from '@/components/meta/MetaSheet'
 import { OfficialImportDialog } from '@/components/meta/OfficialImportDialog'
 import { PeriodsSheet } from '@/components/meta/PeriodsSheet'
+import { SaveSnapshotSheet } from '@/components/meta/SaveSnapshotSheet'
 import { basedOn, clockTime, countdown, filterSummary, plural } from '@/components/meta/format'
 import { Button } from '@/components/ui/button'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
-import { useMetaFilters } from '@/meta/filters'
+import { useMetaDataset } from '@/meta/dataset'
+import { useMetaFilters, type MetaFilters } from '@/meta/filters'
 import {
   autoConsentAnswered,
   defaultDownloadSpecs,
@@ -30,6 +33,7 @@ import {
   type FilteredMeta,
 } from '@/meta/hooks'
 import { MIN_REQUEST_SPACING_MS } from '@/meta/limits'
+import { META_PATHS, snapshotHref } from '@/meta/paths'
 import { useCompetitivePeriods } from '@/meta/periods'
 import { etaMs, formatEta } from '@/meta/sync/budget'
 import { jobId, type JobSpec } from '@/meta/sync/jobs'
@@ -45,7 +49,7 @@ import {
 } from '@/meta/sync/useMetaSync'
 import { formatPct } from '@/utils/wilson'
 
-type Sheet = 'filters' | 'coverage' | 'periods' | 'import' | 'archetypes'
+type Sheet = 'filters' | 'coverage' | 'periods' | 'import' | 'archetypes' | 'snapshot'
 
 const DAY_MS = 86_400_000
 const TOP_ARCHETYPES = 6
@@ -162,6 +166,26 @@ function useDiscovery(meta: FilteredMeta | undefined, status: MetaSyncStatus | u
     if (days === null || paused) return
     startDiscovery(days, new Date(), { force: widened }).catch(() => undefined)
   }, [days, widened, lastRunId, lastFinishedAt, paused])
+}
+
+/**
+ * The save sheet, mounted only while open: the matrix the snapshot needs is computed here, not on every
+ * Overview render. Opens the saved snapshot's page.
+ */
+function SaveSnapshotHost({ filters, onClose }: { filters: MetaFilters; onClose: () => void }): JSX.Element | null {
+  const navigate = useNavigate()
+  const dataset = useMetaDataset(filters)
+  if (!dataset) return null
+  return (
+    <SaveSnapshotSheet
+      open
+      onOpenChange={open => {
+        if (!open) onClose()
+      }}
+      dataset={dataset}
+      onSaved={id => navigate(snapshotHref(id))}
+    />
+  )
 }
 
 interface Consent {
@@ -298,9 +322,15 @@ export function MetaOverview(): JSX.Element {
           <p className="mt-2 text-xs text-muted-foreground">
             Share of classified entries · {coverageLine(meta)}
           </p>
-          <Button variant="outline" className="mt-2 min-h-10 self-start" onClick={() => setSheet('archetypes')}>
-            All archetypes
-          </Button>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button variant="outline" className="min-h-10" onClick={() => setSheet('archetypes')}>
+              All archetypes
+            </Button>
+            <Button variant="outline" className="min-h-10" onClick={() => setSheet('snapshot')}>
+              <Camera aria-hidden />
+              Save snapshot
+            </Button>
+          </div>
         </>
       )}
     </>
@@ -341,6 +371,7 @@ export function MetaOverview(): JSX.Element {
       <MetaSheet open={sheet === 'archetypes'} onOpenChange={close} title="All archetypes" description={coverageLine(meta)}>
         <ArchetypeShareList share={meta.share} variant={isDesktop ? 'table' : 'list'} />
       </MetaSheet>
+      {sheet === 'snapshot' && <SaveSnapshotHost filters={filters} onClose={() => setSheet(null)} />}
     </>
   )
   const summary = filterSummary(filters, meta.window)
@@ -354,7 +385,15 @@ export function MetaOverview(): JSX.Element {
       onClick={() => setSheet('coverage')}
     />
   )
-  const tournamentsTile = <ActionTile title="Tournaments" sub="Browse and download" icon={<Trophy />} to="/meta/tournaments" />
+  const tournamentsTile = <ActionTile title="Tournaments" sub="Browse and download" icon={<Trophy />} to={META_PATHS.tournaments} />
+  const entryTiles = (
+    <>
+      <ActionTile title="Matchups" sub="Valid pairing record" icon={<Grid3x3 />} to={META_PATHS.matchups} />
+      <ActionTile title="Trends" sub="Share by week" icon={<TrendingUp />} to={META_PATHS.trends} />
+      <ActionTile title="You vs the field" sub="Benchmark" icon={<Scale />} to={META_PATHS.benchmark} />
+      <ActionTile title="Snapshots" sub="Frozen meta" icon={<Camera />} to={META_PATHS.snapshots} />
+    </>
+  )
   const importTile = (
     <ActionTile title="Import official data" sub="Official datasets" icon={<FileInput />} onClick={() => setSheet('import')} />
   )
@@ -402,6 +441,7 @@ export function MetaOverview(): JSX.Element {
         <div className="grid grid-cols-4 gap-3">
           {syncTile('1x1')}
           {tournamentsTile}
+          {entryTiles}
           {importTile}
           {periodsTile}
         </div>
@@ -438,6 +478,7 @@ export function MetaOverview(): JSX.Element {
         {syncTile('2x1')}
         <ActionTile title="Filters" sub="Source, date, size" icon={<SlidersHorizontal />} onClick={() => setSheet('filters')} />
         {tournamentsTile}
+        {entryTiles}
         {importTile}
         {periodsTile}
       </BentoGrid>
