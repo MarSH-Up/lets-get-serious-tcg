@@ -100,7 +100,7 @@ export async function selectMeta(filter: MetaToolFilter, now: Date): Promise<Met
       to: window.to,
       source: filter.source,
       minPlayers: filter.minPlayers,
-      periodId: period?.id ?? null,
+      periodId: period === null ? null : period.id.slice(0, 80),
     },
     tournaments,
     awaitingDetails: result.awaitingDetails.length,
@@ -127,6 +127,17 @@ export async function loadPairings(ids: string[]): Promise<{ pairings: MetaPairi
     metaDb.aggregateMatchups.where('tournamentId').anyOf(ids).toArray(),
   ])
   return { pairings, aggregateMatchups }
+}
+
+/** Decklists by standing id (a decklist id equals its standing id): only the rows asked for are read. */
+export async function loadDecklistsByStandingId(standingIds: string[]): Promise<Map<string, MetaDecklist>> {
+  if (standingIds.length === 0) return new Map()
+  const rows = await metaDb.decklists.bulkGet(standingIds)
+  const found = new Map<string, MetaDecklist>()
+  rows.forEach(row => {
+    if (row !== undefined) found.set(row.id, row)
+  })
+  return found
 }
 
 export async function loadDecklists(ids: string[]): Promise<MetaDecklist[]> {

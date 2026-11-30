@@ -1,13 +1,13 @@
-import { TOOL_INPUT_SCHEMAS } from '../../../shared/ai/tools.ts'
+import { MAX_ROWS_WITH_DECKLISTS, TOOL_INPUT_SCHEMAS, clampRate } from '../../../shared/ai/tools.ts'
 import type { ClientToolName, Coverage, ToolErrorCode, ToolName, ToolResult } from '../../../shared/ai/tools.ts'
 import { buildMatrix, cellStat, findCell } from '../../meta/matrix'
 import { metaShare } from '../../meta/metaStats'
 import { METHODOLOGY_VERSIONS } from '../../meta/methodology'
 import { tournamentStatus } from '../../meta/status'
-import type { MetaStanding, MetaTournament } from '../../meta/types'
+import type { MetaDecklist, MetaStanding, MetaTournament } from '../../meta/types'
 import { clip, fitToBytes, label } from './context'
 import type { ToolContext } from './context'
-import { loadDecklists, loadPairings, loadStandings, selectMeta } from './metaQueries'
+import { loadDecklistsByStandingId, loadPairings, loadStandings, selectMeta } from './metaQueries'
 import type { MetaSelection, MetaToolFilter } from './metaQueries'
 import type { ToolHandler } from './registry'
 
@@ -25,14 +25,15 @@ const MAX_ID = 80
 const NAME_MAX = 80
 const TOURNAMENT_NAME_MAX = 120
 const DATE_MAX = 30
-const SETTING_MAX = 30
 const SET_MAX = 20
 const NOTE_MAX = 200
 const DESCRIPTION_MAX = 240
 const MAX_DECKLIST_LINES = 40
-const MAX_ROWS_WITH_DECKLISTS = 5
 const MAX_CARD_COUNT = 60
-const SMALL_SAMPLE_NOTE = 'Rates under 10 matches are small samples'
+
+/** Pinned by a test: coverage is about the selection, the evidence for one cell is its own n. */
+export const MATCHUP_NOTE =
+  'Coverage counts every pairing of the selected tournaments, not this archetype\'s. A cell\'s sample is its own n. Valid pairing record from the asked side; ties are non-wins.'
 
 const NO_DATA_MESSAGE = 'No downloaded tournaments match this filter'
 
@@ -43,7 +44,6 @@ function failure(tool: ToolName, error: ToolErrorCode, message: string): ToolRes
 const invalid = (tool: ToolName): ToolResult => failure(tool, 'invalid_input', 'The arguments do not match this tool')
 const noData = (tool: ToolName): ToolResult => failure(tool, 'no_data', NO_DATA_MESSAGE)
 const id = (value: string): string => value.slice(0, MAX_ID)
-const clamp01 = (value: number): number => Math.min(1, Math.max(0, value))
 
 /** Validates with the shared schema, which is the contract; the cast only gives the checked value its type. */
 function checked<T>(tool: ClientToolName, input: unknown): T | null {
@@ -131,7 +131,7 @@ export const getMetaShares: ToolHandler = async (input, ctx) => {
       archetypeId: id(row.archetypeId),
       name: archetypeName(ctx, sel, row.archetypeId),
       entries: row.entries,
-      share: share.classifiedEntries === 0 ? null : clamp01(row.entries / share.classifiedEntries),
+      share: share.classifiedEntries === 0 ? null : clampRate(row.entries / share.classifiedEntries),
       officialRecord: {
         wins: row.officialRecord.wins,
         losses: row.officialRecord.losses,
@@ -170,11 +170,11 @@ export const getMetaMatchup: ToolHandler = async (input, ctx) => {
   if (args === null) return invalid('get_meta_matchup')
 
   const sel = await selectMeta(args, ctx.now)
-  if (sel.tournaments.length === 0) return noData('get_meta_matchup')
   const { archetypeId, opponentArchetypeId } = args
   if (!sel.names.has(archetypeId) || (opponentArchetypeId !== null && !sel.names.has(opponentArchetypeId))) {
     return failure('get_meta_matchup', 'not_found', 'No archetype has this id')
   }
+  if (sel.tournaments.length === 0) return noData('get_meta_matchup')
 
   const ids = sel.tournaments.map(t => t.id)
   const [{ standings }, { pairings, aggregateMatchups }] = await Promise.all([loadStandings(ids), loadPairings(ids)])
@@ -209,8 +209,8 @@ export const getMetaMatchup: ToolHandler = async (input, ctx) => {
         losses: cell.L,
         ties: cell.T,
         n: stat.sampleSize,
-        winRate: stat.rate === null ? null : clamp01(stat.rate),
-        tieRate: stat.tieRate === null ? null : clamp01(stat.tieRate),
+        winRate: stat.rate === null ? null : clampRate(stat.rate),
+        tieRate: stat.tieRate === null ? null : clampRate(stat.tieRate),
         small: stat.small,
       }
     }),
@@ -221,7 +221,7 @@ export const getMetaMatchup: ToolHandler = async (input, ctx) => {
     unit: 'pairings',
     provisional: matrix.provisional,
     exclusions: { ...matrix.exclusions, tournamentsWithoutData: matrix.tournaments - matrix.tournamentsWithData },
-    note: `Valid pairing record from this archetype's side, never the official record; ties count as non-wins; a mirror's n is its match count. ${SMALL_SAMPLE_NOTE}.`,
+    note: MATCHUP_NOTE,
   }
   const result = success(
     'get_meta_matchup',
@@ -246,17 +246,17 @@ function byPlacingThenSize(
   return x.standing.id < y.standing.id ? -1 : x.standing.id > y.standing.id ? 1 : 0
 }
 
+/** Lines kept (at most 40, valid counts only) and how many lines were left out. */
 function decklistLines(cards: { section: 'pokemon' | 'trainer' | 'energy'; count: number; set: string; number: string; name: string }[]) {
-  return cards
-    .filter(card => Number.isInteger(card.count) && card.count >= 1 && card.count <= MAX_CARD_COUNT)
-    .slice(0, MAX_DECKLIST_LINES)
-    .map(card => ({
-      section: card.section,
-      count: card.count,
-      name: clip(card.name, NAME_MAX),
-      set: clip(card.set, SET_MAX),
-      number: clip(card.number, SET_MAX),
-    }))
+  const valid = cards.filter(card => Number.isInteger(card.count) && card.count >= 1 && card.count <= MAX_CARD_COUNT)
+  const lines = valid.slice(0, MAX_DECKLIST_LINES).map(card => ({
+    section: card.section,
+    count: card.count,
+    name: clip(card.name, NAME_MAX),
+    set: clip(card.set, SET_MAX),
+    number: clip(card.number, SET_MAX),
+  }))
+  return { lines, leftOut: cards.length - lines.length }
 }
 
 export const getArchetypeResults: ToolHandler = async (input, ctx) => {
@@ -264,9 +264,9 @@ export const getArchetypeResults: ToolHandler = async (input, ctx) => {
   if (args === null) return invalid('get_archetype_results')
 
   const sel = await selectMeta(args, ctx.now)
-  if (sel.tournaments.length === 0) return noData('get_archetype_results')
   const { archetypeId, includeDecklists } = args
   if (!sel.names.has(archetypeId)) return failure('get_archetype_results', 'not_found', 'No archetype has this id')
+  if (sel.tournaments.length === 0) return noData('get_archetype_results')
 
   const { standings } = await loadStandings(sel.tournaments.map(t => t.id))
   const withStandings = new Set(standings.map(s => s.tournamentId))
@@ -284,28 +284,30 @@ export const getArchetypeResults: ToolHandler = async (input, ctx) => {
   const limit = includeDecklists ? Math.min(args.limit, MAX_ROWS_WITH_DECKLISTS) : args.limit
   const shown = matching.slice(0, limit)
 
-  const decklists = includeDecklists ? await loadDecklists([...new Set(matching.map(m => m.tournament.id))]) : []
-  const decklistOf = new Map(decklists.map(d => [`${d.tournamentId}\u0000${d.player}`, d]))
-  const key = (m: { standing: MetaStanding }): string => `${m.standing.tournamentId}\u0000${m.standing.player}`
-  const withoutDecklist = includeDecklists ? matching.filter(m => !decklistOf.has(key(m))).length : 0
+  // Decklist ids equal standing ids: only this archetype's lists are read, never the whole selection's.
+  const stored = includeDecklists ? await loadDecklistsByStandingId(matching.map(m => m.standing.id)) : new Map<string, MetaDecklist>()
+  const withoutDecklist = includeDecklists ? matching.filter(m => !stored.has(m.standing.id)).length : 0
 
+  let linesLeftOut = 0
   const rows = shown.map(m => {
     const { standing, tournament } = m
     const record = standing.record
-    const stored = includeDecklists ? decklistOf.get(key(m)) : undefined
+    const list = includeDecklists ? stored.get(standing.id) : undefined
+    const built = list === undefined ? null : decklistLines(list.cards)
+    linesLeftOut += built?.leftOut ?? 0
     return {
       tournament: {
-        id: id(tournament.id),
+        id: label(ctx, tournament.id, MAX_ID),
         name: label(ctx, tournament.name, TOURNAMENT_NAME_MAX),
         date: clip(tournament.date, DATE_MAX),
-        players: tournament.players ?? 0,
-        setting: clip(tournament.classification.setting, SETTING_MAX),
-        official: tournament.classification.official === 'yes',
+        players: tournament.players,
+        setting: tournament.classification.setting,
+        official: tournament.classification.official,
       },
       placing: standing.placing !== null && Number.isInteger(standing.placing) && standing.placing >= 1 ? standing.placing : null,
       player: ctx.alias(standing.player),
       record: { wins: record.wins, losses: record.losses, ties: record.ties, n: record.wins + record.losses + record.ties },
-      decklist: includeDecklists ? (stored === undefined ? null : decklistLines(stored.cards)) : null,
+      decklist: built === null ? null : built.lines,
     }
   })
 
@@ -319,12 +321,14 @@ export const getArchetypeResults: ToolHandler = async (input, ctx) => {
     provisional,
     exclusions: {
       ...(includeDecklists ? { withoutDecklist } : {}),
+      ...(linesLeftOut > 0 ? { decklistLinesLeftOut: linesLeftOut } : {}),
       tournamentsWithoutStandings,
       ...(multideck.length > 0 ? { multideckTournaments: multideck.length } : {}),
     },
     note:
       `Official records from standings, best placing first; players are per-review aliases.` +
-      (includeDecklists ? '' : ' Decklists were not requested.'),
+      (includeDecklists ? '' : ' Decklists were not requested.') +
+      (linesLeftOut > 0 ? ` ${linesLeftOut} decklist lines left out (over 40 lines or invalid count).` : ''),
   }
   const data = {
     filter: filterOut(sel),

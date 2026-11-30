@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { db } from '../../db/database'
 import { buildArchetypeResolver } from '../../meta/archetypeSync'
@@ -10,12 +10,12 @@ import { NOW, held, pairing, playTournament, seedArchetypeMappings, standing, te
 import type { DecklistEntry, PairingOutcome } from '../../providers/types'
 import { byteLength } from '../../../shared/ai/anonymize.ts'
 import { MAX_TOOL_RESULT_BYTES } from '../../../shared/ai/limits.ts'
-import { PLAYER_ALIAS_RE, toolResultSchema, validateToolInput } from '../../../shared/ai/tools.ts'
+import { EXCLUSION_KEY_RE, MAX_EXCLUSION_KEYS, PLAYER_ALIAS_RE, TOURNAMENT_SETTINGS, toolResultSchema, validateToolInput } from '../../../shared/ai/tools.ts'
 import type { ClientToolName, ToolResult } from '../../../shared/ai/tools.ts'
 import { createToolContext } from './context'
 import type { ToolContext } from './context'
 import { executeToolCall } from './executor'
-import { getArchetypeResults, getMetaMatchup, getMetaShares } from './metaTools'
+import { MATCHUP_NOTE, getArchetypeResults, getMetaMatchup, getMetaShares } from './metaTools'
 import { TOOL_HANDLERS } from './registry'
 
 const ZETA = 'ext-zeta'
@@ -118,7 +118,7 @@ interface MatchupData {
 }
 
 interface ResultRow {
-  tournament: { id: string; name: string; date: string; players: number; setting: string; official: boolean }
+  tournament: { id: string; name: string; date: string; players: number | null; setting: string; official: string }
   placing: number | null
   player: string
   record: { wins: number; losses: number; ties: number; n: number } | null
@@ -548,12 +548,12 @@ describe('get_archetype_results', () => {
     for (const m of MARKERS) expect(JSON.stringify(result)).not.toContain(m)
   })
 
-  it('players with no placing sort last and a missing player count is 0', async () => {
+  it('players with no placing sort last and a missing player count is null, never 0', async () => {
     const t = held(tour(3, { players: null }))
     await seedMeta({ tournaments: [t], standings: [{ ...standing(t, 1, ZETA), placing: null }, { ...standing(t, 2, ZETA), placing: 4 }] })
     const rows = (ok(await run('get_archetype_results', results({ minPlayers: 0 }))).data as ResultsData).rows
     expect(rows.map(r => r.placing)).toEqual([4, null])
-    expect(rows[0].tournament.players).toBe(0)
+    expect(rows[0].tournament.players).toBeNull()
   })
 
   it('an over-size result drops whole rows, flags truncated and keeps the denominator', async () => {
@@ -669,5 +669,281 @@ describe('contract and read-only behaviour', () => {
     await run('get_archetype_results', results({ includeDecklists: true }))
     await run('get_meta_shares', shares({ source: 'official' }))
     expect(await snapshot()).toEqual(before)
+  })
+})
+
+function importedTournament(slug: string, overrides: Partial<MetaTournament> = {}): MetaTournament {
+  return tour(3, {
+    id: `manual-import:${slug}:r1`,
+    provider: 'manual-import',
+    externalId: 'r1',
+    classification: { setting: 'in_person', official: 'yes', status: 'completed' },
+    granularity: ['tournamentMetadata', 'aggregateMetagameCounts'],
+    pinned: true,
+    provenance: { provider: 'manual-import', externalId: 'r1', importedAt: '2026-11-27T08:00:00.000Z', sourceUrl: null, sourceName: 'Fictional dataset' },
+    ...overrides,
+  })
+}
+
+async function mapManualImport(): Promise<void> {
+  await db.archetypeMappings.bulkPut(
+    [ZETA, GAMMA, ALPHA].map(e => ({
+      id: `manual-import:${e}`,
+      provider: 'manual-import' as const,
+      externalId: e,
+      archetypeId: e,
+      mappedBy: 'auto' as const,
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    })),
+  )
+}
+
+describe('fix round 1: labeling, cost and contract adoption', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('an unknown archetype is not_found even when nothing is downloaded', async () => {
+    for (const [name, args] of [
+      ['get_meta_matchup', matchup({ archetypeId: NAMES[0] })],
+      ['get_meta_matchup', matchup({ opponentArchetypeId: NAMES[0] })],
+      ['get_archetype_results', results({ archetypeId: NAMES[0] })],
+    ] as const) {
+      const result = await run(name, args)
+      expect(result).toMatchObject({ ok: false, error: 'not_found', message: 'No archetype has this id' })
+      expect(JSON.stringify(result)).not.toContain(NAMES[0])
+    }
+    expect(await run('get_meta_matchup', matchup())).toMatchObject({ ok: false, error: 'no_data' })
+  })
+
+  it('the matchup note says coverage counts every pairing of the selection and a cell sample is its own n', async () => {
+    const t = held(tour())
+    await seedMeta({ tournaments: [t], standings: pilots(t), pairings: [pair(t, 1, 1, 2, 'player1Win')] })
+    const result = ok(await run('get_meta_matchup', matchup()))
+    expect(result.coverage.note).toBe(
+      "Coverage counts every pairing of the selected tournaments, not this archetype's. A cell's sample is its own n. Valid pairing record from the asked side; ties are non-wins.",
+    )
+    expect(MATCHUP_NOTE.length).toBeLessThanOrEqual(200)
+  })
+
+  it('only the matching standings decklists are read, never another archetype', async () => {
+    const t = held(tour(3), ['decklists'])
+    const standings = [standing(t, 1, ZETA), standing(t, 2, ZETA), standing(t, 3, GAMMA), standing(t, 4, GAMMA)]
+    const decklists: MetaDecklist[] = standings.map((s, i) => ({
+      id: s.id,
+      tournamentId: t.id,
+      player: s.player,
+      cards: [card(i < 2 ? 'Zeta List Card' : 'Gamma Only Card')],
+    }))
+    decklists.splice(1, 1)
+    await seedMeta({ tournaments: [t], standings, decklists })
+    const bulkGet = vi.spyOn(metaDb.decklists, 'bulkGet')
+    const where = vi.spyOn(metaDb.decklists, 'where')
+    const toArray = vi.spyOn(metaDb.decklists, 'toArray')
+
+    const result = ok(await run('get_archetype_results', results({ includeDecklists: true })))
+    expect(bulkGet).toHaveBeenCalledTimes(1)
+    expect([...(bulkGet.mock.calls[0][0] as string[])].sort()).toEqual([standings[0].id, standings[1].id].sort())
+    expect(where).not.toHaveBeenCalled()
+    expect(toArray).not.toHaveBeenCalled()
+    expect(JSON.stringify(result)).not.toContain('Gamma Only Card')
+    expect(result.coverage.exclusions.withoutDecklist).toBe(1)
+    expect((result.data as ResultsData).rows.map(r => r.decklist === null)).toEqual([false, true])
+  })
+
+  it('without decklists asked, no decklist table is read at all', async () => {
+    const t = held(tour(3))
+    await seedMeta({ tournaments: [t], standings: tenStandings(t) })
+    const bulkGet = vi.spyOn(metaDb.decklists, 'bulkGet')
+    const where = vi.spyOn(metaDb.decklists, 'where')
+    ok(await run('get_archetype_results', results()))
+    expect(bulkGet).not.toHaveBeenCalled()
+    expect(where).not.toHaveBeenCalled()
+  })
+
+  it('official and setting are reported as stored, never coerced', async () => {
+    const stored = [
+      ['yes', 'online'],
+      ['no', 'in_person'],
+      ['unknown', 'unknown'],
+    ] as const
+    const tournaments = stored.map(([official, setting], i) =>
+      held(tour(3 + i, { classification: { setting, official, status: 'unknown' } })),
+    )
+    await seedMeta({ tournaments, standings: tournaments.map(t => standing(t, 1, ZETA)) })
+    const rows = (ok(await run('get_archetype_results', results())).data as ResultsData).rows
+    expect(rows.map(r => [r.tournament.official, r.tournament.setting]).sort()).toEqual(stored.map(([o, s]) => [o, s]).sort())
+    for (const r of rows) expect(TOURNAMENT_SETTINGS).toContain(r.tournament.setting)
+  })
+
+  it('a manual-import tournament id goes through the scrub and is cut to 80', async () => {
+    const imported = importedTournament(`regional-${NAMES[0]}`, { granularity: ['tournamentMetadata', 'standings'] })
+    const long = importedTournament(`long-${'x'.repeat(120)}`, { granularity: ['tournamentMetadata', 'standings'] })
+    await seedMeta({ tournaments: [imported, long], standings: [standing(imported, 1, ZETA), standing(long, 1, ZETA)] })
+    await mapManualImport()
+    const scrub = (text: string): string => text.split(NAMES[0]).join('Player')
+    const result = ok(await run('get_archetype_results', results({ source: 'official' }), ctx({ scrub })))
+    const ids = (result.data as ResultsData).rows.map(r => r.tournament.id)
+    expect(ids).toHaveLength(2)
+    expect(ids.some(i => i.startsWith('manual-import:regional-Player:'))).toBe(true)
+    expect(ids.every(i => i.length <= 80)).toBe(true)
+    for (const m of MARKERS) expect(JSON.stringify(result)).not.toContain(m)
+  })
+
+  it('a decklist over 40 lines or with invalid counts says how many lines were left out', async () => {
+    const t = held(tour(3), ['decklists'])
+    const s = standing(t, 1, ZETA)
+    const cards = [...Array.from({ length: 43 }, (_, i) => card(`Fictional Card ${i}`)), card('Zero Count', 0), card('Huge Count', 99)]
+    await seedMeta({ tournaments: [t], standings: [s], decklists: [{ id: s.id, tournamentId: t.id, player: s.player, cards }] })
+    const result = ok(await run('get_archetype_results', results({ includeDecklists: true })))
+    const [row] = (result.data as ResultsData).rows
+    expect(row.decklist).toHaveLength(40)
+    expect(result.coverage.exclusions.decklistLinesLeftOut).toBe(5)
+    expect(result.coverage.note).toContain('5 decklist lines left out')
+  })
+
+  it('a period id longer than the schema bound is cut, not an invalid result', async () => {
+    const id = `p-${'x'.repeat(100)}`
+    await db.competitivePeriods.put({
+      id,
+      name: 'Long period',
+      format: 'standard',
+      platform: 'any',
+      effectiveFrom: '2026-11-01',
+      legalExpansions: [],
+      regulationMarks: [],
+      source: 'user',
+      verification: 'verified',
+      version: 1,
+    })
+    const t = held(tour(3))
+    await seedMeta({ tournaments: [t], standings: tenStandings(t) })
+    const body = ok(await run('get_meta_shares', shares())).data as SharesData
+    expect(body.filter.periodId).toHaveLength(80)
+  })
+
+  it('pins the exclusion key set of each tool and keeps it inside the shared limits', async () => {
+    const t = held(tour(3), ['decklists'])
+    const multi = { ...held(tour(4)), multideck: true }
+    const bare = tour(5)
+    const s = [...pilots(t), standing(t, 7, null), standing(multi, 1, ZETA)]
+    const cards = [...Array.from({ length: 41 }, (_, i) => card(`Fictional Card ${i}`))]
+    await seedMeta({
+      tournaments: [t, multi, bare],
+      standings: s,
+      pairings: [pair(t, 1, 1, 2, 'player1Win')],
+      decklists: [{ id: s[0].id, tournamentId: t.id, player: s[0].player, cards }],
+    })
+    const sharesResult = ok(await run('get_meta_shares', shares()))
+    const matchupResult = ok(await run('get_meta_matchup', matchup()))
+    const resultsResult = ok(await run('get_archetype_results', results({ includeDecklists: true })))
+
+    const keys = (r: Ok): string[] => Object.keys(r.coverage.exclusions).sort()
+    expect(keys(sharesResult)).toEqual(['awaitingDetails', 'multideckEntries', 'multideckTournaments', 'tournamentsWithoutData', 'unclassified'])
+    expect(keys(matchupResult)).toEqual(
+      [
+        'aggregateDuplicate',
+        'aggregateMirror',
+        'aggregatePhaseUnknown',
+        'aggregateUnmapped',
+        'bye',
+        'doubleLoss',
+        'multideck',
+        'phaseFiltered',
+        'tournamentsWithoutData',
+        'unclassified',
+        'unknownOutcome',
+      ].sort(),
+    )
+    expect(keys(resultsResult)).toEqual(['decklistLinesLeftOut', 'multideckTournaments', 'tournamentsWithoutStandings', 'withoutDecklist'])
+    for (const r of [sharesResult, matchupResult, resultsResult]) {
+      const k = keys(r)
+      expect(k.length).toBeLessThanOrEqual(MAX_EXCLUSION_KEYS)
+      for (const key of k) expect(key).toMatch(EXCLUSION_KEY_RE)
+    }
+  })
+
+  it('a Play event linked to an official import is counted once, only a confirmed link counts', async () => {
+    const play = held(tour(3))
+    const imported = importedTournament('linked')
+    await seedMeta({ tournaments: [play, imported], standings: tenStandings(play) })
+    await metaDb.aggregateMeta.put({
+      id: 'agg-linked',
+      tournamentId: imported.id,
+      archetype: { provider: 'manual-import', externalId: ZETA, name: 'Zeta', icons: [] },
+      entries: 30,
+    })
+    await mapManualImport()
+    const link = (status: 'suggested' | 'confirmed') => ({
+      id: [play.id, imported.id].sort().join('|'),
+      a: play.id,
+      b: imported.id,
+      status,
+      score: 1,
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    })
+    const all = shares({ source: 'all' })
+
+    await metaDb.tournamentLinks.put(link('suggested'))
+    expect(((ok(await run('get_meta_shares', all))).data as SharesData).tournaments).toBe(2)
+
+    await metaDb.tournamentLinks.put(link('confirmed'))
+    const shared = ok(await run('get_meta_shares', all)).data as SharesData
+    expect(shared.tournaments).toBe(1)
+    expect(shared.totalEntries).toBe(10)
+    const rows = (ok(await run('get_archetype_results', results({ source: 'all' }))).data as ResultsData).rows
+    expect(rows).toHaveLength(5)
+    expect(new Set(rows.map(r => r.tournament.id))).toEqual(new Set([play.id]))
+    const cells = ok(await run('get_meta_matchup', matchup({ source: 'all' })))
+    expect(cells.coverage.exclusions.tournamentsWithoutData).toBe(0)
+  })
+
+  it('the same player in two tournaments gets each tournament own decklist and one alias', async () => {
+    const t1 = held(tour(3), ['decklists'])
+    const t2 = held(tour(6), ['decklists'])
+    const s1 = renamed({ ...standing(t1, 1, ZETA), placing: 1 }, NAMES[0])
+    const s2 = renamed({ ...standing(t2, 1, ZETA), placing: 1 }, NAMES[0])
+    await seedMeta({
+      tournaments: [t1, t2],
+      standings: [s1, s2],
+      decklists: [
+        { id: s1.id, tournamentId: t1.id, player: NAMES[0], cards: [card('List One Card')] },
+        { id: s2.id, tournamentId: t2.id, player: NAMES[0], cards: [card('List Two Card')] },
+      ],
+    })
+    const result = ok(await run('get_archetype_results', results({ includeDecklists: true })))
+    const rows = (result.data as ResultsData).rows
+    expect(rows).toHaveLength(2)
+    expect(rows[0].player).toBe(rows[1].player)
+    const byTournament = new Map(rows.map(r => [r.tournament.id, r.decklist?.[0].name]))
+    expect(byTournament.get(t1.id)).toBe('List One Card')
+    expect(byTournament.get(t2.id)).toBe('List Two Card')
+    for (const m of MARKERS) expect(JSON.stringify(result)).not.toContain(m)
+  })
+
+  it('source all gives meta_mixed, asOf from the latest fetch or import, and never calls fetch', async () => {
+    const fetchStub = vi.fn(() => {
+      throw new Error('network is not allowed')
+    })
+    vi.stubGlobal('fetch', fetchStub)
+    const fetched = (at: string) => ({ provider: 'limitless-play' as const, externalId: 'fx', fetchedAt: at, sourceUrl: null, sourceName: 'Limitless Play' })
+    const play = held(tour(3, { provenance: fetched('2026-11-20T10:00:00.000Z') }))
+    const imported = importedTournament('mixed')
+    await seedMeta({ tournaments: [play, imported], standings: tenStandings(play) })
+    await mapManualImport()
+
+    for (const name of ['get_meta_shares', 'get_meta_matchup', 'get_archetype_results'] as const) {
+      const args = { get_meta_shares: shares({ source: 'all' }), get_meta_matchup: matchup({ source: 'all' }), get_archetype_results: results({ source: 'all' }) }
+      const result = ok(await run(name, args[name]))
+      expect(result.provenance.source).toBe('meta_mixed')
+      expect(result.provenance.asOf).toBe('2026-11-27T08:00:00.000Z')
+    }
+
+    await metaDb.tournaments.put({ ...play, provenance: fetched('2026-11-28T09:30:00.000Z') })
+    expect(ok(await run('get_meta_shares', shares({ source: 'all' }))).provenance.asOf).toBe('2026-11-28T09:30:00.000Z')
+    expect(fetchStub).not.toHaveBeenCalled()
   })
 })
