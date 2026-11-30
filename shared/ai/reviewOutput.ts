@@ -6,18 +6,27 @@ import { MAX_FINDINGS } from './limits.ts'
  * required and "optional" is nullable, so toStrictJsonSchema can turn it into
  * a strict JSON Schema. Plain z.object on purpose; the strict conversion adds
  * additionalProperties. Text lengths are not in the schema (strict mode drops
- * them); clampReviewText applies them after parsing.
+ * them); clampReviewText applies them after parsing. Exceptions, enforced by
+ * validation rather than clamping: finding ids (FINDING_ID_RE, unique per
+ * review) and evidence refs (at most 80 characters).
  */
+
+/**
+ * A model-written finding id: 1 to 40 characters, letters, digits, '_' and
+ * '-', starting with a letter or digit (so never "__proto__"). It keys the
+ * stored per-finding feedback.
+ */
+export const FINDING_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/
 
 /** ref: an event id (log_event), a callId (tool_result), or a card key or name (card). */
 export const EvidenceRefSchema = z.object({
   kind: z.enum(['log_event', 'tool_result', 'card']),
-  ref: z.string(),
+  ref: z.string().max(80),
   quote: z.string().nullable(),
 })
 
 export const FindingSchema = z.object({
-  id: z.string(),
+  id: z.string().regex(FINDING_ID_RE),
   turn: z.number().int().nullable(),
   kind: z.enum(['mistake', 'good_play', 'alternative_line', 'observation']),
   category: z.enum([
@@ -40,12 +49,17 @@ export const FindingSchema = z.object({
   evidence: z.array(EvidenceRefSchema).min(1).max(6),
 })
 
-export const ReviewOutputSchema = z.object({
-  summary: z.string(),
-  outcomeAssessment: z.enum(['decided_by_play', 'decided_by_variance', 'mixed', 'insufficient_evidence']),
-  findings: z.array(FindingSchema).max(MAX_FINDINGS),
-  limitations: z.array(z.string()).max(8),
-})
+export const ReviewOutputSchema = z
+  .object({
+    summary: z.string(),
+    outcomeAssessment: z.enum(['decided_by_play', 'decided_by_variance', 'mixed', 'insufficient_evidence']),
+    findings: z.array(FindingSchema).max(MAX_FINDINGS),
+    limitations: z.array(z.string()).max(8),
+  })
+  .refine(output => new Set(output.findings.map(f => f.id)).size === output.findings.length, {
+    message: 'Finding ids must be unique within one review.',
+    path: ['findings'],
+  })
 
 export type EvidenceRef = z.infer<typeof EvidenceRefSchema>
 export type Finding = z.infer<typeof FindingSchema>

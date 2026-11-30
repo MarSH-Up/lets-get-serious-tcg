@@ -52,7 +52,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Returns the printed text of a Pokemon TCG card from the bundled card knowledge by name and, optionally, set code and number; at most 3 matching cards.',
 }
 
-const Id = z.string().max(80)
+const Id = z.string().min(1).max(80)
 const Window = z.enum(['7d', '30d', '90d', 'season'])
 const Source = z.enum(['play', 'official', 'all'])
 const MinPlayers = z.number().int().min(0).max(2000)
@@ -86,7 +86,7 @@ export const TOOL_INPUT_SCHEMAS: { [K in ToolName]: z.ZodObject } = {
     includeDecklists: z.boolean(),
     limit: z.number().int().min(1).max(10),
   }),
-  get_card: S({ name: z.string().max(80), setCode: z.string().max(20).nullable(), number: z.string().max(20).nullable() }),
+  get_card: S({ name: z.string().min(1).max(80), setCode: z.string().max(20).nullable(), number: z.string().max(20).nullable() }),
 }
 
 const MESSAGE_MAX = 200
@@ -125,12 +125,20 @@ export const ProvenanceSchema = S({
   methodology: z.string().max(40),
 })
 
+/** Exclusion keys are identifiers such as `unclassified` or `pairing.bye`, never free text. */
+export const EXCLUSION_KEY_RE = /^[A-Za-z][A-Za-z0-9_.]{0,39}$/
+export const MAX_EXCLUSION_KEYS = 20
+
 export const CoverageSchema = S({
   numerator: z.number().int().min(0),
   denominator: z.number().int().min(0),
   unit: z.string().max(30),
   provisional: z.boolean(),
-  exclusions: z.record(z.string().max(40), z.number().int().min(0)),
+  exclusions: z
+    .record(z.string().regex(EXCLUSION_KEY_RE), z.number().int().min(0))
+    .refine(record => Object.keys(record).length <= MAX_EXCLUSION_KEYS, {
+      message: `At most ${MAX_EXCLUSION_KEYS} exclusion keys.`,
+    }),
   note: z.string().max(200).nullable(),
 })
 
@@ -148,12 +156,56 @@ export const TOOL_ERROR_CODES = [
 ] as const
 export type ToolErrorCode = (typeof TOOL_ERROR_CODES)[number]
 
+// Closed value lists, exactly the app's own (src/types, src/providers/types). Producers import these.
+/** SeriesEnd. */
+export const SERIES_END_REASONS = ['decided', 'time', 'concession', 'administrative', 'intentional_draw', 'abandoned'] as const
+/** PlanStatus. */
+export const PLAN_STATUSES = ['active', 'completed', 'archived'] as const
+/** HypothesisVerdict. */
+export const HYPOTHESIS_VERDICTS = ['confirmed', 'rejected', 'inconclusive'] as const
+/** PlanFormat. */
+export const PLAN_FORMATS = ['bo1', 'bo3', 'mixed'] as const
+/** PlanOrigin['kind']. */
+export const PLAN_ORIGIN_KINDS = ['manual', 'meta'] as const
+/** CardRole. */
+export const CARD_ROLES = [
+  'starter',
+  'engine',
+  'attacker',
+  'recovery',
+  'gust',
+  'stadium',
+  'draw_search',
+  'pivot',
+  'tech',
+  'finisher',
+  'energy',
+  'other',
+] as const
+/** TournamentClassification['setting']. */
+export const TOURNAMENT_SETTINGS = ['online', 'in_person', 'unknown'] as const
+
+/** get_archetype_results returns at most this many rows with a decklist. */
+export const MAX_ROWS_WITH_DECKLISTS = 5
+
 // Output building blocks. Counts first; a rate is null when n = 0 (spec 6.3).
 const Count = z.number().int().min(0)
 const Name = z.string().max(80)
 const DateText = z.string().max(30)
+/** A rate in [0, 1]. Producers pass every computed rate through clampRate first. */
 const Rate = z.number().min(0).max(1)
 const Result = z.enum(['win', 'loss', 'tie'])
+
+/**
+ * Rounds a computed rate to 4 decimals and clamps it to [0, 1], so float
+ * error (a weight sum of 1.0000000000000002) never fails validation. Throws on
+ * NaN or an infinity: that is a producer bug, not a rate.
+ */
+export function clampRate(value: number): number {
+  if (!Number.isFinite(value)) throw new RangeError('clampRate: the rate is not a finite number')
+  const rounded = Math.round(value * 10_000) / 10_000
+  return Math.min(1, Math.max(0, rounded))
+}
 
 const RecordOut = S({ wins: Count, losses: Count, ties: Count, n: Count })
 const MatchRecordOut = S({
@@ -175,7 +227,7 @@ const SeriesOut = S({
   result: Result,
   gamesWon: Count,
   gamesLost: Count,
-  end: z.string().max(30).nullable(),
+  end: z.enum(SERIES_END_REASONS).nullable(),
   status: z.enum(['verified', 'legacy_assumed_finalized']),
   opponentArchetypeId: Id.nullable(),
   opponentName: Name,
@@ -200,11 +252,10 @@ const PlanProgressData = S({
     id: Id,
     name: Name,
     hypothesis: z.string().max(500),
-    format: z.string().max(20),
-    status: z.string().max(20),
-    verdict: z.string().max(40).nullable(),
-    /** 'manual' | 'meta' */
-    originKind: z.string().max(20),
+    format: z.enum(PLAN_FORMATS),
+    status: z.enum(PLAN_STATUSES),
+    verdict: z.enum(HYPOTHESIS_VERDICTS).nullable(),
+    originKind: z.enum(PLAN_ORIGIN_KINDS),
     deckVersionId: Id,
     versionLabel: z.string().max(40),
     baselineVersionLabel: z.string().max(40).nullable(),
@@ -250,7 +301,7 @@ const DeckVersionsData = S({
     createdAt: DateText,
     cardCount: Count,
     hypothesis: z.string().max(300).nullable(),
-    hypothesisVerdict: z.enum(['confirmed', 'rejected', 'inconclusive']).nullable(),
+    hypothesisVerdict: z.enum(HYPOTHESIS_VERDICTS).nullable(),
     diffFromPrevious: S({
       added: DiffLine.array().max(30),
       removed: DiffLine.array().max(30),
@@ -272,8 +323,9 @@ const DeckListData = S({
     setCode: z.string().max(20).nullable(),
     number: z.string().max(20).nullable(),
     quantity: z.number().int().min(1).max(60),
+    /** DeckCard.cardType is free text in the app: bounded string. */
     cardType: z.string().max(30).nullable(),
-    role: z.string().max(30).nullable(),
+    role: z.enum(CARD_ROLES).nullable(),
     isCritical: z.boolean(),
   })
     .array()
@@ -338,8 +390,9 @@ const ArchetypeResultsData = S({
       id: Id,
       name: z.string().max(120),
       date: DateText,
-      players: Count,
-      setting: z.string().max(30),
+      /** MetaTournament.players is null when the source did not say. */
+      players: Count.nullable(),
+      setting: z.enum(TOURNAMENT_SETTINGS),
       official: z.boolean(),
     }),
     placing: z.number().int().min(1).nullable(),
@@ -359,6 +412,9 @@ const ArchetypeResultsData = S({
   })
     .array()
     .max(10),
+}).refine(data => data.rows.filter(row => row.decklist !== null).length <= MAX_ROWS_WITH_DECKLISTS, {
+  message: `At most ${MAX_ROWS_WITH_DECKLISTS} rows may carry a decklist.`,
+  path: ['rows'],
 })
 
 const TypeValue = S({ type: z.string().max(30), value: z.string().max(20).nullable() })
@@ -387,7 +443,7 @@ export const CardBriefSchema = S({
   retreatCost: z.number().int().min(0).nullable(),
   regulationMark: z.string().max(5).nullable(),
   standardLegality: z.enum(['legal', 'not_legal', 'unknown']),
-  gaps: z.array(z.string()),
+  gaps: z.array(z.string().max(30)).max(10),
 })
 export type CardBrief = z.infer<typeof CardBriefSchema>
 

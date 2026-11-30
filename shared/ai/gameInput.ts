@@ -38,9 +38,11 @@ export const EVENT_TYPES = [
   'other',
 ] as const
 
+const EVENT_ID_RE = /^e\d+$/
+
 export const LogEventSchema = S({
-  id: z.string().regex(/^e\d+$/),
-  parentId: z.string().nullable(),
+  id: z.string().regex(EVENT_ID_RE),
+  parentId: z.string().regex(EVENT_ID_RE).nullable(),
   turn: z.number().int().min(0),
   turnPlayer: ActorSchema,
   actor: ActorSchema,
@@ -75,6 +77,23 @@ export const HIDDEN_INFORMATION = [
   'deck_order',
 ] as const
 
+/** The app's SessionType values (src/types). */
+export const SESSION_TYPES = [
+  'testing',
+  'league',
+  'league_challenge',
+  'league_cup',
+  'regional',
+  'international',
+  'worlds',
+  'special',
+  'prerelease',
+  'online',
+] as const
+
+/** The app's GameFormat values (src/types). */
+export const GAME_FORMATS = ['standard', 'expanded', 'unlimited'] as const
+
 export const ReviewGameInputSchema = S({
   parserVersion: z.literal(2),
   context: S({
@@ -82,9 +101,9 @@ export const ReviewGameInputSchema = S({
     seriesId: z.string().max(64),
     gameNumber: z.number().int().nullable(),
     bestOf: z.union([z.literal(1), z.literal(3)]).nullable(),
-    sessionType: z.string().max(30),
+    sessionType: z.enum(SESSION_TYPES),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    format: z.string().max(20).nullable(),
+    format: z.enum(GAME_FORMATS).nullable(),
     myDeck: S({
       deckId: z.string().max(64).nullable(),
       deckVersionId: z.string().max(64).nullable(),
@@ -113,7 +132,7 @@ export const ReviewGameInputSchema = S({
     .max(60),
   events: z.array(LogEventSchema).min(1).max(MAX_LOG_EVENTS),
   facts: GameFactsSchema,
-  hiddenInformation: z.array(z.enum(HIDDEN_INFORMATION)),
+  hiddenInformation: z.array(z.enum(HIDDEN_INFORMATION)).max(HIDDEN_INFORMATION.length),
   stats: S({
     lines: z.number().int(),
     observed: z.number().int(),
