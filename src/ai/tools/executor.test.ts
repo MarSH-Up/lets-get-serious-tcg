@@ -1,24 +1,29 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import 'fake-indexeddb/auto'
-import { TOOL_CALL_CAPS, TOOL_NAMES, toolResultSchema } from '../../../shared/ai/tools.ts'
+import { CLIENT_TOOLS, TOOL_CALL_CAPS, toolResultSchema } from '../../../shared/ai/tools.ts'
+import { MAX_TOOL_CALLS_PER_REVIEW } from '../../../shared/ai/limits.ts'
 import type { ClientToolName, ToolResult } from '../../../shared/ai/tools.ts'
+import { byteLength } from '../../../shared/ai/anonymize.ts'
 import { createToolContext, fitToBytes, rate } from './context'
-import { executeToolCall } from './executor'
+import type { ToolContext } from './context'
+import { executeToolCall as run } from './executor'
 import { TOOL_HANDLERS } from './registry'
 import type { ToolHandler } from './registry'
 
 const NOW = new Date('2026-11-29T12:00:00.000Z')
 const ctx = () => createToolContext({ now: NOW, scrub: t => t })
-const original = { ...TOOL_HANDLERS }
 
-afterEach(() => {
-  for (const key of Object.keys(TOOL_HANDLERS) as ClientToolName[]) delete TOOL_HANDLERS[key]
-  Object.assign(TOOL_HANDLERS, original)
+/** Each test works on its own copy: the registry itself is frozen. */
+let handlers: Partial<Record<ClientToolName, ToolHandler>> = {}
+beforeEach(() => {
+  handlers = { ...TOOL_HANDLERS }
 })
 
 function stub(name: ClientToolName, handler: ToolHandler): void {
-  TOOL_HANDLERS[name] = handler
+  handlers[name] = handler
 }
+
+const executeToolCall = (call: { name: string; arguments: string }, c: ToolContext) => run(call, c, handlers)
 
 const DECK_LIST_ARGS = JSON.stringify({ deckVersionId: 'v1' })
 
@@ -62,7 +67,7 @@ describe('executeToolCall', () => {
   })
 
   it('a tool without a registered handler returns unavailable', async () => {
-    delete TOOL_HANDLERS.get_deck_list
+    delete handlers.get_deck_list
     const result = await executeToolCall({ name: 'get_deck_list', arguments: DECK_LIST_ARGS }, ctx())
     expect(result).toMatchObject({ ok: false, error: 'unavailable' })
   })
@@ -103,24 +108,54 @@ describe('executeToolCall', () => {
     expect(await executeToolCall({ name: 'get_deck_list', arguments: DECK_LIST_ARGS }, small)).toMatchObject({ ok: false, error: 'cap_reached' })
   })
 
-  it('calls over the per-tool cap or the total cap return cap_reached', async () => {
+  it('calls over the per-tool cap return cap_reached', async () => {
     stub('get_deck_list', async () => ({ ok: false, tool: 'get_deck_list', error: 'no_data', message: 'none' }))
-    stub('get_plan_progress', async () => ({ ok: false, tool: 'get_plan_progress', error: 'no_data', message: 'none' }))
     const c = ctx()
     for (let i = 0; i < TOOL_CALL_CAPS.get_deck_list; i += 1) {
       expect(await executeToolCall({ name: 'get_deck_list', arguments: DECK_LIST_ARGS }, c)).toMatchObject({ error: 'no_data' })
     }
     expect(await executeToolCall({ name: 'get_deck_list', arguments: DECK_LIST_ARGS }, c)).toMatchObject({ error: 'cap_reached' })
+  })
 
-    const total = ctx()
-    const names = TOOL_NAMES.filter((n): n is ClientToolName => n !== 'get_card')
-    let reached = 0
-    for (let i = 0; i < 40; i += 1) {
-      const name = names[i % names.length]
-      const r = await executeToolCall({ name, arguments: '{}' }, total)
-      if (!r.ok && r.error === 'cap_reached') reached += 1
+  it('the total cap of 12 binds on call 13 while its own tool is still under its cap', async () => {
+    const valid: Record<ClientToolName, unknown> = {
+      get_my_matches: { deckVersionId: 'v1', planId: null, opponentArchetypeId: null, includeGames: false, limit: 5 },
+      get_plan_progress: { planId: 'p1' },
+      list_deck_versions: { deckId: 'd1' },
+      get_deck_list: { deckVersionId: 'v1' },
+      get_meta_shares: { window: '30d', source: 'all', minPlayers: 0, limit: 5 },
+      get_meta_matchup: { archetypeId: 'a1', opponentArchetypeId: null, window: '30d', source: 'all', minPlayers: 0, limit: 5 },
+      get_archetype_results: { archetypeId: 'a1', window: '30d', source: 'all', minPlayers: 0, includeDecklists: false, limit: 5 },
     }
-    expect(reached).toBeGreaterThan(0)
+    for (const name of CLIENT_TOOLS) {
+      stub(name, async () => ({ ok: false, tool: name, error: 'no_data', message: 'none' }))
+    }
+    const sequence: ClientToolName[] = [
+      'get_my_matches', 'get_my_matches', 'get_my_matches',
+      'get_plan_progress', 'get_plan_progress',
+      'list_deck_versions', 'list_deck_versions',
+      'get_deck_list', 'get_deck_list', 'get_deck_list',
+      'get_meta_shares', 'get_meta_shares',
+    ]
+    expect(sequence).toHaveLength(MAX_TOOL_CALLS_PER_REVIEW)
+    const c = ctx()
+    for (const name of sequence) {
+      expect(await executeToolCall({ name, arguments: JSON.stringify(valid[name]) }, c)).toMatchObject({ error: 'no_data' })
+    }
+    // get_meta_matchup has never been called and its own cap is 4, so only the total cap can refuse it.
+    expect(TOOL_CALL_CAPS.get_meta_matchup).toBeGreaterThan(0)
+    expect(await executeToolCall({ name: 'get_meta_matchup', arguments: JSON.stringify(valid.get_meta_matchup) }, c)).toMatchObject({ ok: false, error: 'cap_reached' })
+  })
+
+  it('a context always carries its call tally and the registry cannot be modified', () => {
+    expect(ctx().usage).toEqual({ total: 0, perTool: {} })
+    expect(Object.isFrozen(TOOL_HANDLERS)).toBe(true)
+  })
+
+  it('an unknown tool name is cut to 40 characters', async () => {
+    const result = await executeToolCall({ name: 'x'.repeat(500), arguments: '{}' }, ctx())
+    expect(result).toMatchObject({ ok: false, error: 'unknown_tool' })
+    expect(result.tool.length).toBeLessThanOrEqual(40)
   })
 })
 
@@ -161,5 +196,40 @@ describe('context helpers', () => {
 
     const roomy = fitToBytes(result, 'series', 100_000)
     expect(roomy).toEqual(result)
+  })
+
+  it('fitToBytes measures bytes, not characters, for multi-byte rows', () => {
+    const rows = Array.from({ length: 12 }, (_, i) => ({ id: `r${i}`, pad: '\u00e9\u{1f600}'.repeat(20) }))
+    const result: ToolResult = {
+      ok: true,
+      tool: 'get_my_matches',
+      data: { series: rows },
+      provenance: { source: 'personal_db', asOf: NOW.toISOString(), description: 'd', methodology: 'm' },
+      coverage: { numerator: 12, denominator: 12, unit: 'matches', provisional: false, exclusions: {}, note: null },
+      truncated: false,
+    }
+    expect(byteLength(result)).toBeGreaterThan(JSON.stringify(result).length)
+    const limit = 1_000
+    const fitted = fitToBytes(result, 'series', limit)
+    expect(byteLength(fitted)).toBeLessThanOrEqual(limit)
+    expect(fitted.ok && fitted.truncated).toBe(true)
+  })
+
+  it('fitToBytes appends how many rows were left out to an existing note', () => {
+    const rows = Array.from({ length: 10 }, (_, i) => ({ id: `row-${i}`, pad: 'x'.repeat(50) }))
+    const result: ToolResult = {
+      ok: true,
+      tool: 'get_my_matches',
+      data: { series: rows },
+      provenance: { source: 'personal_db', asOf: NOW.toISOString(), description: 'd', methodology: 'm' },
+      coverage: { numerator: 10, denominator: 10, unit: 'matches', provisional: false, exclusions: {}, note: 'Small sample' },
+      truncated: false,
+    }
+    const fitted = fitToBytes(result, 'series', 500)
+    if (!fitted.ok) throw new Error('expected ok')
+    const left = (fitted.data as { series: unknown[] }).series.length
+    expect(fitted.coverage.note).toContain('Small sample')
+    expect(fitted.coverage.note).toContain(`${10 - left} rows left out`)
+    expect((fitted.coverage.note ?? '').length).toBeLessThanOrEqual(200)
   })
 })

@@ -8,10 +8,11 @@ import type { PlanInput } from '../../db/testingPlanRepo'
 import { groupIntoSeries } from '../../utils/series'
 import { planAnalysis, planProgress } from '../../stats/planStats'
 import { PLAYER_DIAGNOSIS_FIELDS } from '../../../shared/ai/gameInput.ts'
-import { toolResultSchema, validateToolInput } from '../../../shared/ai/tools.ts'
+import { clampRate, toolResultSchema, validateToolInput } from '../../../shared/ai/tools.ts'
 import type { ClientToolName, ToolResult } from '../../../shared/ai/tools.ts'
 import { byteLength } from '../../../shared/ai/anonymize.ts'
 import type { Deck, DeckCard, DeckVersion, MatchLog, MatchResult, Session, TestingPlan } from '../../types'
+import { createScrubber } from '../parser/anonymizeLog'
 import { createToolContext } from './context'
 import type { ToolContext } from './context'
 import { executeToolCall } from './executor'
@@ -51,6 +52,9 @@ function session(versionId: string, id = `s-${versionId}`): Session {
 }
 
 const MARK = 'ZZ-DIAG'
+
+/** The real scrubber of the parser (Task 5), as Task 10 builds it from the names of the game. */
+const standIn = (names: string[]): ((text: string) => string) => createScrubber(names)
 
 function game(result: MatchResult, extra: Partial<NewGame> = {}): NewGame {
   return {
@@ -351,7 +355,7 @@ describe('personal data tools', () => {
       const result = await run('get_plan_progress', { planId: plan.id })
       const { data, coverage } = okData<PlanData>(result)
 
-      expect(data.progress.ratio).toBe(expected.progress.ratio)
+      expect(data.progress.ratio).toBe(clampRate(expected.progress.ratio))
       expect(data.progress.countedTotal).toBe(expected.progress.countedTotal)
       expect(data.progress.targetTotal).toBe(expected.progress.targetTotal)
       expect(data.progress.offPlan.n).toBe(expected.progress.offPlan.n)
@@ -363,10 +367,10 @@ describe('personal data tools', () => {
           counted: t.counted,
           record: { wins: t.record.wins, losses: t.record.losses, ties: t.record.ties, n: t.record.n },
         })
-        expect(data.progress.targets[i].winRate?.rate).toBe(t.winRate?.rate)
+        expect(data.progress.targets[i].winRate?.rate).toBe(t.winRate === null ? undefined : clampRate(t.winRate.rate))
       })
       expect(data.analysis.overall.record.n).toBe(expected.analysis.overall.record.n)
-      expect(data.analysis.overall.tieRate).toBe(expected.analysis.overall.tieRate)
+      expect(data.analysis.overall.tieRate).toBe(expected.analysis.overall.tieRate === null ? null : clampRate(expected.analysis.overall.tieRate))
       expect(data.analysis.onTargets.record.n).toBe(expected.analysis.onTargets.record.n)
       expect(data.analysis.firstSecond.first).toEqual(expected.analysis.firstSecond.first)
       expect(data.analysis.baseline?.overallOnTargets.record.n).toBe(expected.analysis.baseline?.overallOnTargets.record.n)
@@ -487,5 +491,231 @@ describe('personal data tools', () => {
     await run('list_deck_versions', { deckId: 'd1' })
     await run('get_deck_list', { deckVersionId: 'v1' })
     expect(await snapshotAll()).toEqual(before)
+  })
+
+  describe('free text and catalog names', () => {
+    const catalog = async () => {
+      await db.archetypes.bulkAdd([
+        { id: 'a1', name: 'Gardevoir ex', icons: [], source: 'limitless', updatedAt: '2026-08-01T00:00:00.000Z' },
+        { id: 'custom-zorbo-brew', name: 'Zorbo Brew', icons: [], source: 'custom', updatedAt: '2026-08-01T00:00:00.000Z' },
+      ])
+    }
+    const typed = (deck: string, archetype: string | undefined): Partial<NewSeriesInput> => ({
+      context: { opponentDeck: deck, opponentArchetypeId: archetype, opponentDeckConfidence: 'certain', primaryCause: '' },
+      games: [game('win', { opponentDeck: deck, opponentArchetypeId: archetype })],
+    })
+
+    it('a catalog archetype name replaces the typed opponent label; the typed label is used only without a match', async () => {
+      await catalog()
+      await seed(V1, ['win'], typed('Garde (Zorbo, zorbo@example.test)', 'a1'))
+      await seed(V1, ['win'], typed('my pet deck www.example.test/x', undefined))
+      const result = await run('get_my_matches', matchArgs(), ctx({ scrub: standIn(['Zorbo']) }))
+      const names = okData<{ series: { opponentName: string }[] }>(result).data.series.map(s => s.opponentName)
+      expect(names).toContain('Gardevoir ex')
+      expect(names).toContain('my pet deck [removed]')
+      expect(JSON.stringify(result)).not.toMatch(/Zorbo|example\.test/)
+    })
+
+    it('a custom archetype name is scrubbed, and so is its id', async () => {
+      await catalog()
+      await seed(V1, ['win'], typed('anything', 'custom-zorbo-brew'))
+      const result = await run('get_my_matches', matchArgs(), ctx({ scrub: standIn(['Zorbo']) }))
+      const row = okData<{ series: { opponentName: string; opponentArchetypeId: string }[] }>(result).data.series[0]
+      expect(row.opponentName).toBe('[name] Brew')
+      expect(row.opponentArchetypeId).toBe('custom-[name]-brew')
+      expect(JSON.stringify(result)).not.toMatch(/zorbo/i)
+    })
+
+    it('label() redacts e-mail addresses and URLs before clipping', async () => {
+      await db.deckVersions.update('v1', { hypothesis: 'ask ann.lee@example.test or see https://example.test/a?b=1 and www.example.test' })
+      const result = await run('list_deck_versions', { deckId: 'd1' })
+      const hypothesis = okData<{ versions: { id: string; hypothesis: string | null }[] }>(result).data.versions.find(v => v.id === 'v1')?.hypothesis
+      expect(hypothesis).toBe('ask [removed] or see [removed] and [removed]')
+    })
+
+    it('plan targets use the catalog name, custom ids and names are scrubbed', async () => {
+      await catalog()
+      const plan = await createPlan(planInput({
+        targets: [
+          { archetypeId: 'a1', archetypeName: 'typed Gardevoir (Zorbo)', targetMatches: 2 },
+          { archetypeId: 'custom-zorbo-brew', archetypeName: 'Zorbo Brew', targetMatches: 2 },
+        ],
+      }))
+      const result = await run('get_plan_progress', { planId: plan.id }, ctx({ scrub: standIn(['Zorbo']) }))
+      const targets = okData<{ progress: { targets: { archetypeId: string; archetypeName: string }[] } }>(result).data.progress.targets
+      expect(targets.map(t => t.archetypeName)).toEqual(['Gardevoir ex', '[name] Brew'])
+      expect(targets.map(t => t.archetypeId)).toEqual(['a1', 'custom-[name]-brew'])
+      expect(JSON.stringify(result)).not.toMatch(/zorbo/i)
+    })
+
+    it('a deck named by a person uses its catalog archetype name; card names parsed from text are scrubbed', async () => {
+      await catalog()
+      await db.decks.update('d1', { name: "Zorbo's Gardevoir", archetypeId: 'a1' })
+      await db.deckVersions.update('v1', { cardList: "4 Zorbo's Pal ZZZ 1\n2 Boss's Orders PAL 172" })
+      await db.deckVersions.update('v2', { cardList: "3 Zorbo's Pal ZZZ 1\n2 Boss's Orders PAL 172" })
+      const c = ctx({ scrub: standIn(['Zorbo']) })
+      const versions = await run('list_deck_versions', { deckId: 'd1' }, c)
+      expect(okData<{ deck: { name: string } }>(versions).data.deck.name).toBe('Gardevoir ex')
+      const list = await run('get_deck_list', { deckVersionId: 'v1' }, c)
+      expect(okData<{ cards: { name: string }[] }>(list).data.cards[0].name).toBe('[name] Pal')
+      expect(JSON.stringify([versions, list])).not.toMatch(/zorbo/i)
+      expect(JSON.stringify(versions)).toContain('"name":"[name] Pal"')
+    })
+  })
+
+  describe('plan scope follows the plan membership rule', () => {
+    it('counts only series of the plan version, like planAnalysis, and reports what was left out', async () => {
+      const plan = await createPlan(planInput())
+      await seed(V1, ['win'], { testingPlanId: plan.id })
+      await seed(V1, ['loss'], { testingPlanId: plan.id })
+      const other = await seed(V2, ['win'])
+      await db.series.update(other, { testingPlanId: plan.id })
+      const bare = await seed(V1, ['win'])
+      await db.series.update(bare, { testingPlanId: plan.id })
+      await db.series.toCollection().modify(r => { if (r.id === bare) delete r.myDeckVersionId })
+      await db.matchLogs.where('seriesId').equals(bare).modify(g => { delete g.myDeckVersionId })
+
+      const stored = (await db.testingPlans.get(plan.id)) as TestingPlan
+      const rows = await db.series.where('testingPlanId').equals(plan.id).toArray()
+      const games = await db.matchLogs.where('seriesId').anyOf(rows.map(r => r.id)).toArray()
+      const overall = planAnalysis(stored, groupIntoSeries(games, rows), null).overall
+
+      const { data, coverage } = okData<MatchesData>(await run('get_my_matches', matchArgs({ deckVersionId: null, planId: plan.id })))
+      expect(data.record).toMatchObject({ wins: overall.record.wins, losses: overall.record.losses, ties: overall.record.ties, n: overall.record.n })
+      expect(data.record.n).toBe(2)
+      expect(coverage.exclusions).toMatchObject({ unknownVersion: 1, otherVersion: 1 })
+      expect(coverage).toMatchObject({ numerator: 2, denominator: 2 })
+    })
+  })
+
+  it('an unknown opponent archetype with no matches is not_found', async () => {
+    await seed(V1, ['win'])
+    expect(await run('get_my_matches', matchArgs({ deckVersionId: null, opponentArchetypeId: 'nope' }))).toMatchObject({ ok: false, error: 'not_found' })
+  })
+
+  describe('privacy markers in every scope', () => {
+    const DIAG_TEXT = Object.fromEntries(PLAYER_DIAGNOSIS_FIELDS.map(f => [f, `ZZ-DIAG-${f}`]))
+    const diagnosisGame = (): NewGame =>
+      game('loss', {
+        ...(DIAG_TEXT as Partial<NewGame>),
+        setupQuality: 5,
+        brickLevel: 'heavy',
+        pilotScore: 4242,
+        avoidableLoss: true,
+        prizeImpactLevel: 'decisive',
+        prizePlayaroundQuality: 'well_played',
+        gameLog: 'ZZ-RAWLOG',
+        openingHand: 'ZZ-HAND',
+        unseenCards: 'ZZ-UNSEEN',
+        prizedCardsRevealed: 'ZZ-PRIZED',
+      })
+    const diagnosisInput = (extra: Partial<NewSeriesInput> = {}): Partial<NewSeriesInput> => ({
+      context: { opponentDeck: 'Gardevoir ex', opponentArchetypeId: 'a1', opponentDeckConfidence: 'certain', primaryCause: 'ZZ-DIAG-primaryCause', secondaryCause: 'ZZ-DIAG-secondaryCause' },
+      games: [diagnosisGame()],
+      ...extra,
+    })
+    const MARKERS = ['ZZ-DIAG', 'ZZ-PLACE', 'ZZ-RAWLOG', 'ZZ-HAND', 'ZZ-UNSEEN', 'ZZ-PRIZED', 'ZZ-SNOTE', 'ZZ-SGOAL', '4242']
+    const KEYS = ['setupQuality', 'brickLevel', 'primaryCause', 'secondaryCause', 'location', 'notes', 'pilotScore', 'avoidableLoss', 'gameLog', 'turningPoint', 'keyDecision']
+    const expectClean = (result: ToolResult, extra: string[] = []) => {
+      const json = JSON.stringify(result)
+      expect(result.ok).toBe(true)
+      for (const m of [...MARKERS, ...extra]) expect(json).not.toContain(m)
+      for (const k of KEYS) expect(json).not.toContain(`"${k}"`)
+    }
+    async function noteEverywhere() {
+      await db.series.toCollection().modify(r => { r.note = 'ZZ-SNOTE' })
+      await db.sessions.toCollection().modify(x => { x.notes = 'ZZ-SNOTE'; x.goal = 'ZZ-SGOAL' })
+    }
+
+    it('get_my_matches in plan scope and in opponent-only scope', async () => {
+      const plan = await createPlan(planInput())
+      await seed(V1, ['loss'], diagnosisInput({ testingPlanId: plan.id }))
+      await noteEverywhere()
+      expectClean(await run('get_my_matches', matchArgs({ deckVersionId: null, planId: plan.id })))
+      expectClean(await run('get_my_matches', matchArgs({ deckVersionId: null, opponentArchetypeId: 'a1' })))
+    })
+
+    it('get_plan_progress with markers in plan notes, conclusions, verdict notes, revisions and every diagnosis field', async () => {
+      const plan = await createPlan(planInput({ baselineVersionId: 'v2' }))
+      await db.testingPlans.update(plan.id, {
+        notes: 'ZZ-PNOTES',
+        conclusions: 'ZZ-CONCL',
+        verdictNotes: 'ZZ-VERDICTNOTES',
+        revisions: [{ at: '2026-08-02T00:00:00.000Z', field: 'hypothesis', previous: 'ZZ-PREVIOUS-HYPOTHESIS' }],
+        deckName: 'Fictional Deck',
+      })
+      await seed(V1, ['loss'], diagnosisInput({ testingPlanId: plan.id }))
+      await seed(V2, ['loss'], diagnosisInput())
+      await noteEverywhere()
+      expectClean(await run('get_plan_progress', { planId: plan.id }), ['ZZ-PNOTES', 'ZZ-CONCL', 'ZZ-VERDICTNOTES', 'ZZ-PREVIOUS', 'assessments', 'lossCauses'])
+    })
+
+    it('list_deck_versions with intendedMeta, version notes and diagnosis fields', async () => {
+      await db.deckVersions.update('v1', { intendedMeta: 'ZZ-INTENDED', notes: 'ZZ-VNOTES', hypothesisNotes: 'ZZ-HNOTES', deckCards: [card('Alpha', 4)] })
+      await db.deckVersions.update('v2', { intendedMeta: 'ZZ-INTENDED', notes: 'ZZ-VNOTES', deckCards: [card('Alpha', 3)] })
+      await seed(V1, ['loss'], diagnosisInput())
+      await noteEverywhere()
+      expectClean(await run('list_deck_versions', { deckId: 'd1' }), ['ZZ-INTENDED', 'ZZ-VNOTES', 'ZZ-HNOTES'])
+    })
+
+    it('get_deck_list with version notes, hypothesis, intendedMeta and extra lines', async () => {
+      await db.deckVersions.update('v1', {
+        notes: 'ZZ-VNOTES',
+        hypothesis: 'ZZ-HYP',
+        hypothesisNotes: 'ZZ-HNOTES',
+        intendedMeta: 'ZZ-INTENDED',
+        deckCards: [card('Alpha', 4, { setName: 'ZZ-SETNAME', pokewalletId: 'ZZ-PWID' })],
+      })
+      await db.deckVersions.update('v2', { notes: 'ZZ-VNOTES', cardList: "4 Alpha TST 1\nZZ-EXTRA a note pasted into the list\n2 Bravo TST 2" })
+      for (const deckVersionId of ['v1', 'v2']) {
+        expectClean(await run('get_deck_list', { deckVersionId }), ['ZZ-VNOTES', 'ZZ-HYP', 'ZZ-HNOTES', 'ZZ-INTENDED', 'ZZ-SETNAME', 'ZZ-PWID', 'ZZ-EXTRA'])
+      }
+    })
+
+    it('each tool with a name scrubber: the names of the game never appear, not even in labels', async () => {
+      const scrub = standIn(['Zorbo'])
+      await db.decks.update('d1', { name: "Zorbo's deck" })
+      await db.deckVersions.update('v1', { versionLabel: 'for Zorbo', hypothesis: 'beat Zorbo', deckCards: [card('Alpha', 4)] })
+      const plan = await createPlan(planInput({ name: 'Zorbo plan', hypothesis: 'Zorbo is the target', baselineVersionId: 'v2' }))
+      await seed(V1, ['win'], { testingPlanId: plan.id, ...{ context: { opponentDeck: 'Zorbo deck', opponentArchetypeId: 'a7', opponentDeckConfidence: 'certain', primaryCause: '' }, games: [game('win', { opponentArchetypeId: 'a7' })] } })
+      const c = ctx({ scrub })
+      const results = [
+        await run('get_my_matches', matchArgs(), c),
+        await run('get_my_matches', matchArgs({ deckVersionId: null, planId: plan.id }), c),
+        await run('get_plan_progress', { planId: plan.id }, c),
+        await run('list_deck_versions', { deckId: 'd1' }, c),
+        await run('get_deck_list', { deckVersionId: 'v1' }, c),
+      ]
+      for (const r of results) expect(JSON.stringify(r)).not.toMatch(/zorbo/i)
+    })
+  })
+
+  describe('contract values', () => {
+    it('rates carry 4 decimals', async () => {
+      await seed(V1, ['win'])
+      await seed(V1, ['loss'])
+      await seed(V1, ['loss'])
+      const { data } = okData<MatchesData>(await run('get_my_matches', matchArgs()))
+      expect(data.winRate?.rate).toBe(0.3333)
+      expect(data.tieRate).toBe(0)
+    })
+
+    it('a stored value outside a closed list takes its fallback and the result still validates', async () => {
+      const bogus = (value: string) => value as never
+      const plan = await createPlan(planInput())
+      const id = await seed(V1, ['win'], { testingPlanId: plan.id })
+      await db.testingPlans.update(plan.id, { status: bogus('weird'), format: bogus('weird'), verdict: bogus('weird') })
+      await db.series.update(id, { end: bogus('weird') })
+      await db.deckVersions.update('v1', { hypothesisVerdict: bogus('weird'), deckCards: [card('Alpha', 4, { role: bogus('weird') })] })
+
+      const progress = okData<{ plan: { status: string; format: string; verdict: string | null } }>(await run('get_plan_progress', { planId: plan.id })).data.plan
+      expect(progress).toMatchObject({ status: 'active', format: 'mixed', verdict: null })
+      const mine = okData<{ series: { end: string | null }[] }>(await run('get_my_matches', matchArgs())).data
+      expect(mine.series[0].end).toBeNull()
+      const versions = okData<{ versions: { id: string; hypothesisVerdict: string | null }[] }>(await run('list_deck_versions', { deckId: 'd1' })).data
+      expect(versions.versions.find(v => v.id === 'v1')?.hypothesisVerdict).toBeNull()
+      const list = okData<{ cards: { role: string | null }[] }>(await run('get_deck_list', { deckVersionId: 'v1' })).data
+      expect(list.cards[0].role).toBeNull()
+    })
   })
 })

@@ -63,32 +63,37 @@ async function readUnknownVersionSeries(deck: Deck): Promise<MatchSeries[]> {
 }
 
 /**
- * Series for a scope. A plan reads by `series.testingPlanId`; otherwise a deck version reads by
- * `myDeckVersionId`; the other ids filter. `unknownVersion` counts matching series that carry no
- * deck version, when a version was asked.
+ * Series for a scope. A plan reads by `series.testingPlanId` and keeps only the series the plan
+ * analysis keeps (same rule as `belongsToPlan` in planStats: the series' version is the plan's
+ * `deckVersionId`); otherwise a deck version reads by `myDeckVersionId`; the other ids filter.
+ * Series left out are counted: `unknownVersion` (no deck version at all) and `otherVersion`
+ * (a plan series played with another version).
  */
-export async function loadSeries(scope: SeriesScope): Promise<{ series: MatchSeries[]; unknownVersion: number }> {
+export async function loadSeries(scope: SeriesScope): Promise<{ series: MatchSeries[]; unknownVersion: number; otherVersion: number }> {
   const opponent = (s: MatchSeries): boolean =>
     scope.opponentArchetypeId === null || s.context.opponentArchetypeId === scope.opponentArchetypeId
 
-  let base: MatchSeries[]
-  if (scope.planId !== null) base = await readPlanSeries(scope.planId)
-  else if (scope.deckVersionId !== null) base = await readVersionSeries(scope.deckVersionId)
-  else base = await readAll()
-
-  let unknownVersion = 0
-  let series = base
-  if (scope.deckVersionId !== null) {
-    series = base.filter(s => versionOf(s) === scope.deckVersionId)
-    if (scope.planId !== null) {
-      unknownVersion = base.filter(s => versionOf(s) === undefined && opponent(s)).length
-    } else {
-      const version = await db.deckVersions.get(scope.deckVersionId)
-      const deck = version ? await db.decks.get(version.deckId) : undefined
-      if (deck) unknownVersion = (await readUnknownVersionSeries(deck)).filter(opponent).length
+  if (scope.planId !== null) {
+    const plan = await db.testingPlans.get(scope.planId)
+    if (!plan) return { series: [], unknownVersion: 0, otherVersion: 0 }
+    const base = (await readPlanSeries(plan.id)).filter(opponent)
+    const members = base.filter(s => versionOf(s) === plan.deckVersionId)
+    return {
+      series: scope.deckVersionId === null ? members : members.filter(s => versionOf(s) === scope.deckVersionId),
+      unknownVersion: base.filter(s => versionOf(s) === undefined).length,
+      otherVersion: base.filter(s => versionOf(s) !== undefined && versionOf(s) !== plan.deckVersionId).length,
     }
   }
-  return { series: series.filter(opponent), unknownVersion }
+
+  if (scope.deckVersionId !== null) {
+    const series = (await readVersionSeries(scope.deckVersionId)).filter(opponent)
+    const version = await db.deckVersions.get(scope.deckVersionId)
+    const deck = version ? await db.decks.get(version.deckId) : undefined
+    const unknownVersion = deck ? (await readUnknownVersionSeries(deck)).filter(opponent).length : 0
+    return { series, unknownVersion, otherVersion: 0 }
+  }
+
+  return { series: (await readAll()).filter(opponent), unknownVersion: 0, otherVersion: 0 }
 }
 
 /** Opponent-only scope: every series, grouped like History. */
@@ -103,14 +108,17 @@ export async function readScopeLabels(scope: SeriesScope): Promise<{
   versionLabel: string | null
   planFound: boolean
   versionFound: boolean
+  opponentFound: boolean
 }> {
   const plan = scope.planId !== null ? await db.testingPlans.get(scope.planId) : undefined
   const version = scope.deckVersionId !== null ? await db.deckVersions.get(scope.deckVersionId) : undefined
+  const opponent = scope.opponentArchetypeId !== null ? await db.archetypes.get(scope.opponentArchetypeId) : undefined
   return {
     planName: plan?.name ?? null,
     versionLabel: version?.versionLabel ?? null,
     planFound: scope.planId === null || plan !== undefined,
     versionFound: scope.deckVersionId === null || version !== undefined,
+    opponentFound: scope.opponentArchetypeId === null || opponent !== undefined,
   }
 }
 
@@ -142,4 +150,21 @@ export async function loadDeckVersions(deckId: string): Promise<{
 
 export async function loadDeckVersion(versionId: string): Promise<DeckVersion | null> {
   return (await db.deckVersions.get(versionId)) ?? null
+}
+
+export interface ArchetypeName {
+  name: string
+  /** A user-typed archetype (`source: 'custom'`): its name is free text. Catalog names are not. */
+  custom: boolean
+}
+
+/** Names of archetypes by id; ids without a catalog row are absent from the map. */
+export async function loadArchetypeNames(ids: readonly (string | undefined)[]): Promise<Map<string, ArchetypeName>> {
+  const unique = Array.from(new Set(ids.filter((i): i is string => i !== undefined)))
+  const rows = await db.archetypes.bulkGet(unique)
+  const names = new Map<string, ArchetypeName>()
+  rows.forEach(row => {
+    if (row) names.set(row.id, { name: row.name, custom: row.source === 'custom' })
+  })
+  return names
 }

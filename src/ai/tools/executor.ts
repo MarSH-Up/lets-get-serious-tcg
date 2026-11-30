@@ -4,6 +4,7 @@ import { CLIENT_TOOLS, TOOL_CALL_CAPS, toolResultSchema, validateToolInput } fro
 import type { ClientToolName, ToolErrorCode, ToolName, ToolResult } from '../../../shared/ai/tools.ts'
 import type { ToolContext } from './context'
 import { TOOL_HANDLERS } from './registry'
+import type { ToolHandler } from './registry'
 
 /** Fixed text: nothing from a thrown error ever reaches the model. */
 const UNAVAILABLE_MESSAGE = 'This data could not be read'
@@ -16,10 +17,9 @@ function isClientTool(name: string): name is ClientToolName {
   return (CLIENT_TOOLS as readonly string[]).includes(name)
 }
 
-/** Counts the call and says whether it is still within its caps. Without a tally on the context, nothing is counted. */
+/** Counts the call and says whether it is still within its caps. */
 function withinCaps(name: ClientToolName, ctx: ToolContext): boolean {
   const usage = ctx.usage
-  if (usage === undefined) return true
   const used = usage.perTool[name] ?? 0
   const allowed = usage.total < MAX_TOOL_CALLS_PER_REVIEW && used < TOOL_CALL_CAPS[name]
   if (allowed) {
@@ -38,7 +38,9 @@ function parseArguments(raw: unknown): { ok: true; value: unknown } | { ok: fals
   }
 }
 
-async function execute(call: { name: string; arguments: string }, ctx: ToolContext): Promise<ToolResult> {
+type Handlers = Partial<Record<ClientToolName, ToolHandler>>
+
+async function execute(call: { name: string; arguments: string }, ctx: ToolContext, handlers: Handlers): Promise<ToolResult> {
   const name = call.name
   if (typeof name !== 'string' || !isClientTool(name)) {
     return failure(String(name).slice(0, 40), 'unknown_tool', 'This tool is not available')
@@ -50,7 +52,7 @@ async function execute(call: { name: string; arguments: string }, ctx: ToolConte
   const input = validateToolInput(name, args.value)
   if (!input.ok) return failure(name, 'invalid_input', input.message)
 
-  const handler = TOOL_HANDLERS[name]
+  const handler = handlers[name]
   if (handler === undefined) return failure(name, 'unavailable', UNAVAILABLE_MESSAGE)
 
   let result: ToolResult
@@ -71,9 +73,14 @@ async function execute(call: { name: string; arguments: string }, ctx: ToolConte
  * Zod input and result schemas, per-tool and total caps, a byte limit. Always
  * resolves with a typed result and never throws.
  */
-export async function executeToolCall(call: { name: string; arguments: string }, ctx: ToolContext): Promise<ToolResult> {
+export async function executeToolCall(
+  call: { name: string; arguments: string },
+  ctx: ToolContext,
+  /** Test seam: the registry is frozen, so a test passes its own table. Production calls use the default. */
+  handlers: Handlers = TOOL_HANDLERS,
+): Promise<ToolResult> {
   try {
-    return await execute(call, ctx)
+    return await execute(call, ctx, handlers)
   } catch {
     return failure(typeof call?.name === 'string' ? call.name.slice(0, 40) : 'unknown', 'unavailable', UNAVAILABLE_MESSAGE)
   }

@@ -7,7 +7,7 @@ import { getDeckList, getMyMatches, getPlanProgress, listDeckVersions } from './
 export type ToolHandler = (input: unknown, ctx: ToolContext) => Promise<ToolResult>
 
 /** The closed list of client tools: four personal and three meta. */
-export const TOOL_HANDLERS: Partial<Record<ClientToolName, ToolHandler>> = {
+export const TOOL_HANDLERS: Readonly<Partial<Record<ClientToolName, ToolHandler>>> = Object.freeze({
   get_my_matches: getMyMatches,
   get_plan_progress: getPlanProgress,
   list_deck_versions: listDeckVersions,
@@ -15,4 +15,4 @@ export const TOOL_HANDLERS: Partial<Record<ClientToolName, ToolHandler>> = {
   get_meta_shares: getMetaShares,
   get_meta_matchup: getMetaMatchup,
   get_archetype_results: getArchetypeResults,
-}
+})

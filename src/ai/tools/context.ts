@@ -1,5 +1,6 @@
 import { byteLength } from '../../../shared/ai/anonymize.ts'
 import { MAX_TOOL_RESULT_BYTES } from '../../../shared/ai/limits.ts'
+import { clampRate } from '../../../shared/ai/tools.ts'
 import type { ToolName, ToolResult } from '../../../shared/ai/tools.ts'
 import { winRate } from '../../utils/wilson'
 
@@ -16,8 +17,8 @@ export interface ToolContext {
   /** Anonymizes free text (usernames); applied to every label that came from the user. */
   scrub: (text: string) => string
   maxBytes: number
-  /** One tally per review. Absent: the executor does not count calls. */
-  usage?: ToolUsage
+  /** One tally per review, always present: the executor counts every call against the caps. */
+  usage: ToolUsage
 }
 
 export function createToolContext(opts: {
@@ -50,16 +51,25 @@ export function clip(text: string, max: number): string {
   return `${cut}…`
 }
 
-/** Free text from the user: anonymized first, then bounded. */
+const REMOVED = '[removed]'
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
+const URL_RE = /(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.)[^\s<>"')\]]+/gi
+
+/** E-mail addresses and URLs have no place in a review: replaced before anything else sees the text. */
+export function redactContacts(text: string): string {
+  return text.replace(URL_RE, REMOVED).replace(EMAIL_RE, REMOVED)
+}
+
+/** Free text from the user: contacts removed, names scrubbed, then bounded. */
 export function label(ctx: ToolContext, text: string, max: number): string {
-  return clip(ctx.scrub(text), max)
+  return clip(ctx.scrub(redactContacts(text)), max)
 }
 
 /** Wilson 95% on `wins` of `n` (the one implementation in utils/wilson); null when n = 0, never 0 or 0.5. */
 export function rate(wins: number, n: number): { rate: number; low: number; high: number } | null {
   if (n <= 0) return null
   const estimate = winRate(wins, n)
-  return { rate: estimate.rate, low: estimate.low, high: estimate.high }
+  return { rate: clampRate(estimate.rate), low: clampRate(estimate.low), high: clampRate(estimate.high) }
 }
 
 function getPath(root: unknown, path: string): { parent: Record<string, unknown>; key: string } | null {
@@ -71,6 +81,15 @@ function getPath(root: unknown, path: string): { parent: Record<string, unknown>
   }
   if (typeof parent !== 'object' || parent === null) return null
   return { parent: parent as Record<string, unknown>, key: keys[keys.length - 1] }
+}
+
+const NOTE_MAX = 200
+
+/** Says how many rows the size limit removed, keeping whatever the note already said. */
+function withLeftOut(note: string | null, left: number): string {
+  const suffix = `${left} rows left out to fit the size limit`
+  if (note === null) return suffix
+  return `${clip(note, NOTE_MAX - suffix.length - 2)}; ${suffix}`
 }
 
 function withRows<T extends ToolResult>(result: T, rowsPath: string, rows: unknown[]): T {
@@ -108,7 +127,7 @@ export function fitToBytes<T extends ToolResult>(result: T, rowsPath: string, ma
       coverage: {
         ...trimmed.coverage,
         numerator: rows.length,
-        note: trimmed.coverage.note ?? `${left} rows left out to fit the size limit`,
+        note: withLeftOut(trimmed.coverage.note, left),
       },
     }
     if (byteLength(fitted) <= maxBytes) return fitted

@@ -1,4 +1,13 @@
-import { TOOL_INPUT_SCHEMAS } from '../../../shared/ai/tools.ts'
+import {
+  CARD_ROLES,
+  HYPOTHESIS_VERDICTS,
+  PLAN_FORMATS,
+  PLAN_ORIGIN_KINDS,
+  PLAN_STATUSES,
+  SERIES_END_REASONS,
+  TOOL_INPUT_SCHEMAS,
+  clampRate,
+} from '../../../shared/ai/tools.ts'
 import type { ClientToolName, Coverage, ToolErrorCode, ToolName, ToolResult } from '../../../shared/ai/tools.ts'
 import { matchRecord, matchWinRate, tieRate } from '../../stats/matchStats'
 import type { MatchRecord } from '../../stats/matchStats'
@@ -10,7 +19,8 @@ import type { WinRateEstimate } from '../../utils/wilson'
 import type { DeckCard, DeckVersion } from '../../types'
 import { clip, fitToBytes, label } from './context'
 import type { ToolContext } from './context'
-import { loadDeckVersion, loadDeckVersions, loadPlanBundle, loadSeries, readScopeLabels } from './personalQueries'
+import { loadArchetypeNames, loadDeckVersion, loadDeckVersions, loadPlanBundle, loadSeries, readScopeLabels } from './personalQueries'
+import type { ArchetypeName } from './personalQueries'
 import type { ToolHandler } from './registry'
 
 /**
@@ -69,25 +79,54 @@ function checked<T>(tool: ClientToolName, input: unknown): T | null {
 
 const invalid = (tool: ToolName): ToolResult => failure(tool, 'invalid_input', 'The arguments do not match this tool')
 const id = (value: string): string => value.slice(0, MAX_ID)
-const clamp01 = (value: number): number => Math.min(1, Math.max(0, value))
+
+/** A stored value outside a closed list of the contract becomes the documented fallback, never a failed result. */
+function oneOf<T extends string, F extends T | null>(list: readonly T[], value: string | undefined, fallback: F): T | F {
+  return value !== undefined && (list as readonly string[]).includes(value) ? (value as T) : fallback
+}
 
 function recordOut(r: MatchRecord): { wins: number; losses: number; ties: number; n: number } {
   return { wins: r.wins, losses: r.losses, ties: r.ties, n: r.n }
 }
 
+function nullableRate(value: number | null): number | null {
+  return value === null ? null : clampRate(value)
+}
+
 /** Null when there is no sample (n = 0): never a 0 or a 50% invented from nothing. */
 function rateOut(estimate: WinRateEstimate | null): { rate: number; low: number; high: number } | null {
   if (estimate === null) return null
-  return { rate: clamp01(estimate.rate), low: clamp01(estimate.low), high: clamp01(estimate.high) }
+  return { rate: clampRate(estimate.rate), low: clampRate(estimate.low), high: clampRate(estimate.high) }
 }
 
 function summaryOut(summary: { record: MatchRecord; winRate: WinRateEstimate | null }) {
   return { record: recordOut(summary.record), winRate: rateOut(summary.winRate) }
 }
 
+/** Catalog ids pass as they are; `custom-<slug of a typed name>` can carry the name, so it is scrubbed like any text. */
+function archetypeId(ctx: ToolContext, value: string): string {
+  return value.startsWith('custom-') ? label(ctx, value, MAX_ID) : id(value)
+}
+
+/**
+ * A catalog archetype is named by the catalog, never by what the user typed. A user-typed (custom)
+ * archetype, or none at all, falls back to the typed text, scrubbed and cut.
+ */
+function archetypeLabel(
+  ctx: ToolContext,
+  known: Map<string, ArchetypeName>,
+  archetype: string | undefined,
+  typed: string,
+  max: number,
+): string {
+  const row = archetype === undefined ? undefined : known.get(archetype)
+  if (row !== undefined && !row.custom) return clip(row.name, max)
+  return label(ctx, row?.name ?? typed, max)
+}
+
 // get_my_matches
 
-function seriesOut(s: MatchSeries, includeGames: boolean, ctx: ToolContext) {
+function seriesOut(s: MatchSeries, includeGames: boolean, ctx: ToolContext, known: Map<string, ArchetypeName>) {
   return {
     seriesId: id(s.seriesId),
     date: clip(s.context.sessionDate, DATE_MAX),
@@ -95,10 +134,10 @@ function seriesOut(s: MatchSeries, includeGames: boolean, ctx: ToolContext) {
     result: s.result,
     gamesWon: s.wins,
     gamesLost: s.losses,
-    end: s.end ?? null,
+    end: oneOf(SERIES_END_REASONS, s.end, null),
     status: s.status === 'verified' ? ('verified' as const) : ('legacy_assumed_finalized' as const),
-    opponentArchetypeId: s.context.opponentArchetypeId === undefined ? null : id(s.context.opponentArchetypeId),
-    opponentName: label(ctx, s.context.opponentDeck, NAME_MAX),
+    opponentArchetypeId: s.context.opponentArchetypeId === undefined ? null : archetypeId(ctx, s.context.opponentArchetypeId),
+    opponentName: archetypeLabel(ctx, known, s.context.opponentArchetypeId, s.context.opponentDeck, NAME_MAX),
     games: includeGames
       ? s.games.slice(0, 3).map(g => ({
           gameNumber: g.gameNumber ?? null,
@@ -114,13 +153,14 @@ function seriesOut(s: MatchSeries, includeGames: boolean, ctx: ToolContext) {
 
 function matchesDescription(
   ctx: ToolContext,
-  scope: { opponentArchetypeId: string | null },
+  scope: { opponentArchetypeId: string | null; deckVersionId: string | null; planId: string | null },
   labels: { versionLabel: string | null; planName: string | null },
 ): string {
   const parts = ['Finalized matches']
   if (labels.versionLabel !== null) parts.push(`of deck version ${label(ctx, labels.versionLabel, LABEL_MAX)}`)
   if (labels.planName !== null) parts.push(`in plan ${label(ctx, labels.planName, NAME_MAX)}`)
   if (scope.opponentArchetypeId !== null) parts.push('against one archetype')
+  if (scope.deckVersionId === null && scope.planId === null) parts.push('across all decks')
   return parts.join(' ')
 }
 
@@ -132,15 +172,17 @@ export const getMyMatches: ToolHandler = async (input, ctx) => {
 
   const labels = await readScopeLabels(scope)
   if (!labels.planFound) return failure('get_my_matches', 'not_found', 'No testing plan has this id')
-  const { series, unknownVersion } = await loadSeries(scope)
-  if (!labels.versionFound && series.length === 0 && unknownVersion === 0) {
-    return failure('get_my_matches', 'not_found', 'No deck version has this id')
-  }
+  const { series, unknownVersion, otherVersion } = await loadSeries(scope)
+  const nothing = series.length === 0 && unknownVersion === 0 && otherVersion === 0
+  if (!labels.versionFound && nothing) return failure('get_my_matches', 'not_found', 'No deck version has this id')
+  if (!labels.opponentFound && nothing) return failure('get_my_matches', 'not_found', 'No archetype has this id')
 
   const record = matchRecord(series)
   const estimate = matchWinRate(record)
   const finalized = series.filter(s => s.finalized).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  const rows = finalized.slice(0, limit).map(s => seriesOut(s, includeGames, ctx))
+  const shown = finalized.slice(0, limit)
+  const known = await loadArchetypeNames(shown.map(s => s.context.opponentArchetypeId))
+  const rows = shown.map(s => seriesOut(s, includeGames, ctx, known))
 
   const result = success(
     'get_my_matches',
@@ -148,7 +190,7 @@ export const getMyMatches: ToolHandler = async (input, ctx) => {
     {
       record: { ...recordOut(record), notFinalized: record.notFinalized, inconsistent: record.inconsistent, legacyAssumed: record.legacyAssumed },
       winRate: rateOut(estimate),
-      tieRate: tieRate(record),
+      tieRate: nullableRate(tieRate(record)),
       series: rows,
     },
     matchesDescription(ctx, scope, labels),
@@ -157,7 +199,7 @@ export const getMyMatches: ToolHandler = async (input, ctx) => {
       denominator: record.n,
       unit: 'matches',
       provisional: false,
-      exclusions: { unknownVersion, notFinalized: record.notFinalized, inconsistent: record.inconsistent },
+      exclusions: { unknownVersion, otherVersion, notFinalized: record.notFinalized, inconsistent: record.inconsistent },
       note: estimate?.small ? `Small sample: fewer than ${SMALL_SAMPLE} matches` : null,
     },
   )
@@ -176,6 +218,7 @@ export const getPlanProgress: ToolHandler = async (input, ctx) => {
   const progress = planProgress(plan, planSeries)
   const analysis = planAnalysis(plan, planSeries, baselineSeries)
   const baseline = analysis.baseline
+  const known = await loadArchetypeNames(plan.targets.map(t => t.archetypeId))
 
   // Deliberately absent: analysis.assessments (setup, bricks) and analysis.lossCauses: player diagnosis.
   const data = {
@@ -183,23 +226,23 @@ export const getPlanProgress: ToolHandler = async (input, ctx) => {
       id: id(plan.id),
       name: label(ctx, plan.name, NAME_MAX),
       hypothesis: label(ctx, plan.hypothesis, 500),
-      format: plan.format,
-      status: plan.status,
-      verdict: plan.verdict ?? null,
-      originKind: plan.origin.kind,
+      format: oneOf(PLAN_FORMATS, plan.format, 'mixed'),
+      status: oneOf(PLAN_STATUSES, plan.status, 'active'),
+      verdict: oneOf(HYPOTHESIS_VERDICTS, plan.verdict, null),
+      originKind: oneOf(PLAN_ORIGIN_KINDS, plan.origin.kind, 'manual'),
       deckVersionId: id(plan.deckVersionId),
       versionLabel: label(ctx, plan.versionLabel, LABEL_MAX),
       baselineVersionLabel: plan.baselineVersionLabel === undefined ? null : label(ctx, plan.baselineVersionLabel, LABEL_MAX),
     },
     progress: {
-      ratio: clamp01(progress.ratio),
+      ratio: clampRate(progress.ratio),
       countedTotal: progress.countedTotal,
       targetTotal: progress.targetTotal,
       retroactive: progress.retroactive,
       notFinalized: progress.notFinalized,
       targets: progress.targets.slice(0, MAX_PLAN_TARGETS).map(t => ({
-        archetypeId: id(t.target.archetypeId),
-        archetypeName: label(ctx, t.target.archetypeName, NAME_MAX),
+        archetypeId: archetypeId(ctx, t.target.archetypeId),
+        archetypeName: archetypeLabel(ctx, known, t.target.archetypeId, t.target.archetypeName, NAME_MAX),
         targetMatches: t.target.targetMatches,
         completed: t.completed,
         counted: t.counted,
@@ -212,21 +255,21 @@ export const getPlanProgress: ToolHandler = async (input, ctx) => {
       overall: {
         record: recordOut(analysis.overall.record),
         winRate: rateOut(analysis.overall.winRate),
-        tieRate: analysis.overall.tieRate,
+        tieRate: nullableRate(analysis.overall.tieRate),
       },
       onTargets: summaryOut(analysis.onTargets),
       firstSecond: analysis.firstSecond,
       baseline: baseline === null ? null : {
         overallOnTargets: summaryOut(baseline.overallOnTargets),
         perTarget: baseline.perTarget.slice(0, MAX_PLAN_TARGETS).map(t => ({
-          archetypeId: id(t.archetypeId),
+          archetypeId: archetypeId(ctx, t.archetypeId),
           record: recordOut(t.record),
           winRate: rateOut(t.winRate),
         })),
         adjusted: {
-          coveredWeight: clamp01(baseline.adjusted.coveredWeight),
-          plan: baseline.adjusted.plan === null ? null : clamp01(baseline.adjusted.plan),
-          baseline: baseline.adjusted.baseline === null ? null : clamp01(baseline.adjusted.baseline),
+          coveredWeight: clampRate(baseline.adjusted.coveredWeight),
+          plan: nullableRate(baseline.adjusted.plan),
+          baseline: nullableRate(baseline.adjusted.baseline),
           missing: baseline.adjusted.missing.length,
         },
       },
@@ -252,12 +295,13 @@ export const getPlanProgress: ToolHandler = async (input, ctx) => {
 // Deck lists
 
 /** Structured cards when the version has them, otherwise the parsed text list, otherwise unknown. */
-function cardsOf(version: DeckVersion): DeckCard[] | null {
+function cardsOf(version: DeckVersion, ctx: ToolContext): DeckCard[] | null {
   if (version.deckCards !== undefined && version.deckCards.length > 0) return version.deckCards
   if (version.cardList === undefined || version.cardList.trim() === '') return null
   const parsed = parseDeckList(version.cardList)
   if (parsed.length === 0) return null
-  return parsed.map(c => ({ pokewalletId: '', name: c.name, setCode: c.setCode, setName: '', cardNumber: c.cardNumber, quantity: c.quantity }))
+  // A pasted list is user text: its names are scrubbed (a structured list comes from the card catalog).
+  return parsed.map(c => ({ pokewalletId: '', name: label(ctx, c.name, NAME_MAX), setCode: c.setCode, setName: '', cardNumber: c.cardNumber, quantity: c.quantity }))
 }
 
 const totalCards = (cards: DeckCard[] | null): number => (cards ?? []).reduce((sum, c) => sum + c.quantity, 0)
@@ -277,7 +321,8 @@ export const listDeckVersions: ToolHandler = async (input, ctx) => {
   if (bundle === null) return failure('list_deck_versions', 'not_found', 'No deck has this id')
 
   const { deck, versions, seriesByVersion } = bundle
-  const cards = versions.map(cardsOf)
+  const known = await loadArchetypeNames([deck.archetypeId])
+  const cards = versions.map(v => cardsOf(v, ctx))
   const entries = versions.map((v, i) => {
     const record = matchRecord(seriesByVersion.get(v.id) ?? [])
     const hypothesis = v.hypothesis?.trim() ?? ''
@@ -287,7 +332,7 @@ export const listDeckVersions: ToolHandler = async (input, ctx) => {
       createdAt: clip(v.createdAt, DATE_MAX),
       cardCount: totalCards(cards[i]),
       hypothesis: hypothesis === '' ? null : label(ctx, hypothesis, 300),
-      hypothesisVerdict: v.hypothesisVerdict ?? null,
+      hypothesisVerdict: oneOf(HYPOTHESIS_VERDICTS, v.hypothesisVerdict, null),
       diffFromPrevious: i === 0 ? null : diffOut(cards[i - 1], cards[i]),
       record: recordOut(record),
       winRate: rateOut(matchWinRate(record)),
@@ -298,7 +343,7 @@ export const listDeckVersions: ToolHandler = async (input, ctx) => {
   const result = success(
     'list_deck_versions',
     ctx,
-    { deck: { id: id(deck.id), name: label(ctx, deck.name, NAME_MAX) }, versions: newestFirst },
+    { deck: { id: id(deck.id), name: archetypeLabel(ctx, known, deck.archetypeId, deck.name, NAME_MAX) }, versions: newestFirst },
     'Versions of one deck with the change from the previous list and the finalized match record of each',
     {
       numerator: newestFirst.length,
@@ -317,7 +362,7 @@ export const getDeckList: ToolHandler = async (input, ctx) => {
   if (args === null) return invalid('get_deck_list')
   const version = await loadDeckVersion(args.deckVersionId)
   if (version === null) return failure('get_deck_list', 'not_found', 'No deck version has this id')
-  const cards = cardsOf(version)
+  const cards = cardsOf(version, ctx)
   if (cards === null) return failure('get_deck_list', 'no_data', 'This version has no card list')
 
   const listed = cards.filter(c => c.quantity >= 1).slice(0, MAX_CARDS)
@@ -331,7 +376,7 @@ export const getDeckList: ToolHandler = async (input, ctx) => {
     number: text(c.cardNumber, 20),
     quantity: Math.min(c.quantity, 60),
     cardType: text(c.cardType, 30),
-    role: text(c.role, 30),
+    role: oneOf(CARD_ROLES, c.role, null),
     isCritical: c.isCritical ?? false,
   }))
 
