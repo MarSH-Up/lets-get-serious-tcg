@@ -1,0 +1,120 @@
+import { describe, it, expect } from 'vitest'
+import { anonymizeLine, createScrubber, hasNameFragment, aliasNames } from './anonymizeLog'
+
+const NAMES = { me: 'player-01', opponent: 'player-02' }
+
+describe('anonymizeLine', () => {
+  it('aliases both players and keeps possessives', () => {
+    expect(anonymizeLine("player-01's Testmon used Probe.", NAMES)).toEqual({
+      text: "Player's Testmon used Probe.",
+      removed: false,
+    })
+    expect(anonymizeLine("player-02 took a Prize card.", NAMES).text).toBe('Opponent took a Prize card.')
+    expect(anonymizeLine("Testmon was added to player-01's hand.", NAMES).text).toBe("Testmon was added to Player's hand.")
+  })
+
+  it('matching ignores case', () => {
+    expect(anonymizeLine('PLAYER-01 drew a card.', NAMES).text).toBe('Player drew a card.')
+    expect(anonymizeLine("Player-02's Turn", NAMES).text).toBe("Opponent's Turn")
+  })
+
+  it('card possessives survive', () => {
+    const out = anonymizeLine("player-01 played Tester's Plan.", NAMES)
+    expect(out).toEqual({ text: "Player played Tester's Plan.", removed: false })
+  })
+
+  it('mangled line with a username fragment is removed', () => {
+    expect(anonymizeLine('layer-01 played Testmon', NAMES)).toEqual({ text: '[line removed]', removed: true })
+    expect(anonymizeLine('player-0 attached Probe Energy', NAMES)).toEqual({ text: '[line removed]', removed: true })
+    expect(anonymizeLine('on the Benchplayer-02 drew a card.', NAMES).removed).toBe(true)
+  })
+
+  it('the aliases and ordinary log words are not mistaken for a fragment', () => {
+    const out = anonymizeLine('player-01 played Testmon to the Bench.', NAMES)
+    expect(out.removed).toBe(false)
+    expect(out.text).toBe('Player played Testmon to the Bench.')
+  })
+
+  it('swapped names are replaced in one pass, never twice', () => {
+    const out = anonymizeLine('Opponent drew a card. Player drew a card.', { me: 'Opponent', opponent: 'Player' })
+    expect(out.text).toBe('Player drew a card. Opponent drew a card.')
+  })
+
+  it('handles names with spaces, apostrophes, unicode and regex characters', () => {
+    const hostile = ["Ash K's Dad", 'Zoë Ünal', 'a.b*c(d)[e]', 'Ṫest  Sp ace', '山田太郎']
+    for (const name of hostile) {
+      const out = anonymizeLine(`${name}'s Testmon used Probe. ${name} wins.`, { me: name, opponent: 'Rival One' })
+      expect(out.text.toLowerCase()).not.toContain(name.toLowerCase())
+      expect(out.text).toBe("Player's Testmon used Probe. Player wins.")
+    }
+  })
+
+  it('matches names across different spacing, curly apostrophes and composed forms', () => {
+    const out = anonymizeLine('Zoe\u0308 \u00dcnal drew a card. O\u2019Neil drew a card.', { me: 'Zo\u00eb  \u00dcnal', opponent: "O'Neil" })
+    expect(out.text).toBe('Player drew a card. Opponent drew a card.')
+  })
+
+  it('removes zero-width characters used to split a name', () => {
+    const out = anonymizeLine('pla\u200Byer-01 drew a card.', NAMES)
+    expect(out.text.toLowerCase()).not.toContain('player-01')
+  })
+
+  it('a name equal to a card name is aliased in full and never leaks', () => {
+    const out = anonymizeLine('Testmon played Testmon to the Bench.', { me: 'Testmon', opponent: 'player-02' })
+    expect(out.text).toBe('Player played Player to the Bench.')
+    expect(anonymizeLine('Opponent used Testmon ex.', { me: 'Testmon ex', opponent: 'x-rival' }).text).toBe('Opponent used Player.')
+  })
+
+  it('does not replace a name that is only part of a longer word', () => {
+    const out = anonymizeLine('Ashley drew a card.', { me: 'Ash', opponent: 'player-02' })
+    expect(out.text).toBe('Ashley drew a card.')
+  })
+
+  it('fragments are tested per word, so a space never makes ordinary text look like a name', () => {
+    const names = { me: 'Ash Ketchum', opponent: "Ash K's Dad" }
+    expect(anonymizeLine('Player used Test Slash on Opponent.', names).removed).toBe(false)
+    expect(anonymizeLine('Player used ketchu on Opponent.', names).removed).toBe(true)
+  })
+
+  it('handles missing names and empty lines', () => {
+    expect(anonymizeLine('Hello there', { me: null, opponent: null })).toEqual({ text: 'Hello there', removed: false })
+    expect(anonymizeLine('', NAMES)).toEqual({ text: '', removed: false })
+  })
+
+  it('short names are aliased as whole tokens but never fragment-checked', () => {
+    const out = anonymizeLine('Al drew a card. Alpha drew a card.', { me: 'Al', opponent: 'Bo' })
+    expect(out).toEqual({ text: 'Player drew a card. Alpha drew a card.', removed: false })
+  })
+})
+
+describe('aliasNames and hasNameFragment', () => {
+  it('aliasNames only replaces and hasNameFragment only inspects', () => {
+    expect(aliasNames("player-01's Turn", NAMES)).toBe("Player's Turn")
+    expect(hasNameFragment('layer-01 played', NAMES)).toBe(true)
+    expect(hasNameFragment("Player's Turn", NAMES)).toBe(false)
+  })
+})
+
+describe('createScrubber', () => {
+  it('scrubber replaces names in free text and ignores names under 3 characters', () => {
+    const scrub = createScrubber(['Zed Rogers', 'player-02', 'Al', ''])
+    expect(scrub('Zed Rogers deck vs player-02 and Al')).toBe('[name] deck vs [name] and Al')
+    expect(scrub("PLAYER-02's Zoroark list")).toBe('[name] Zoroark list')
+    expect(scrub('nothing to hide')).toBe('nothing to hide')
+  })
+
+  it('does not replace a name inside a longer word and handles regex characters', () => {
+    const scrub = createScrubber(['a.b*c', 'Ash'])
+    expect(scrub('Ashley a.b*c axbbc')).toBe('Ashley [name] axbbc')
+  })
+
+  it('replaces the longer name first and every occurrence', () => {
+    const scrub = createScrubber(['Ash', 'Ash Ketchum'])
+    expect(scrub('Ash Ketchum and Ash and Ash Ketchum')).toBe('[name] and [name] and [name]')
+  })
+
+  it('returns text unchanged when there are no usable names', () => {
+    expect(createScrubber([])('Anything')).toBe('Anything')
+    expect(createScrubber(['ab'])('ab')).toBe('ab')
+  })
+})
