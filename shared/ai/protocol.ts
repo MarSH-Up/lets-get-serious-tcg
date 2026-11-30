@@ -75,6 +75,13 @@ export const ErrorResponseSchema = S({
   error: S({ code: z.enum(AI_ERROR_CODES), message: z.string(), retryable: z.boolean() }),
 })
 
+/**
+ * Why access is denied or unknown. 'verification_pending': the server has not
+ * yet been confirmed to bind sign-in tokens to this app's database, so every
+ * real review request is refused.
+ */
+export const ACCESS_REASONS = ['invalid_token', 'expired', 'not_allowlisted', 'auth_unavailable', 'verification_pending'] as const
+
 /** GET /api/ai/status: safe metadata only. */
 export const StatusResponseSchema = S({
   protocol: z.literal(PROTOCOL_VERSION),
@@ -82,7 +89,7 @@ export const StatusResponseSchema = S({
   configured: z.boolean(),
   devMock: z.boolean(),
   access: z.enum(['unknown', 'allowed', 'denied']),
-  accessReason: z.enum(['invalid_token', 'expired', 'not_allowlisted', 'auth_unavailable']).nullable(),
+  accessReason: z.enum(ACCESS_REASONS).nullable(),
   promptVersion: z.string().nullable(),
   /** M5a dataVersion, 'none' without an artifact. */
   cardDataVersion: z.string().nullable(),
@@ -102,4 +109,5 @@ export type ReviewMeta = z.infer<typeof ReviewMetaSchema>
 export type AiErrorCode = (typeof AI_ERROR_CODES)[number]
 export type ErrorResponse = z.infer<typeof ErrorResponseSchema>
 export type AiStatus = z.infer<typeof StatusResponseSchema>
+export type AccessReason = (typeof ACCESS_REASONS)[number]
 export type { ToolCallRecord } from './tools.ts'

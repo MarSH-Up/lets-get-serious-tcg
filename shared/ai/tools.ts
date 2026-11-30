@@ -184,6 +184,8 @@ export const CARD_ROLES = [
 ] as const
 /** TournamentClassification['setting']. */
 export const TOURNAMENT_SETTINGS = ['online', 'in_person', 'unknown'] as const
+/** TournamentClassification['official']: 'unknown' is never coerced to 'no'. */
+export const OFFICIAL_VALUES = ['yes', 'no', 'unknown'] as const
 
 /** get_archetype_results returns at most this many rows with a decklist. */
 export const MAX_ROWS_WITH_DECKLISTS = 5
@@ -393,7 +395,7 @@ const ArchetypeResultsData = S({
       /** MetaTournament.players is null when the source did not say. */
       players: Count.nullable(),
       setting: z.enum(TOURNAMENT_SETTINGS),
-      official: z.boolean(),
+      official: z.enum(OFFICIAL_VALUES),
     }),
     placing: z.number().int().min(1).nullable(),
     player: z.string().regex(PLAYER_ALIAS_RE),

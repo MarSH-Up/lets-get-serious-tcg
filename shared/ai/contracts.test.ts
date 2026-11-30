@@ -13,6 +13,7 @@ import {
   PLAN_FORMATS,
   PLAN_ORIGIN_KINDS,
   PLAN_STATUSES,
+  OFFICIAL_VALUES,
   SERIES_END_REASONS,
   TOOL_CALL_CAPS,
   TOURNAMENT_SETTINGS,
@@ -23,7 +24,7 @@ import {
   toolResultSchema,
   validateToolInput,
 } from './tools.ts'
-import { ReviewRequestSchema, ReviewResponseSchema, StatusResponseSchema } from './protocol.ts'
+import { ACCESS_REASONS, ReviewRequestSchema, ReviewResponseSchema, StatusResponseSchema } from './protocol.ts'
 
 function event(i: number): LogEvent {
   return {
@@ -148,7 +149,7 @@ describe('tools', () => {
       archetype: { id: 'testmon-ex', name: 'Testmon ex' },
       rows: [
         {
-          tournament: { id: 't1', name: 'Fictional Cup', date: '2026-11-20', players: 64, setting: 'online', official: false },
+          tournament: { id: 't1', name: 'Fictional Cup', date: '2026-11-20', players: 64, setting: 'online', official: 'no' },
           placing: 1,
           player,
           record: { wins: 6, losses: 1, ties: 0, n: 7 },
@@ -253,7 +254,7 @@ const FILTER = { window: '30d', from: '2026-10-30', to: '2026-11-29', source: 'a
 
 function standing(i: number, decklist: boolean, players: number | null = 64) {
   return {
-    tournament: { id: `t${i}`, name: 'Fictional Cup', date: '2026-11-20', players, setting: 'online', official: false },
+    tournament: { id: `t${i}`, name: 'Fictional Cup', date: '2026-11-20', players, setting: 'online', official: 'no' },
     placing: i,
     player: `player-${String(i).padStart(2, '0')}`,
     record: { wins: 6, losses: 1, ties: 0, n: 7 },
@@ -522,5 +523,38 @@ describe('fix round 1: review output ids', () => {
   it('evidence ref is at most 80 characters', () => {
     expect(FindingSchema.safeParse(finding('f1', 'x'.repeat(80))).success).toBe(true)
     expect(FindingSchema.safeParse(finding('f1', 'x'.repeat(81))).success).toBe(false)
+  })
+})
+
+// Fix round 2 -----------------------------------------------------------------
+
+describe('fix round 2', () => {
+  it('status accepts a denied access with verification_pending', () => {
+    expect(ACCESS_REASONS).toEqual(['invalid_token', 'expired', 'not_allowlisted', 'auth_unavailable', 'verification_pending'])
+    const status = {
+      protocol: 1,
+      enabled: true,
+      configured: true,
+      devMock: false,
+      access: 'denied',
+      accessReason: 'verification_pending',
+      promptVersion: 'p1',
+      cardDataVersion: 'none',
+      tiers: { quick: 'model-a', deep: null },
+      limits: { maxInputBytes: 300000, maxToolRounds: 4, maxToolCalls: 12, maxFindings: 8 },
+    }
+    expect(StatusResponseSchema.safeParse(status).success).toBe(true)
+    expect(StatusResponseSchema.safeParse({ ...status, accessReason: 'pending' }).success).toBe(false)
+  })
+
+  it('tournament official is yes, no or unknown, never a boolean', () => {
+    expect(OFFICIAL_VALUES).toEqual(['yes', 'no', 'unknown'])
+    const row = (official: unknown) => ({ ...standing(1, false), tournament: { ...standing(1, false).tournament, official } })
+    for (const value of OFFICIAL_VALUES) {
+      expect(TOOL_DATA_SCHEMAS.get_archetype_results.safeParse(archetypeResults([row(value)])).success, value).toBe(true)
+    }
+    for (const value of [true, false, null, 'maybe']) {
+      expect(TOOL_DATA_SCHEMAS.get_archetype_results.safeParse(archetypeResults([row(value)])).success, String(value)).toBe(false)
+    }
   })
 })
