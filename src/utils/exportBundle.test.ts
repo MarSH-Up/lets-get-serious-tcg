@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { buildExportBundle, parseExportBundle, diffDeckCards, BUNDLE_FORMAT, BUNDLE_VERSION, CODEBOOK } from './exportBundle'
 import type { BundleInput } from './exportBundle'
 import officialDataset from '../meta/__fixtures__/official-dataset.v1.json'
+import { sampleSnapshot } from '../meta/__fixtures__/snapshot'
 import { buildCsv } from './exportCsv'
 import type {
   ArchetypeMapping, CompetitivePeriod, Deck, DeckCard, DeckVersion, MatchLog, SeriesRow, Session, TestingPlan, TournamentPeriodOverride,
@@ -325,8 +326,8 @@ describe('bundle v2', () => {
     expect(row.split(',')[header.split(',').indexOf('series_end')]).toBe('')
   })
 
-  it('refuses a version 5 bundle', () => {
-    const future = JSON.stringify({ format: BUNDLE_FORMAT, version: 5, matches: [], decks: [] })
+  it('a bundle with version 6 is refused as newer', () => {
+    const future = JSON.stringify({ format: BUNDLE_FORMAT, version: 6, matches: [], decks: [] })
     expect(() => parseExportBundle(future)).toThrow(/newer version/)
   })
 
@@ -490,8 +491,6 @@ describe('bundle v4', () => {
   it('bundle v4 includes the personal meta tables', () => {
     const bundle = bundleOf([game()], META)
 
-    expect(BUNDLE_VERSION).toBe(4)
-    expect(bundle.version).toBe(4)
     expect(bundle.archetypeMappings).toEqual([MAPPING])
     expect(bundle.competitivePeriods).toEqual([PERIOD])
     expect(bundle.tournamentPeriodOverrides).toEqual([OVERRIDE])
@@ -559,6 +558,79 @@ describe('bundle v4', () => {
     it('keeps fields the reader does not know about', () => {
       const parsed = parseWith({ archetypeMappings: [{ ...MAPPING, futureField: 1 }] })
       expect(parsed.archetypeMappings[0]).toHaveProperty('futureField', 1)
+    })
+  })
+})
+
+describe('bundle v5', () => {
+  beforeEach(() => { n = 0 })
+
+  const SNAPSHOT = sampleSnapshot()
+  const META_PLAN: TestingPlan = {
+    ...PLAN,
+    id: 'meta-plan',
+    origin: {
+      kind: 'meta',
+      snapshotId: SNAPSHOT.id,
+      strategy: 'share',
+      params: { budget: 30, topN: 8, minShare: 0.02, minPerTarget: 1, allocation: [{ archetypeId: 'dragapult-ex', matches: 12 }] },
+      methodology: SNAPSHOT.methodology,
+    },
+  }
+
+  it('bundle v5 includes meta snapshots', () => {
+    const bundle = bundleOf([game()], { metaSnapshots: [SNAPSHOT] })
+
+    expect(BUNDLE_VERSION).toBe(5)
+    expect(bundle.version).toBe(5)
+    expect(bundle.metaSnapshots).toEqual([SNAPSHOT])
+    expect(bundle.summary.metaSnapshots).toBe(1)
+    expect(parseExportBundle(JSON.stringify(bundle)).metaSnapshots).toEqual([SNAPSHOT])
+  })
+
+  it('defaults snapshots to none and reads a v4 bundle as having none', () => {
+    expect(bundleOf([game()]).metaSnapshots).toEqual([])
+    const v4 = JSON.stringify({ format: BUNDLE_FORMAT, version: 4, matches: [], decks: [], testingPlans: [] })
+    expect(parseExportBundle(v4).metaSnapshots).toEqual([])
+  })
+
+  it('deck and version archetypeId and a meta origin round-trip', () => {
+    const bundle = bundleOf([game()], {
+      decks: [{ ...DECK, archetypeId: 'dragapult-ex' }],
+      versions: [{ ...V1, archetypeId: 'dragapult-charizard' }, V2],
+      testingPlans: [META_PLAN],
+      metaSnapshots: [SNAPSHOT],
+    })
+    const restored = parseExportBundle(JSON.stringify(bundle))
+    expect(restored.decks[0].archetypeId).toBe('dragapult-ex')
+    expect(restored.versions.find(v => v.id === 'v1')?.archetypeId).toBe('dragapult-charizard')
+    expect(restored.versions.find(v => v.id === 'v2')).not.toHaveProperty('archetypeId')
+    expect(restored.testingPlans[0].origin).toEqual(META_PLAN.origin)
+  })
+
+  it('documents snapshots, deck archetypes and the meta origin in the codebook', () => {
+    for (const key of ['metaSnapshots', 'archetypeId', 'origin']) expect(CODEBOOK.fields).toHaveProperty(key)
+  })
+
+  describe('snapshot validation', () => {
+    const parseWith = (metaSnapshots: unknown) =>
+      parseExportBundle(JSON.stringify({ ...bundleOf([game()]), metaSnapshots }))
+
+    it.each([
+      ['not an array', { id: 'x' }],
+      ['a null element', [SNAPSHOT, null]],
+      ['a snapshot without an id', [{ ...SNAPSHOT, id: undefined }]],
+      ['a snapshot without a name', [{ ...SNAPSHOT, name: 3 }]],
+      ['a createdAt that is not a string', [{ ...SNAPSHOT, createdAt: 1 }]],
+      ['a missing methodology', [{ ...SNAPSHOT, methodology: undefined }]],
+      ['archetypes that are not an array', [{ ...SNAPSHOT, archetypes: {} }]],
+      ['matchup cells that are not an array', [{ ...SNAPSHOT, matchupCells: 'x' }]],
+    ])('malformed snapshots refuse the file: %s', (_label, value) => {
+      expect(() => parseWith(value)).toThrow('This backup has malformed meta snapshots and was not restored')
+    })
+
+    it('keeps fields the reader does not know about', () => {
+      expect(parseWith([{ ...SNAPSHOT, futureField: 1 }]).metaSnapshots[0]).toHaveProperty('futureField', 1)
     })
   })
 })

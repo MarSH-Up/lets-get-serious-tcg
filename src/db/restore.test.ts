@@ -9,13 +9,14 @@ import officialDataset from '../meta/__fixtures__/official-dataset.v1.json'
 import { metaDb } from '../meta/db'
 import { importOfficialDataset } from '../meta/officialImport/importer'
 import { OfficialDatasetSchema } from '../meta/officialImport/schema'
+import { sampleSnapshot } from '../meta/__fixtures__/snapshot'
 import type { ArchetypeMapping, CompetitivePeriod, MatchLog, SeriesRow, TestingPlan, TournamentPeriodOverride } from '../types'
 
 async function clearAll() {
   await Promise.all([
     db.matchLogs.clear(), db.series.clear(), db.sessions.clear(),
     db.decks.clear(), db.deckVersions.clear(), db.archetypes.clear(), db.testingPlans.clear(),
-    db.archetypeMappings.clear(), db.competitivePeriods.clear(), db.tournamentPeriodOverrides.clear(),
+    db.archetypeMappings.clear(), db.competitivePeriods.clear(), db.tournamentPeriodOverrides.clear(), db.metaSnapshots.clear(),
     ...metaDb.tables.map(t => t.clear()),
   ])
 }
@@ -42,7 +43,7 @@ function seriesRow(overrides: Partial<SeriesRow> = {}): SeriesRow {
 
 const emptyPayload: RestorePayload = {
   matches: [], series: [], testingPlans: [], sessions: [], decks: [], versions: [], archetypes: [],
-  archetypeMappings: [], competitivePeriods: [], tournamentPeriodOverrides: [], officialImports: [],
+  archetypeMappings: [], competitivePeriods: [], tournamentPeriodOverrides: [], metaSnapshots: [], officialImports: [],
 }
 
 const NOW = '2026-11-29T12:00:00.000Z'
@@ -480,4 +481,96 @@ describe('restoreBundle', () => {
       expect(await metaDb.tournaments.count()).toBe(tournaments)
     })
   })
+
+  describe('meta snapshots (bundle v5)', () => {
+    const SNAPSHOT = sampleSnapshot()
+
+    function metaPlan(snapshotId: string): TestingPlan {
+      return plan({
+        id: 'meta-plan-1',
+        origin: {
+          kind: 'meta',
+          snapshotId,
+          strategy: 'share',
+          params: { budget: 30, topN: 8, minShare: 0.02, minPerTarget: 1, allocation: [{ archetypeId: 'charizard-ex', matches: 4 }] },
+          methodology: SNAPSHOT.methodology,
+        },
+      })
+    }
+
+    it('bundle v5 round trip includes snapshots, deck archetypes and meta plans', async () => {
+      const deck = { id: 'sample-deck-1', name: 'Dragapult (sample)', archetype: '', archetypeId: 'dragapult-ex', createdAt: NOW }
+      const version = { id: 'sample-version-1', deckId: deck.id, versionLabel: 'v1.0.0', archetypeId: 'dragapult-charizard', createdAt: NOW }
+      const bundle = bundleOf({ decks: [deck], versions: [version], testingPlans: [metaPlan(SNAPSHOT.id)], metaSnapshots: [SNAPSHOT] })
+      const result = await restoreBundle(parseExportBundle(JSON.stringify(bundle)))
+
+      expect(await db.metaSnapshots.toArray()).toEqual([SNAPSHOT])
+      expect((await db.decks.get(deck.id))?.archetypeId).toBe('dragapult-ex')
+      expect((await db.deckVersions.get(version.id))?.archetypeId).toBe('dragapult-charizard')
+      expect((await db.testingPlans.get('meta-plan-1'))?.origin).toEqual(metaPlan(SNAPSHOT.id).origin)
+      expect(result).toMatchObject({ added: 4, merged: 0 })
+    })
+
+    it('v1, v2, v3 and v4 bundles restore with metaSnapshots untouched', async () => {
+      const local = sampleSnapshot({ id: 'local-snap', name: 'Kept as it is' })
+      const strip = (version: number, keys: string[]) => {
+        const old: Record<string, unknown> = { ...bundleOf({ seriesRows: [seriesRow()], testingPlans: [plan()] }), version }
+        for (const key of keys) delete old[key]
+        return JSON.stringify(old)
+      }
+      const meta = ['archetypeMappings', 'competitivePeriods', 'tournamentPeriodOverrides', 'officialImports']
+      const texts = [
+        JSON.stringify(bundleV1),
+        strip(2, ['testingPlans', 'metaSnapshots', ...meta]),
+        strip(3, ['metaSnapshots', ...meta]),
+        strip(4, ['metaSnapshots']),
+      ]
+      for (const text of texts) {
+        await clearAll()
+        await db.metaSnapshots.put(local)
+        const payload = parseExportBundle(text)
+        expect(payload.metaSnapshots).toEqual([])
+        const result = await restoreBundle(payload)
+        expect(result.added).toBeGreaterThan(0)
+        expect(await db.metaSnapshots.toArray()).toEqual([local])
+      }
+    })
+
+    it('restore never modifies an existing snapshot', async () => {
+      await db.metaSnapshots.put(SNAPSHOT)
+      const changed = { ...SNAPSHOT, name: 'Renamed in the backup', matchupCells: [] }
+      const result = await restoreBundle({ ...emptyPayload, metaSnapshots: [changed] })
+      expect(await db.metaSnapshots.get(SNAPSHOT.id)).toEqual(SNAPSHOT)
+      expect(result).toMatchObject({ added: 0, merged: 1 })
+    })
+
+    it('missing snapshots are added and nothing is deleted', async () => {
+      const other = sampleSnapshot({ id: 'snap-2', name: 'Only on this device' })
+      await db.metaSnapshots.put(other)
+      const result = await restoreBundle({ ...emptyPayload, metaSnapshots: [SNAPSHOT] })
+      expect(await db.metaSnapshots.get(SNAPSHOT.id)).toEqual(SNAPSHOT)
+      expect(await db.metaSnapshots.get(other.id)).toEqual(other)
+      expect(result).toMatchObject({ added: 1, merged: 0 })
+    })
+
+    it('a backup that repeats a snapshot id adds the first copy once', async () => {
+      const result = await restoreBundle({ ...emptyPayload, metaSnapshots: [SNAPSHOT, { ...SNAPSHOT, name: 'Second copy' }] })
+      expect(await db.metaSnapshots.toArray()).toEqual([SNAPSHOT])
+      expect(result).toMatchObject({ added: 1, merged: 1 })
+    })
+
+    it('a meta plan whose snapshot is absent restores with its origin', async () => {
+      const restoredPlan = metaPlan('snap-not-here')
+      await restoreBundle(parseExportBundle(JSON.stringify(bundleOf({ testingPlans: [restoredPlan] }))))
+      expect(await db.metaSnapshots.count()).toBe(0)
+      expect((await db.testingPlans.get(restoredPlan.id))?.origin).toEqual(restoredPlan.origin)
+    })
+
+    it('a malformed snapshot writes nothing', async () => {
+      const bundle = { ...bundleOf({ seriesRows: [seriesRow()] }), metaSnapshots: [{ ...SNAPSHOT, matchupCells: 'x' }] }
+      expect(() => parseExportBundle(JSON.stringify(bundle))).toThrow('This backup has malformed meta snapshots and was not restored')
+      expect(await db.series.count()).toBe(0)
+    })
+  })
 })
+

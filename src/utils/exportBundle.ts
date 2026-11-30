@@ -8,6 +8,7 @@ import type {
   DeckVersion,
   MatchLog,
   MatchResult,
+  MetaSnapshot,
   SeriesEnd,
   SeriesRow,
   Session,
@@ -20,7 +21,7 @@ import type { SeriesStatus } from './series'
 import { OfficialDatasetSchema, type OfficialDatasetV1 } from '../meta/officialImport/schema'
 
 export const BUNDLE_FORMAT = 'lets-get-serious-export'
-export const BUNDLE_VERSION = 4
+export const BUNDLE_VERSION = 5
 
 export interface CardDelta {
   name: string
@@ -120,6 +121,12 @@ export const CODEBOOK = {
       'Legality windows used to group tournaments: format, platform (live | in_person | any), effectiveFrom and optional effectiveTo (YYYY-MM-DD, inclusive), legal expansions and regulation marks. source is bundled (shipped with the app) or user; verification is verified | unverified; version increases on each edit.',
     tournamentPeriodOverrides:
       'A period chosen by hand for one external tournament; id = tournamentId. It wins over the period inferred from the date and platform.',
+    archetypeId:
+      'On a deck: the competitive archetype the deck plays. On a deck version: an override of its deck\'s archetypeId. The effective archetype of a version is its own archetypeId, else its deck\'s, else none (the version is left out of "You vs the field"). Absent means not mapped.',
+    origin:
+      'Where a testing plan came from. kind manual: made by hand. kind meta: built from a saved meta snapshot (snapshotId), with the strategy (share | matchup_risk), its params (budget, topN, minShare, minPerTarget, the allocation per archetype, and for matchup_risk deckArchetypeId, minCellMatches and unknownCells) and a copy of the snapshot\'s methodology. The targets stay the plan\'s own and may have been edited after. A meta plan whose snapshot is not on this device keeps its origin and reads "Snapshot missing".',
+    metaSnapshots:
+      'Saved meta snapshots: a frozen copy of the meta view (filters, data range, sources, coverage, archetype entries with the name and icons at the time, matchup cells, frozen archetype mappings and the methodology versions). Immutable once saved: a restore adds missing snapshots and never changes one that exists. Matchup cells are from a\'s side; a mirror cell (a = b, D decided and T tied matches) stores { W: D, L: D, T: 2T, n: D + T }, so n is the mirror match count. coverage.exclusions uses prefixed keys (pairing.*, aggregate.*, share.*); a missing key reads as 0.',
     officialImports:
       'Optional: manually imported official datasets (format lgs-official-dataset, version 1), verbatim as imported. Present only when the export opted in. Downloaded tournament data (the provider cache) is never exported: it can be downloaded again.',
   },
@@ -140,6 +147,7 @@ export interface ExportBundle {
   archetypeMappings: ArchetypeMapping[]
   competitivePeriods: CompetitivePeriod[]
   tournamentPeriodOverrides: TournamentPeriodOverride[]
+  metaSnapshots: MetaSnapshot[]
   /** Only when the export opted in. */
   officialImports?: unknown[]
   matches: {
@@ -174,6 +182,7 @@ export interface BundleInput {
   archetypeMappings?: ArchetypeMapping[]
   competitivePeriods?: CompetitivePeriod[]
   tournamentPeriodOverrides?: TournamentPeriodOverride[]
+  metaSnapshots?: MetaSnapshot[]
   /** Stored official import documents; written only with includeOfficialImports. */
   officialImports?: unknown[]
   exportedAt: string
@@ -184,7 +193,8 @@ export interface BundleInput {
 export function buildExportBundle(input: BundleInput): ExportBundle {
   const {
     matches, seriesRows = [], testingPlans = [], sessions, decks, versions, archetypes, exportedAt, includeGameLogs = true,
-    archetypeMappings = [], competitivePeriods = [], tournamentPeriodOverrides = [], officialImports = [], includeOfficialImports = false,
+    archetypeMappings = [], competitivePeriods = [], tournamentPeriodOverrides = [], metaSnapshots = [], officialImports = [],
+    includeOfficialImports = false,
   } = input
 
   const series = groupIntoSeries(matches, seriesRows)
@@ -223,6 +233,7 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
       sessions: sessions.length,
       decks: decks.length,
       testingPlans: testingPlans.length,
+      metaSnapshots: metaSnapshots.length,
       notFinalizedMatches: record.notFinalized,
       inconsistentMatches: record.inconsistent,
       legacyAssumedMatches: record.legacyAssumed,
@@ -243,6 +254,7 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
     archetypeMappings,
     competitivePeriods,
     tournamentPeriodOverrides,
+    metaSnapshots,
     ...(includeOfficialImports ? { officialImports } : {}),
     matches: series.map(s => ({
       seriesId: s.seriesId,
@@ -275,6 +287,7 @@ export interface RestorePayload {
   archetypeMappings: ArchetypeMapping[]
   competitivePeriods: CompetitivePeriod[]
   tournamentPeriodOverrides: TournamentPeriodOverride[]
+  metaSnapshots: MetaSnapshot[]
   officialImports: OfficialDatasetV1[]
 }
 
@@ -359,6 +372,16 @@ const OverrideShape = z.looseObject({
   periodId: z.string(),
 })
 
+// Validation only: the original rows are restored as they are, since a snapshot is immutable.
+const SnapshotShape = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  createdAt: z.string(),
+  methodology: z.looseObject({}),
+  archetypes: z.array(z.unknown()),
+  matchupCells: z.array(z.unknown()),
+})
+
 /** Validation only, like plans: an absent table is empty, a malformed one refuses the whole file. */
 function parseRows<T>(value: unknown, shape: z.ZodType, what: string): T[] {
   if (value === undefined) return []
@@ -432,6 +455,7 @@ export function parseExportBundle(text: string): RestorePayload {
       OverrideShape,
       'period overrides',
     ),
+    metaSnapshots: parseRows<MetaSnapshot>(bundle.metaSnapshots, SnapshotShape, 'meta snapshots'),
     officialImports: parseOfficialImports(bundle.officialImports),
   }
 }

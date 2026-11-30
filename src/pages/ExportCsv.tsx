@@ -70,7 +70,7 @@ export default function ExportCsv() {
     const withOfficial = includeOfficial && officialCount > 0
     const [
       matches, seriesRows, testingPlans, sessionRows, decks, versions, archetypes,
-      archetypeMappings, competitivePeriods, tournamentPeriodOverrides, officialImports,
+      archetypeMappings, competitivePeriods, tournamentPeriodOverrides, metaSnapshots, officialImports,
     ] = await Promise.all([
       db.matchLogs.orderBy('createdAt').toArray(),
       db.series.toArray(),
@@ -82,13 +82,14 @@ export default function ExportCsv() {
       db.archetypeMappings.toArray(),
       db.competitivePeriods.toArray(),
       db.tournamentPeriodOverrides.toArray(),
+      db.metaSnapshots.orderBy('createdAt').toArray(),
       withOfficial ? metaDb.officialImports.orderBy('importedAt').toArray() : Promise.resolve([]),
     ])
     if (matches.length === 0 && decks.length === 0) { toast.error('Nothing to export yet'); return }
 
     const bundle = buildExportBundle({
       matches, seriesRows, testingPlans, sessions: sessionRows, decks, versions, archetypes,
-      archetypeMappings, competitivePeriods, tournamentPeriodOverrides,
+      archetypeMappings, competitivePeriods, tournamentPeriodOverrides, metaSnapshots,
       officialImports: officialImports.map((entry) => entry.document),
       exportedAt: new Date().toISOString(),
       includeGameLogs: includeLogs,

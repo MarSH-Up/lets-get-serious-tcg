@@ -81,6 +81,23 @@ async function mergeRows<T extends { id: string }>(
 }
 
 /**
+ * Snapshots are immutable: one already on this device is kept exactly as it is (combine `(local) => local`)
+ * and is not even written again, so a restore never produces a sync change for it. Missing ones are added.
+ */
+async function addMissingRows<T extends { id: string }>(table: Table<T, string>, backup: T[]): Promise<RowCounts> {
+  const local = await table.bulkGet(backup.map(row => row.id))
+  // The first row wins when a hand-edited file repeats an id.
+  const seen = new Set<string>()
+  const missing = backup.filter((row, index) => {
+    if (local[index] || seen.has(row.id)) return false
+    seen.add(row.id)
+    return true
+  })
+  await table.bulkAdd(missing)
+  return { added: missing.length, merged: backup.length - missing.length }
+}
+
+/**
  * Re-imports the official datasets whose tournaments are not on this device.
  * importOfficialDataset refuses (without writing) a dataset whose tournaments
  * are already stored, which is exactly the "present" case.
@@ -103,7 +120,7 @@ async function restoreOfficialImports(datasets: OfficialDatasetV1[]): Promise<Re
 /**
  * Merges a backup into the database per row: `{ ...local, ...backup }`, so
  * backup fields win and fields it lacks (a newer version id, say) are kept.
- * Missing rows are added and nothing is deleted. Links are reconciled after,
+ * Missing rows are added and nothing is deleted; an existing meta snapshot is never changed. Links are reconciled after,
  * and series whose plan is missing are kept and reported. Official datasets
  * go to the separate lgs-meta database after the personal transaction.
  */
@@ -112,7 +129,7 @@ export async function restoreBundle(payload: RestorePayload): Promise<RestoreRes
     'rw',
     [
       db.matchLogs, db.series, db.testingPlans, db.sessions, db.decks, db.deckVersions, db.archetypes,
-      db.archetypeMappings, db.competitivePeriods, db.tournamentPeriodOverrides,
+      db.archetypeMappings, db.competitivePeriods, db.tournamentPeriodOverrides, db.metaSnapshots,
     ],
     async () => {
       const parts = [
@@ -126,6 +143,7 @@ export async function restoreBundle(payload: RestorePayload): Promise<RestoreRes
         await mergeRows(db.archetypeMappings, payload.archetypeMappings, mergeMapping),
         await mergeRows(db.competitivePeriods, payload.competitivePeriods),
         await mergeRows(db.tournamentPeriodOverrides, payload.tournamentPeriodOverrides),
+        await addMissingRows(db.metaSnapshots, payload.metaSnapshots),
       ]
       return {
         added: parts.reduce((sum, p) => sum + p.added, 0),

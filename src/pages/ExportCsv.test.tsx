@@ -10,6 +10,7 @@ import { importOfficialDataset } from '../meta/officialImport/importer'
 import { OfficialDatasetSchema } from '../meta/officialImport/schema'
 import officialDataset from '../meta/__fixtures__/official-dataset.v1.json'
 import { buildExportBundle } from '../utils/exportBundle'
+import { sampleSnapshot } from '../meta/__fixtures__/snapshot'
 
 /** Export & backup: the opt-in for manually imported official datasets. */
 
@@ -26,7 +27,7 @@ vi.mock('../utils/exportBundle', async (importOriginal) => {
 const LABEL = /Include imported official datasets/
 
 async function clearAll() {
-  await Promise.all([db.decks.clear(), db.matchLogs.clear(), db.sessions.clear(), ...metaDb.tables.map((t) => t.clear())])
+  await Promise.all([db.decks.clear(), db.matchLogs.clear(), db.sessions.clear(), db.metaSnapshots.clear(), ...metaDb.tables.map((t) => t.clear())])
 }
 
 function renderPage() {
@@ -74,5 +75,19 @@ describe('ExportCsv official datasets', () => {
     fireEvent.click(download)
     await waitFor(() => expect(buildExportBundle).toHaveBeenCalledTimes(2))
     expect(vi.mocked(buildExportBundle).mock.results[1].value.officialImports).toHaveLength(1)
+  })
+})
+
+describe('ExportCsv meta snapshots', () => {
+  it('export includes snapshots in the bundle', async () => {
+    await db.decks.put({ id: 'd1', name: 'Dragapult Dusknoir', archetype: '', archetypeId: 'dragapult-ex', createdAt: '2026-08-01T00:00:00.000Z' })
+    await db.metaSnapshots.put(sampleSnapshot())
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Download full export' }))
+    await waitFor(() => expect(buildExportBundle).toHaveBeenCalledTimes(1))
+    const bundle = vi.mocked(buildExportBundle).mock.results[0].value
+    expect(bundle.metaSnapshots).toEqual([sampleSnapshot()])
+    expect(bundle.summary.metaSnapshots).toBe(1)
+    expect(bundle.decks[0].archetypeId).toBe('dragapult-ex')
   })
 })
