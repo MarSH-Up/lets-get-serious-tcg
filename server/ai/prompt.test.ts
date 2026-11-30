@@ -108,6 +108,7 @@ describe('review prompt', () => {
       'A missing or ambiguous card is a limitation, never a guess',
       'must not be read from rulesText',
       'cites at least one evidence ref that exists',
+      'a card key or name from the card data (kind card)',
       'Quote statistics with their counts and coverage',
       'n = 0 means no data',
       'Never mix the official record with the valid pairing record',

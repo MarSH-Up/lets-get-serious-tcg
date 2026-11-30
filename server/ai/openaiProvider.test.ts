@@ -1,6 +1,12 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import { AiError } from './errors.ts'
-import { createOpenAiProvider, FORMAT_WITH_TOOLS, OPENAI_RESPONSES_URL } from './openaiProvider.ts'
+import {
+  createOpenAiProvider,
+  FORMAT_WITH_TOOLS,
+  INCLUDE_ENCRYPTED_REASONING,
+  OPENAI_RESPONSES_URL,
+  UpstreamError,
+} from './openaiProvider.ts'
 import type { ModelTurnRequest } from './provider.ts'
 
 const KEY = 'test-key'
@@ -237,6 +243,63 @@ describe('OpenAI Responses provider', () => {
     const error = await caught(createOpenAiProvider({ apiKey: KEY, fetch: fetchMock }).runTurn(request()))
     expect(error.code).toBe('upstream_unavailable')
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('INCLUDE_ENCRYPTED_REASONING is the default; false sends no include and drops reasoning items', async () => {
+    expect(INCLUDE_ENCRYPTED_REASONING).toBe(true)
+    const output = [reasoningItem, functionCallItem]
+    const withInclude = fetchReturning(jsonResponse(responseBody(output)))
+    const kept = await createOpenAiProvider({ apiKey: KEY, fetch: withInclude }).runTurn(request())
+    expect(sentBody(withInclude).include).toEqual(['reasoning.encrypted_content'])
+    expect(kept.outputItems).toEqual(output)
+
+    const without = fetchReturning(jsonResponse(responseBody(output)))
+    const provider = createOpenAiProvider({ apiKey: KEY, fetch: without, includeEncryptedReasoning: false })
+    const turn = await provider.runTurn(request())
+    expect(sentBody(without)).not.toHaveProperty('include')
+    expect(Object.keys(sentBody(without))).toHaveLength(9)
+    expect(sentBody(without).store).toBe(false)
+    expect(turn.kind).toBe('tool_calls')
+    expect(turn.outputItems).toEqual([functionCallItem])
+  })
+
+  it('401 and 403 are not_configured, not retried, with the status and no body', async () => {
+    for (const status of [401, 403]) {
+      const fetchMock = fetchReturning(
+        jsonResponse({ error: { message: `Incorrect API key provided: ${KEY}.`, code: 'invalid_api_key' } }, status),
+        jsonResponse(responseBody([messageItem])),
+      )
+      const error = await caught(createOpenAiProvider({ apiKey: KEY, fetch: fetchMock }).runTurn(request()))
+      expect(error.code, String(status)).toBe('not_configured')
+      expect(error).toBeInstanceOf(UpstreamError)
+      expect((error as UpstreamError).status).toBe(status)
+      expect(error.message).not.toContain('Incorrect')
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('spend limit is detected in error.type when error.code is null', async () => {
+    for (const type of ['insufficient_quota', 'project_spend_limit_exceeded']) {
+      const fetchMock = fetchReturning(jsonResponse({ error: { message: 'limit', type, code: null } }, 429))
+      const error = await caught(createOpenAiProvider({ apiKey: KEY, fetch: fetchMock }).runTurn(request()))
+      expect(error.code, type).toBe('spend_limit')
+      expect((error as UpstreamError).status).toBe(429)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('thrown errors carry the upstream HTTP status number, null without a response', async () => {
+    const cases: { responses: (Response | Error)[]; status: number | null }[] = [
+      { responses: [jsonResponse({ error: { message: 'bad', code: 'invalid_request_error' } }, 400)], status: 400 },
+      { responses: [new Response('a', { status: 500 }), new Response('b', { status: 503 })], status: 503 },
+      { responses: [new TypeError('fetch failed'), new TypeError('fetch failed')], status: null },
+      { responses: [jsonResponse(responseBody([refusalItem]))], status: 200 },
+    ]
+    for (const { responses, status } of cases) {
+      const error = await caught(createOpenAiProvider({ apiKey: KEY, fetch: fetchReturning(...responses) }).runTurn(request()))
+      expect(error).toBeInstanceOf(UpstreamError)
+      expect((error as UpstreamError).status).toBe(status)
+    }
   })
 
   it('400 is not retried', async () => {
