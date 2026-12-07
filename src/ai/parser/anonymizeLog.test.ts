@@ -110,6 +110,35 @@ describe('format characters never glue a name to its neighbor', () => {
   })
 })
 
+describe('player names match across format marks', () => {
+  it('a mark inside a name does not split it (label and line)', () => {
+    expect(createScrubber(['Hero'])('He\u200Bro Testmon')).toBe('[name] Testmon')
+    expect(aliasNames('Hero played He\u200Bro Plan.', { me: 'Hero', opponent: null })).toBe('Player played Player Plan.')
+  })
+
+  it('names of 4 to 8 characters split by a mark at every position are caught', () => {
+    for (const name of ['Ashy', 'Rival', 'Hero22', 'Zackary', 'Rivalcat']) {
+      for (let i = 1; i < name.length; i++) {
+        const split = `${name.slice(0, i)}\u200B${name.slice(i)}`
+        expect(createScrubber([name])(`deck ${split}`)).toBe('deck [name]')
+        expect(aliasNames(`${split} drew a card.`, { me: name, opponent: null })).toBe('Player drew a card.')
+        expect(aliasNames(`${split} drew a card.`, { me: null, opponent: name })).toBe('Opponent drew a card.')
+      }
+    }
+  })
+
+  it('names with spaces match across marks between and inside words', () => {
+    const scrub = createScrubber(['Ash Ketchum'])
+    expect(scrub('foo\u200EAsh Ketchum')).toBe('foo [name]')
+    expect(scrub('Ash\u200B Ket\u200Bchum\u200Ebrew')).toBe('[name] brew')
+  })
+
+  it('the fragment test also looks at the text with the marks deleted', () => {
+    expect(hasNameFragment('He\u200Bro?', { me: 'Hero', opponent: null })).toBe(true)
+    expect(hasNameFragment('Rival\u200Bcat deck', { me: null, opponent: 'Rivalcat' })).toBe(true)
+  })
+})
+
 describe('createScrubber', () => {
   it('scrubber replaces names in free text and ignores names under 3 characters', () => {
     const scrub = createScrubber(['Zed Rogers', 'player-02', 'Al', ''])

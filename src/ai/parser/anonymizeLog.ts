@@ -42,13 +42,22 @@ function escapeChar(char: string): string {
   return /[.*+?^${}()|[\]\\]/.test(char) ? `\\${char}` : char
 }
 
-/** Regex source for one name: flexible spacing and apostrophes. */
+/** Format characters may sit between any two characters of a name, or between its words. */
+const MARKS_BETWEEN = String.raw`\p{Cf}*`
+const GAP_BETWEEN_WORDS = String.raw`(?:\s|\p{Cf})+`
+
+/** Regex source for one name: flexible spacing and apostrophes, tolerant of format marks inside it. */
 function nameSource(name: string): string {
   return normalizeText(name)
     .trim()
     .split(/\s+/)
-    .map(word => Array.from(word).map(escapeChar).join(''))
-    .join(String.raw`\s+`)
+    .map(word => Array.from(word).map(escapeChar).join(MARKS_BETWEEN))
+    .join(GAP_BETWEEN_WORDS)
+}
+
+/** Comparison key with the format marks deleted (not spaced): "He\u200Bro" and "Hero" are the same name. */
+function foldKey(text: string): string {
+  return text.normalize('NFC').replace(FORMAT_MARKS, '').toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ').trim()
 }
 
 /** Longest first, so "Ash Ketchum" wins over "Ash". */
@@ -81,7 +90,7 @@ export function createScrubber(names: readonly string[]): (text: string) => stri
   const usable = usableNames(names, MIN_SCRUB_NAME_CHARS)
   if (usable.length === 0) return text => text
   const re = new RegExp(`${BEFORE}(?:${alternation(usable)})(?:['’]s)?${AFTER}`, 'giu')
-  return text => normalizeText(text).replace(re, SCRUB_PLACEHOLDER)
+  return text => normalizeText(text.normalize('NFC').replace(re, SCRUB_PLACEHOLDER))
 }
 
 /**
@@ -89,18 +98,20 @@ export function createScrubber(names: readonly string[]): (text: string) => stri
  * ("Player's"). One pass, so swapped names such as me = "Opponent" are safe.
  */
 export function aliasNames(line: string, names: LogNames): string {
-  const text = normalizeText(line)
-  const mine = names.me === null ? '' : nameKey(names.me)
-  const theirs = names.opponent === null ? '' : nameKey(names.opponent)
+  const text = line.normalize('NFC')
+  const mine = names.me === null ? '' : foldKey(names.me)
+  const theirs = names.opponent === null ? '' : foldKey(names.opponent)
   const pairs: { name: string; alias: string }[] = []
   if (mine !== '') pairs.push({ name: normalizeText(names.me ?? '').trim(), alias: 'Player' })
   if (theirs !== '' && theirs !== mine) pairs.push({ name: normalizeText(names.opponent ?? '').trim(), alias: 'Opponent' })
-  if (pairs.length === 0) return text
+  if (pairs.length === 0) return normalizeText(text)
   const re = new RegExp(`${BEFORE}(${alternation(pairs.map(p => p.name))})(['’]s)?${AFTER}`, 'giu')
-  return text.replace(re, (_match, name: string, possessive: string | undefined) => {
-    const alias = nameKey(name) === mine ? 'Player' : 'Opponent'
-    return `${alias}${possessive ?? ''}`
-  })
+  return normalizeText(
+    text.replace(re, (_match, name: string, possessive: string | undefined) => {
+      const alias = foldKey(name).replace(/ /g, '') === mine.replace(/ /g, '') ? 'Player' : 'Opponent'
+      return `${alias}${possessive ?? ''}`
+    }),
+  )
 }
 
 /** Words the log itself uses everywhere: they say nothing about a name, so they are ignored by the fragment test. */
@@ -138,8 +149,11 @@ export function hasNameFragment(text: string, names: LogNames): boolean {
     }
   }
   if (fragments.length === 0) return false
-  const haystack = nameKey(withoutVocabulary(nameKey(text)))
-  return fragments.some(fragment => haystack.includes(fragment))
+  const forms = [text, text.replace(FORMAT_MARKS, '')]
+  return forms.some(form => {
+    const haystack = nameKey(withoutVocabulary(nameKey(form)))
+    return fragments.some(fragment => haystack.includes(fragment))
+  })
 }
 
 /**

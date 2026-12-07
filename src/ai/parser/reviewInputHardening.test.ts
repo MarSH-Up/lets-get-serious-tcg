@@ -363,3 +363,43 @@ describe('fix round 2', () => {
     expect(built).toEqual({ ok: false, reason: 'empty' })
   })
 })
+
+describe('fix round 3', () => {
+  it('M1: a bullet under an unread line is unread too', () => {
+    const log = game('Hero', 'Rivalcat', ['Spectator Carol joined the match.', '   • Carol says hi, Probe Energy'])
+    const { input } = ok(build(log, 'Hero'))
+    expect(JSON.stringify(input)).not.toContain('Carol')
+    const unread = input.events.find(e => e.certainty === 'unknown')
+    expect(unread).toMatchObject({ text: '[unread line]', cards: [] })
+  })
+
+  it('M3: a format mark inside a player name does not leave a piece of it', () => {
+    const label = ok(build(game('Hero', 'Rivalcat', []), 'Hero', { game: { myDeck: 'He​ro Testmon', opponentDeck: 'Rival​cat Charizard' } }))
+    expect(label.input.context.myDeck.name).toBe('[name] Testmon')
+    expect(label.input.context.opponent.name).toBe('[name] Charizard')
+    const line = build(game('Hero', 'Rivalcat', ['Hero played He​ro Plan.']), 'Hero')
+    expect(JSON.stringify(line)).not.toMatch(/He ro|He.ro/)
+    expect(line.ok ? JSON.stringify(line.input).toLowerCase() : '').not.toContain('hero')
+  })
+
+  it('N1: a possessive owner that is neither an alias, a built-in owner nor vouched is a device-only name', () => {
+    const log = [
+      'Hero drew 7 cards for the opening hand.',
+      'Junky drew 7 cards for the opening hand.',
+      "Hero's Turn",
+      "Junky's Turn",
+      "Hero attached Probe Energy to Rivalcat's Othermon.",
+      "Hero played Boss's Orders.",
+      'GG Rivalcat',
+    ].join('\n')
+    const built = ok(build(log, 'Hero'))
+    expect(built.deviceOnlyNames).toEqual(expect.arrayContaining(['Hero', 'Junky', 'Rivalcat']))
+    expect(built.deviceOnlyNames).not.toContain('Boss')
+    expect(JSON.stringify(built.input)).not.toContain('Rivalcat')
+  })
+
+  it('a vouched card owner is not reported as a name', () => {
+    const log = game('Hero', 'Rivalcat', ["Hero played Tester's Plan."])
+    expect(ok(build(log, 'Hero', { known: ["Tester's Plan"] })).deviceOnlyNames).not.toContain('Tester')
+  })
+})

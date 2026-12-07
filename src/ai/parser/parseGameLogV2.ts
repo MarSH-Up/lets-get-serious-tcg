@@ -1,4 +1,4 @@
-import { findActorLeaks, findEmailLeaks } from '../../../shared/ai/anonymize.ts'
+import { BUILT_IN_CARD_OWNERS, findActorLeaks, findEmailLeaks } from '../../../shared/ai/anonymize.ts'
 import {
   HIDDEN_INFORMATION,
   type Actor,
@@ -411,6 +411,7 @@ interface Found {
   nameAsCard: boolean
 }
 
+const POSSESSIVE = /(?<![\p{L}\p{N}_])([^\s'’]+)['’]s(?=\s)/gu
 const ALIAS_AS_CARD = /(?<![\p{L}\p{N}_])(?:Player|Opponent)(?![\p{L}\p{N}_])/u
 
 function sharesFragment(a: string, b: string): boolean {
@@ -589,6 +590,26 @@ function parseLog(text: string, detected: PlayerDetection, options: ParseOptions
     }
   }
 
+  const vouchedOwners = new Set(
+    (options.knownCardNames ?? []).flatMap(card => [...card.matchAll(POSSESSIVE)].map(m => nameKey(m[1]))),
+  )
+
+  /**
+   * An owner of a possessive in a readable line that is no alias, built-in
+   * trainer or vouched card owner may be a person's name: the line is swept
+   * anyway, and the owner is reported (device only) so later scrubbing knows it.
+   */
+  const notePossessiveOwners = (body: string): void => {
+    for (const m of body.matchAll(POSSESSIVE)) {
+      const owner = m[1]
+      if (owner === ALIAS_ME || owner === ALIAS_OPPONENT) continue
+      const through = body.slice(0, (m.index ?? 0) + owner.length)
+      if (BUILT_IN_CARD_OWNERS.some(builtIn => through === builtIn || through.endsWith(` ${builtIn}`))) continue
+      if (vouchedOwners.has(nameKey(owner))) continue
+      seen.otherActors.add(owner.slice(0, 80))
+    }
+  }
+
   const noteActorToken = (found: Located, repaired: boolean): void => {
     if (found.pattern.actor === null || found.pattern.id?.startsWith('turn_header')) return
     const token = found.match[found.pattern.actor]
@@ -601,7 +622,10 @@ function parseLog(text: string, detected: PlayerDetection, options: ParseOptions
   const processBody = (body: string, sub: boolean, repaired: boolean, depth: number, fromGlue = false): void => {
     if (capped) return
     const found = locate(body)
-    if (found !== null) noteActorToken(found, repaired)
+    if (found !== null) {
+      noteActorToken(found, repaired)
+      notePossessiveOwners(body)
+    }
     if (found === null) {
       const glued = depth < MAX_REPAIR_DEPTH ? splitGlued(body) : null
       if (glued !== null) {
@@ -625,6 +649,9 @@ function parseLog(text: string, detected: PlayerDetection, options: ParseOptions
       emit(unknownDraft(), false)
       return
     }
+    // A bullet under an unread line is unread too: nothing is attached to it.
+    if (previous.certainty === 'unknown') return
+    notePossessiveOwners(body)
     const removed = hasNameFragment(body, names)
     const line = removed ? LINE_REMOVED : `• ${listed}`
     previous.text = clipText(`${previous.text}\n${line}`)
