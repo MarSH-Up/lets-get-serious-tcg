@@ -112,6 +112,29 @@ describe('useAiStatus', () => {
     await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('unavailable'))
   })
 
+  it('a signed-in user whose token cannot be read gets the sign-in prompt, not access_unchecked', async () => {
+    cloud.signedIn = true
+    const unknownAccess = { ...READY, access: 'unknown' as const }
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(unknownAccess), { status: 200 }))
+    render(<Probe fetchImpl={fetchMock as unknown as typeof fetch} />)
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('sign_in_required'))
+  })
+
+  it('bumping refreshKey asks again without remounting', async () => {
+    cloud.signedIn = true
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(READY), { status: 200 }))
+    function Keyed({ refreshKey }: { refreshKey: number }) {
+      const availability = useAiStatus({ fetch: fetchMock as unknown as typeof fetch, refreshKey })
+      return <div data-testid="state">{availability.state}</div>
+    }
+    const view = render(<Keyed refreshKey={0} />)
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('ready'))
+    view.rerender(<Keyed refreshKey={1} />)
+    expect(screen.getByTestId('state').textContent).toBe('loading')
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('ready'))
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
   it('asks again when the sign-in state changes', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(READY), { status: 200 }))
     const view = render(<Probe fetchImpl={fetchMock as unknown as typeof fetch} />)

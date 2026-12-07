@@ -41,29 +41,39 @@ export function deriveAvailability(status: AiStatus | null, signedIn: boolean): 
   return { state: 'ready', status }
 }
 
-/** One status request per mount and per sign-in change (the injected fetch is read once, at mount). A stale answer is ignored. */
-export function useAiStatus(deps?: { fetch?: typeof fetch }): AiAvailability {
+/**
+ * One status request per mount and per sign-in change (the injected fetch is read once, at mount). A stale answer
+ * is ignored. Bump `refreshKey` to ask again without remounting. A signed-in user whose token cannot be read is
+ * sent to the sign-in prompt, not told that access could not be checked.
+ */
+export function useAiStatus(deps?: { fetch?: typeof fetch; refreshKey?: number }): AiAvailability {
   const { signedIn } = useCloudSync()
-  const [result, setResult] = useState<{ key: boolean; status: AiStatus | null } | null>(null)
+  const refreshKey = deps?.refreshKey ?? 0
+  const requestKey = `${signedIn}:${refreshKey}`
+  const [result, setResult] = useState<{ key: string; status: AiStatus | null; tokenMissing: boolean } | null>(null)
   const fetchRef = useRef(deps?.fetch)
 
   useEffect(() => {
     let current = true
     void (async () => {
       let status: AiStatus | null = null
+      let tokenMissing = false
       try {
         const token = signedIn ? await getAccessToken({ source: cloudTokenSource, now: Date.now }) : null
+        tokenMissing = signedIn && token === null
         status = await fetchStatus({ fetch: fetchRef.current ?? globalThis.fetch.bind(globalThis), token })
       } catch {
         // Any failure ends as "unavailable", never a stuck loading state.
       }
-      if (current) setResult({ key: signedIn, status })
+      if (current) setResult({ key: requestKey, status, tokenMissing })
     })()
     return () => {
       current = false
     }
-  }, [signedIn])
+  }, [signedIn, requestKey])
 
-  if (result === null || result.key !== signedIn) return { state: 'loading' }
-  return deriveAvailability(result.status, signedIn)
+  if (result === null || result.key !== requestKey) return { state: 'loading' }
+  const availability = deriveAvailability(result.status, signedIn)
+  if (availability.state === 'access_unchecked' && result.tokenMissing) return { state: 'sign_in_required' }
+  return availability
 }

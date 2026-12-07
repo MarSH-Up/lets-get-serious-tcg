@@ -93,6 +93,15 @@ describe('postReview', () => {
     expect((error as AiClientError).message).not.toContain('raw server text')
   })
 
+  it('an unusable 2xx body marks the model as called; an error body does not', async () => {
+    const bad = vi.fn(async () => json({ status: 'completed', review: {} }))
+    const badError = await postReview(REQUEST, { fetch: bad as unknown as typeof fetch, token: 't' }).catch((e: unknown) => e)
+    expect((badError as AiClientError).modelCalled).toBe(true)
+    const refused = vi.fn(async () => json({ error: { code: 'busy', message: 'x', retryable: true } }, 429))
+    const refusedError = await postReview(REQUEST, { fetch: refused as unknown as typeof fetch, token: 't' }).catch((e: unknown) => e)
+    expect((refusedError as AiClientError).modelCalled).toBe(false)
+  })
+
   it('unparseable 500 maps to protocol', async () => {
     const fetchMock = vi.fn(async () => new Response('Internal Server Error', { status: 500 }))
     const error = await postReview(REQUEST, { fetch: fetchMock as unknown as typeof fetch, token: 't' }).catch((e: unknown) => e)

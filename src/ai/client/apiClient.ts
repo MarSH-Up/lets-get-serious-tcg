@@ -20,12 +20,15 @@ export type AiClientErrorCode = AiErrorCode | 'network' | 'unavailable' | 'proto
 export class AiClientError extends Error {
   readonly code: AiClientErrorCode
   readonly retryable: boolean
+  /** True when a 2xx body arrived (the model was called, so the turn is paid) but could not be used. */
+  readonly modelCalled: boolean
 
-  constructor(code: AiClientErrorCode, retryable: boolean) {
+  constructor(code: AiClientErrorCode, retryable: boolean, modelCalled = false) {
     super(`AI request failed (${code})`)
     this.name = 'AiClientError'
     this.code = code
     this.retryable = retryable
+    this.modelCalled = modelCalled
   }
 }
 
@@ -101,7 +104,7 @@ export async function postReview(
 
     if (response.ok) {
       const parsed = ReviewResponseSchema.safeParse(json)
-      if (!parsed.success) throw new AiClientError('protocol', false)
+      if (!parsed.success) throw new AiClientError('protocol', false, true)
       return parsed.data
     }
     const failure = ErrorResponseSchema.safeParse(json)
