@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { findActorLeaks, findEmailLeaks } from '../../../shared/ai/anonymize.ts'
+import { byteLength, findActorLeaks, findEmailLeaks } from '../../../shared/ai/anonymize.ts'
 import { PLAYER_DIAGNOSIS_FIELDS, ReviewGameInputSchema } from '../../../shared/ai/gameInput.ts'
 import { MAX_LOG_EVENTS } from '../../../shared/ai/limits.ts'
 import type { DeckVersion, MatchLog, SeriesRow } from '../../types'
 import { CLEAN_GAME, CLEAN_TEMPLATE_TEXT, ME, MANGLED_GAME, OPPONENT, withNames } from './__fixtures__/logs'
-import { buildReviewInput } from './buildReviewInput'
+import { buildReviewInput, MAX_GAME_INPUT_BYTES } from './buildReviewInput'
 
 function makeGame(overrides: Partial<MatchLog> = {}): MatchLog {
   return {
@@ -82,6 +82,7 @@ const base = (overrides: Partial<Parameters<typeof buildReviewInput>[0]> = {}) =
   deckVersion: makeVersion(),
   myArchetypeId: 'testmon-ex',
   username: ME,
+  knownCardNames: ["Tester's Plan"],
   ...overrides,
 })
 
@@ -221,13 +222,10 @@ describe('buildReviewInput', () => {
     expect(input.context.opponent.name).toBe('[name] Othermon')
   })
 
-  it('a username equal to a card name builds, aliases the log and scrubs the labels', () => {
+  it('a username equal to a card name fails closed', () => {
     const log = withNames(CLEAN_TEMPLATE_TEXT, 'Testmon', 'Rival Two')
-    const game = makeGame({ gameLog: log })
-    const input = ok(buildReviewInput(base({ game, username: 'testmon' })))
-    expect(input.context.myDeck.name).toBe('[name] ex')
-    expect(input.deckList[0].name).toBe('Testmon')
-    expect(JSON.stringify(input.events)).not.toContain('Testmon')
+    const result = buildReviewInput(base({ game: makeGame({ gameLog: log }), username: 'testmon' }))
+    expect(result).toEqual({ ok: false, reason: 'name_conflicts_with_log_words' })
   })
 
   it('exposes the real names it replaced as device-only data, never inside the input', () => {
@@ -252,7 +250,7 @@ describe('buildReviewInput', () => {
     expect(input.stats.unknown).toBeGreaterThan(0)
   })
 
-  it('a log over the event bound is cut and flagged, and the input still validates', () => {
+  it('a log over the event bound is cut, flagged and kept under the byte budget', () => {
     const filler = Array.from({ length: MAX_LOG_EVENTS + 50 }, () => 'player-01 drew a card.')
     const log = [
       'player-01 drew 7 cards for the opening hand.',
@@ -261,13 +259,34 @@ describe('buildReviewInput', () => {
       ...filler,
     ].join('\n')
     const input = ok(buildReviewInput(base({ game: makeGame({ gameLog: log }) })))
-    expect(input.events).toHaveLength(MAX_LOG_EVENTS)
+    expect(input.events.length).toBeLessThanOrEqual(MAX_LOG_EVENTS)
     expect(input.stats.truncated).toBe(true)
+    expect(byteLength(input)).toBeLessThanOrEqual(MAX_GAME_INPUT_BYTES)
   })
 
-  it('an unusable date fails the final guard instead of sending a malformed input', () => {
+  it('over the byte budget, unreadable-line events are dropped first and counted', () => {
+    const noise = Array.from({ length: 1000 }, (_, i) => `%%unreadable line ${i} ${'x'.repeat(300)}`)
+    const lines = [
+      'player-01 drew 7 cards for the opening hand.',
+      'player-02 drew 7 cards for the opening hand.',
+      "player-01's Turn",
+      ...noise,
+      'player-01 drew a card.',
+      'player-01 wins.',
+    ]
+    const input = ok(buildReviewInput(base({ game: makeGame({ gameLog: lines.join('\n') }) })))
+    expect(byteLength(input)).toBeLessThanOrEqual(MAX_GAME_INPUT_BYTES)
+    expect(input.stats.removed).toBeGreaterThan(0)
+    expect(input.stats.truncated).toBe(true)
+    expect(input.events.some(e => e.type === 'result')).toBe(true)
+    expect(input.events.some(e => e.type === 'draw')).toBe(true)
+    const ids = new Set(input.events.map(e => e.id))
+    for (const event of input.events) if (event.parentId !== null) expect(ids.has(event.parentId)).toBe(true)
+  })
+
+  it('an unusable date is an invalid game, not a leak', () => {
     const result = buildReviewInput(base({ game: makeGame({ sessionDate: 'yesterday' }) }))
-    expect(result).toEqual({ ok: false, reason: 'leak' })
+    expect(result).toEqual({ ok: false, reason: 'invalid_game' })
   })
 
   it('an e-mail address in an event is caught by the final guard', () => {

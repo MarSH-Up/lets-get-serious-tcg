@@ -8,9 +8,18 @@ import {
   type ReviewGameInput,
 } from '../../../shared/ai/gameInput.ts'
 import { MAX_EVENT_TEXT_CHARS, MAX_LOG_EVENTS } from '../../../shared/ai/limits.ts'
-import { aliasNames, hasNameFragment, LINE_REMOVED, type LogNames } from './anonymizeLog'
+import { aliasNames, hasNameFragment, LINE_REMOVED, nameKey, normalizeText, type LogNames } from './anonymizeLog'
 
 export const PARSER_VERSION = 2
+
+export interface ParseOptions {
+  /**
+   * Card names the caller can vouch for (the user's deck list, card data). Only
+   * these may keep a possessive ("Tester's Plan") in event text or card lists;
+   * card names read from the log itself never vouch for themselves.
+   */
+  knownCardNames?: readonly string[]
+}
 
 export interface ParsedGameV2 {
   parserVersion: 2
@@ -154,6 +163,7 @@ const MAX_CARDS_PER_EVENT = 20
 const MAX_OPENING_HAND = 8
 const MAX_REPAIR_DEPTH = 3
 const PRIZES_TO_WIN = 6
+const MAX_RULE_CHARS = 40
 
 const BULLET = /^•\s*(.*)$/
 const SUB_LINE = /^-\s+(.*)$/
@@ -162,23 +172,50 @@ const OPENING_HAND_RAW = /^(.+?) drew 7 cards for the opening hand\.$/
 const TURN_HEADER_RAW = /^(.+?)'s Turn$/
 const CONCEDED_THEN_WINS = /^(\S+ conceded\.)\s+(\S+ wins\.)$/
 
-/** Who the two players are, read like parser v1 (opening hands, then turn headers). Raw names: never put them in output. */
-export function detectPlayerNames(text: string, myUsername: string): LogNames {
-  const lines = text.split(/\r?\n/).map(line => line.trim().replace(TURN_PREFIX, ''))
+export interface PlayerDetection {
+  me: string | null
+  /** Null when there is no second name or when more than two names appear. */
+  opponent: string | null
+  /** More than two distinct names on opening-hand lines and turn headers: nobody can tell who the opponent is. */
+  ambiguous: boolean
+  /** Every distinct player name found (raw, device only). */
+  names: string[]
+}
+
+function normalizeLine(line: string): string {
+  return normalizeText(line).replace(/[‘’ʼ]/g, "'").replace(/\s+/g, ' ').trim().replace(TURN_PREFIX, '')
+}
+
+/**
+ * Who the players are: the names on opening-hand lines and turn headers. More
+ * than two distinct names (a junk line, a third name on a header) is ambiguous
+ * and leaves the opponent unset. Raw names: never put them in output.
+ */
+export function detectPlayers(text: string, myUsername: string): PlayerDetection {
+  const lines = text.split(/\r?\n/).map(normalizeLine)
   const names: string[] = []
+  const add = (name: string): void => {
+    const key = nameKey(name)
+    if (key !== '' && !names.some(known => nameKey(known) === key)) names.push(name.trim())
+  }
   for (const line of lines) {
     const m = OPENING_HAND_RAW.exec(line)
-    if (m && !names.includes(m[1])) names.push(m[1])
+    if (m) add(m[1])
   }
-  if (names.length < 2) {
-    for (const line of lines) {
-      const m = TURN_HEADER_RAW.exec(line)
-      if (m && !names.includes(m[1])) names.push(m[1])
-    }
+  for (const line of lines) {
+    const m = TURN_HEADER_RAW.exec(line)
+    if (m) add(m[1])
   }
-  const wanted = myUsername.trim().toLowerCase()
-  const me = wanted === '' ? null : (names.find(name => name.toLowerCase() === wanted) ?? null)
-  const opponent = names.find(name => name !== me && name.toLowerCase() !== me?.toLowerCase()) ?? null
+  const wanted = nameKey(myUsername)
+  const me = wanted === '' ? null : (names.find(name => nameKey(name) === wanted) ?? null)
+  const ambiguous = names.length > 2
+  const opponent = ambiguous ? null : (names.find(name => name !== me) ?? null)
+  return { me, opponent, ambiguous, names }
+}
+
+/** The two players as raw names (device only). */
+export function detectPlayerNames(text: string, myUsername: string): LogNames {
+  const { me, opponent } = detectPlayers(text, myUsername)
   return { me, opponent }
 }
 
@@ -311,32 +348,62 @@ function emptyResult(lines: number, warnings: string[], meFound: boolean, oppone
  * become Player / Opponent before anything else happens, and board state is
  * not reconstructed: what the log does not print stays unknown.
  */
-export function parseGameLogV2(text: string, myUsername: string): ParsedGameV2 {
-  return parseGameLogV2WithNames(text, myUsername).parsed
+export function parseGameLogV2(text: string, myUsername: string, options: ParseOptions = {}): ParsedGameV2 {
+  return parseGameLogV2WithNames(text, myUsername, options).parsed
 }
 
-/**
- * Same parse, plus the real names the log held: both players and every other
- * actor token that could not be resolved. DEVICE ONLY: used to scrub other
- * text on this device, never to be sent, stored or logged.
- */
+export interface ParseWithNames {
+  parsed: ParsedGameV2
+  /**
+   * DEVICE ONLY. Every real name the log held, whatever its length: both
+   * players and each other actor token that could not be resolved. For
+   * scrubbing other text on this device; never send, store or log.
+   */
+  deviceOnlyNames: string[]
+  /** Raw detection result (device only). */
+  detected: PlayerDetection
+  /** Actor tokens in readable lines that look like neither player (a third name). */
+  foreignActors: string[]
+  /** A player name equals a card name in the log (a card mention was read as the player). */
+  nameAsCard: boolean
+}
+
+/** Same parse, plus what the builder needs to refuse a log it cannot anonymize. */
 export function parseGameLogV2WithNames(
   text: string,
   myUsername: string,
-): { parsed: ParsedGameV2; deviceOnlyNames: string[] } {
-  const otherActors = new Set<string>()
-  const parsed = parseLog(text, myUsername, otherActors)
-  const detected = detectPlayerNames(text, myUsername)
-  const deviceOnlyNames = [detected.me, detected.opponent, ...otherActors].filter(
-    (name): name is string => name !== null && name.trim().length >= 3,
-  )
-  return { parsed, deviceOnlyNames: [...new Set(deviceOnlyNames)] }
+  options: ParseOptions = {},
+): ParseWithNames {
+  const detected = detectPlayers(text, myUsername)
+  const found: Found = { otherActors: new Set<string>(), foreignActors: new Set<string>(), nameAsCard: false }
+  const parsed = parseLog(text, detected, options, found)
+  return {
+    parsed,
+    deviceOnlyNames: [...new Set([...detected.names, ...found.otherActors])],
+    detected,
+    foreignActors: [...found.foreignActors],
+    nameAsCard: found.nameAsCard,
+  }
 }
 
-function parseLog(text: string, myUsername: string, otherActors: Set<string>): ParsedGameV2 {
+interface Found {
+  otherActors: Set<string>
+  foreignActors: Set<string>
+  nameAsCard: boolean
+}
+
+const ALIAS_AS_CARD = /(?<![\p{L}\p{N}_])(?:Player|Opponent)(?![\p{L}\p{N}_])/u
+
+function sharesFragment(a: string, b: string): boolean {
+  for (let i = 0; i + 3 <= a.length; i++) if (b.includes(a.slice(i, i + 3))) return true
+  return false
+}
+
+function parseLog(text: string, detected: PlayerDetection, options: ParseOptions, seen: Found): ParsedGameV2 {
   const rawLines = text.split(/\r?\n/).map(line => line.trim())
   const nonEmpty = rawLines.filter(line => line !== '')
-  const names = detectPlayerNames(text, myUsername)
+  const names: LogNames = { me: detected.me, opponent: detected.opponent }
+  const knownKeys = [names.me, names.opponent].filter((n): n is string => n !== null).map(nameKey)
 
   if (names.me === null) {
     const warning = nonEmpty.length === 0 ? 'The log is empty' : 'The username does not match any player in this log'
@@ -344,7 +411,8 @@ function parseLog(text: string, myUsername: string, otherActors: Set<string>): P
   }
 
   const warnings: string[] = []
-  if (names.opponent === null) warnings.push('Could not find the opponent in this log')
+  if (detected.ambiguous) warnings.push('More than two player names appear in this log')
+  else if (names.opponent === null) warnings.push('Could not find the opponent in this log')
 
   const events: LogEvent[] = []
   let turn = 0
@@ -397,12 +465,16 @@ function parseLog(text: string, myUsername: string, otherActors: Set<string>): P
     inferredFrom: null,
   })
 
-  /** A fragment of a name left in the text: the line is replaced, never kept. */
+  /**
+   * A fragment of a name left in the text: the line is replaced, never kept.
+   * Without an opponent name nothing can be scrubbed, so no free text is kept.
+   */
   function guardText(body: string): string {
+    if (names.opponent === null) return LINE_REMOVED
     return hasNameFragment(body, names) ? LINE_REMOVED : body
   }
 
-  const draftFor = (found: Located, body: string, sub: boolean, repaired: boolean): Draft => {
+  const draftFor = (found: Located, body: string, sub: boolean, repaired: boolean, fromGlue: boolean): Draft => {
     const { pattern: p, match } = found
     const token = p.actor === null ? null : match[p.actor]
     const side = sideOf(token)
@@ -423,7 +495,7 @@ function parseLog(text: string, myUsername: string, otherActors: Set<string>): P
       }
     } else if (side !== null) {
       actor = side
-    } else if (p.active && turnPlayer !== 'unknown') {
+    } else if (p.active && turnPlayer !== 'unknown' && !fromGlue) {
       const alias = aliasOf(turnPlayer) ?? ALIAS_ME
       const span = match.indices?.[p.actor]
       actor = turnPlayer
@@ -444,10 +516,12 @@ function parseLog(text: string, myUsername: string, otherActors: Set<string>): P
 
     const removed = hasNameFragment(text, names)
     const countGroup = p.count === null ? undefined : match[p.count]
+    const cards = removed ? [] : cleanCards(p.cards.map(group => match[group]), names)
+    if (cards.some(card => ALIAS_AS_CARD.test(card))) seen.nameAsCard = true
     return {
       actor,
       type: p.type,
-      cards: removed ? [] : cleanCards(p.cards.map(group => match[group]), names),
+      cards,
       count: p.fixedCount ?? parseCount(countGroup),
       text: removed ? LINE_REMOVED : text,
       certainty,
@@ -475,7 +549,12 @@ function parseLog(text: string, myUsername: string, otherActors: Set<string>): P
     else repairedHeaders += 1
     if (turn === 1) firstTurnOwner = owner
     const alias = aliasOf(owner)
-    const readable = certainty === 'observed' ? guardText(body) : `${alias === null ? 'Turn header unreadable' : `${alias}'s Turn`}`
+    const readable =
+      certainty === 'observed'
+        ? (hasNameFragment(body, names) ? LINE_REMOVED : body)
+        : alias === null
+          ? 'Turn header unreadable'
+          : `${alias}'s Turn`
     return { actor: owner, type: 'turn_start', cards: [], count: null, text: readable, certainty, inferredFrom }
   }
 
@@ -500,25 +579,31 @@ function parseLog(text: string, myUsername: string, otherActors: Set<string>): P
     }
   }
 
-  const processBody = (body: string, sub: boolean, repaired: boolean, depth: number): void => {
+  const noteActorToken = (found: Located, repaired: boolean): void => {
+    if (found.pattern.actor === null || found.pattern.id?.startsWith('turn_header')) return
+    const token = found.match[found.pattern.actor]
+    if (sideOf(token) !== null) return
+    seen.otherActors.add(token.slice(0, 80))
+    const key = nameKey(token)
+    if (!repaired && !knownKeys.some(known => sharesFragment(key, known))) seen.foreignActors.add(token.slice(0, 80))
+  }
+
+  const processBody = (body: string, sub: boolean, repaired: boolean, depth: number, fromGlue = false): void => {
     if (capped) return
     const found = locate(body)
-    if (found !== null && found.pattern.actor !== null) {
-      const token = found.match[found.pattern.actor]
-      if (sideOf(token) === null && !found.pattern.id?.startsWith('turn_header')) otherActors.add(token.slice(0, 80))
-    }
+    if (found !== null) noteActorToken(found, repaired)
     if (found === null) {
       const glued = depth < MAX_REPAIR_DEPTH ? splitGlued(body) : null
       if (glued !== null) {
-        processBody(glued.prefix, sub, true, depth + 1)
-        processBody(glued.rest, false, true, depth + 1)
+        processBody(glued.prefix, sub, true, depth + 1, fromGlue)
+        processBody(aliasNames(glued.rest, names), false, true, depth + 1, true)
         return
       }
       emit(unknownDraft(body), sub)
       return
     }
     const isHeader = found.pattern.id === 'turn_header' || found.pattern.id === 'turn_header_mangled'
-    const draft = isHeader ? headerDraft(found, body, repaired) : draftFor(found, body, sub, repaired)
+    const draft = isHeader ? headerDraft(found, body, repaired) : draftFor(found, body, sub, repaired, fromGlue)
     const event = emit(draft, sub)
     if (event !== null && !isHeader && draft.certainty !== 'unknown') record(found, event)
   }
@@ -535,7 +620,9 @@ function parseLog(text: string, myUsername: string, otherActors: Set<string>): P
     previous.text = clipText(`${previous.text}\n${line}`)
     if (removed) return
     const room = MAX_CARDS_PER_EVENT - previous.cards.length
-    previous.cards.push(...cleanCards(listed.split(','), names).slice(0, Math.max(room, 0)))
+    const cards = cleanCards(listed.split(','), names)
+    if (cards.some(card => ALIAS_AS_CARD.test(card))) seen.nameAsCard = true
+    previous.cards.push(...cards.slice(0, Math.max(room, 0)))
   }
 
   for (const raw of rawLines) {
@@ -560,7 +647,7 @@ function parseLog(text: string, myUsername: string, otherActors: Set<string>): P
     }
   }
 
-  const sweep = sweepLeaks(events)
+  const sweep = sweepLeaks(events, options.knownCardNames ?? [])
   if (capped) warnings.push(`The log is longer than ${MAX_LOG_EVENTS} events; the end was cut`)
 
   const unreadableHeaders = repairedHeaders
@@ -578,11 +665,27 @@ function parseLog(text: string, myUsername: string, otherActors: Set<string>): P
   if (stats.removed > 0) warnings.push(`${stats.removed} line(s) were removed because they held part of a player name`)
   if (!resultLineSeen) warnings.push('No result line found')
 
-  const countFact = (tally: Tally, extra?: string): GameFacts['prizesTakenMe'] => {
-    const rules = [tally.inferred ? 'includes_inferred_lines' : null, extra ?? null, stats.truncated ? 'lower_bound' : null]
-    const rule = rules.filter((r): r is string => r !== null).join('+')
-    return { value: tally.n, certainty: tally.inferred ? 'inferred' : 'observed', rule: rule === '' ? null : rule }
+  // A count is observed only if every line that could change it was read.
+  const unread = stats.unknown > 0 || events.some(e => e.inferredFrom === 'repair')
+  const ruleOf = (parts: (string | null)[]): string | null => {
+    const rule = parts.filter((part): part is string => part !== null).join('+')
+    return rule === '' ? null : rule.slice(0, MAX_RULE_CHARS)
   }
+  const countFact = (tally: Tally): GameFacts['prizesTakenMe'] => ({
+    value: tally.n,
+    certainty: tally.inferred || unread ? 'inferred' : 'observed',
+    rule: ruleOf([tally.inferred ? 'inferred_lines' : null, unread ? 'unread_lines' : null, stats.truncated ? 'lower_bound' : null]),
+  })
+  // The mulligan wording is a guess: no matching line means unknown, never "observed zero".
+  const mulliganFact = (tally: Tally): GameFacts['mulligansMe'] =>
+    tally.n === 0
+      ? { value: null, certainty: 'unknown', rule: 'wording_unverified' }
+      : {
+          value: tally.n,
+          certainty: 'inferred',
+          rule: ruleOf(['wording_unverified', unread ? 'unread_lines' : null, stats.truncated ? 'lower_bound' : null]),
+        }
+  const turnsRepaired = repairedHeaders > 0
 
   const facts: GameFacts = {
     firstOrSecond: firstOrSecondFact(decided, firstTurnOwner),
@@ -590,16 +693,14 @@ function parseLog(text: string, myUsername: string, otherActors: Set<string>): P
     endReason: endReasonFact(conceded, prizes),
     turnCount: {
       value: observedHeaders + repairedHeaders,
-      certainty: repairedHeaders > 0 ? 'inferred' : 'observed',
-      rule: [repairedHeaders > 0 ? 'includes_repaired_header' : null, stats.truncated ? 'lower_bound' : null]
-        .filter((r): r is string => r !== null)
-        .join('+') || null,
+      certainty: turnsRepaired || unread ? 'inferred' : 'observed',
+      rule: ruleOf([turnsRepaired ? 'repaired_header' : null, unread ? 'unread_lines' : null, stats.truncated ? 'lower_bound' : null]),
     },
     prizesTakenMe: countFact(prizes.me),
     prizesTakenOpponent: countFact(prizes.opponent),
     openingHand: openingHandFact(events, openingHandEventId),
-    mulligansMe: countFact(mulligans.me),
-    mulligansOpponent: countFact(mulligans.opponent),
+    mulligansMe: mulliganFact(mulligans.me),
+    mulligansOpponent: mulliganFact(mulligans.opponent),
   }
 
   return {
@@ -653,13 +754,13 @@ function openingHandFact(events: readonly LogEvent[], eventId: string | null): G
 
 /**
  * Last line of defence: any text line the shared leak checks would flag (a raw
- * actor, an e-mail address) is replaced. Card names the log itself printed
- * ("Tester's Plan") are allowed as possessives, as the shared check documents.
- * Returns how many lines are removed.
+ * actor, an e-mail address, a possessive owner that is neither an alias nor a
+ * trainer from the shared list nor a vouched card) is replaced, and so is any
+ * card name that fails the same rule. Names read from the log never vouch for
+ * themselves. Returns how many lines are removed.
  */
-function sweepLeaks(events: LogEvent[]): number {
+function sweepLeaks(events: LogEvent[], cardNames: readonly string[]): number {
   let removed = 0
-  const cardNames = [...new Set(events.flatMap(event => event.cards))]
   for (const event of events) {
     const lines = event.text.split('\n')
     const flagged = new Set([
@@ -669,6 +770,8 @@ function sweepLeaks(events: LogEvent[]): number {
     if (flagged.size > 0) {
       event.text = lines.map((line, i) => (flagged.has(i) ? LINE_REMOVED : line)).join('\n')
       event.cards = []
+    } else {
+      event.cards = event.cards.filter(card => findActorLeaks([card], { cardNames }).length === 0 && findEmailLeaks(card).length === 0)
     }
     removed += event.text.split('\n').filter(line => line === LINE_REMOVED).length
   }
