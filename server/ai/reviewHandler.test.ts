@@ -20,6 +20,10 @@ import { productionDeps } from './compose.ts'
 import { createStatusHandler } from './statusHandler.ts'
 import type { ReviewDeps } from './reviewHandler.ts'
 import { fixtureCardSource } from './testing/cardFixture.ts'
+import { EMPTY_CARD_SOURCE } from './cardKnowledge.ts'
+import type { CardAnswer, CardBrief, CardKnowledgeSource } from './cardKnowledge.ts'
+import { sealState } from './sealedState.ts'
+import type { SealedState } from './sealedState.ts'
 import { mockProvider } from './testing/mockProvider.ts'
 import { mockTokenValidator } from './testing/mockTokenValidator.ts'
 
@@ -228,6 +232,47 @@ function noDataResult(tool: ToolResult['tool']): ToolResult {
   return { ok: false, tool, error: 'no_data', message: 'No data.' }
 }
 
+function brief(name: string, key: string, rulesText: string | null = null): CardBrief {
+  return {
+    key,
+    name,
+    supertype: 'Trainer',
+    subtypes: ['Supporter'],
+    stage: null,
+    evolvesFrom: null,
+    hp: null,
+    types: [],
+    attacks: [],
+    abilities: [],
+    rulesText,
+    weaknesses: [],
+    resistances: [],
+    retreatCost: null,
+    regulationMark: 'H',
+    standardLegality: 'legal',
+    gaps: [],
+  }
+}
+
+/** The fixture source plus extra cards; `byNameToo: false` makes the extras findable by key only. */
+function withCards(extra: CardBrief[], opts: { byNameToo?: boolean } = {}): CardKnowledgeSource {
+  const base = fixtureCardSource()
+  const found = (card: CardBrief, query: CardAnswer['query']): CardAnswer => ({ status: 'found', query, cards: [card], limitation: null })
+  return {
+    ...base,
+    byKey: (setCode, number) => {
+      const card = extra.find((c) => c.key === `${setCode.toUpperCase()}|${number}`)
+      return card ? found(card, { name: '', setCode, number }) : base.byKey(setCode, number)
+    },
+    byName: (name) => {
+      const card = opts.byNameToo === false ? undefined : extra.find((c) => c.name.toLowerCase() === name.trim().toLowerCase())
+      return card ? found(card, { name, setCode: null, number: null }) : base.byName(name)
+    },
+  }
+}
+
+const TESTERS_PLAN = brief("Tester's Plan", 'TST|50', 'Draw 3 cards.')
+
 interface Setup {
   env?: Record<string, string | undefined>
   script?: Parameters<typeof mockProvider>[0]
@@ -236,6 +281,7 @@ interface Setup {
   validator?: TokenValidator
   limiter?: ReturnType<typeof createLimiter>
   signInVerified?: boolean
+  cards?: CardKnowledgeSource
 }
 
 function setup(opts: Setup = {}) {
@@ -247,7 +293,7 @@ function setup(opts: Setup = {}) {
     env: readAiEnv(opts.env ?? BASE_ENV),
     validator: opts.validator ?? mockTokenValidator(TOKENS),
     provider,
-    cards: async () => fixtureCardSource(),
+    cards: async () => opts.cards ?? fixtureCardSource(),
     limiter: opts.limiter ?? createLimiter(2),
     now: () => clock.now,
     newId: () => `review-${++ids}`,
@@ -344,9 +390,18 @@ describe('review endpoint gates, in order', () => {
     await expectError(handler, post(startBody(), { token: 'test-token-other' }), 403, 'forbidden')
   })
 
-  it('validator unavailable → 401', async () => {
+  it('validator unavailable → 503 auth_unavailable, not a sign-in error', async () => {
+    const validate = vi.fn(mockTokenValidator(TOKENS).validate)
+    const { handler, provider } = setup({ validator: { validate } })
+    const error = await expectError(handler, post(startBody(), { token: 'test-token-down' }), 503, 'auth_unavailable')
+    expect(error.error.retryable).toBe(false)
+    expect(validate).toHaveBeenCalledTimes(1)
+    expect(provider.requests).toHaveLength(0)
+  })
+
+  it('an invalid token stays 401 unauthorized', async () => {
     const { handler } = setup()
-    await expectError(handler, post(startBody(), { token: 'test-token-down' }), 401, 'unauthorized')
+    await expectError(handler, post(startBody(), { token: 'not-a-known-token' }), 401, 'unauthorized')
   })
 
   it('cross-origin Origin → 403', async () => {
@@ -439,12 +494,66 @@ describe('anonymization re-check', () => {
     expect(provider.requests).toHaveLength(0)
   })
 
-  it('a possessive card name in an event card group is accepted; the same line with a username is refused', async () => {
-    const { handler } = setup({ script: [messageTurn(review())] })
-    const line = (actor: string) =>
-      makeGame([...defaultEvents(), event(4, { type: 'play_trainer', cards: ["Tester's Plan"], text: `${actor} played Tester's Plan.` })])
-    await expectOk(handler, post(startBody({ game: line('Player') })))
-    await expectError(handler, post(startBody({ game: line('player-07') })), 422, 'not_anonymized')
+  const planLine = (actor: string) =>
+    makeGame([...defaultEvents(), event(4, { type: 'play_trainer', cards: ["Tester's Plan"], text: `${actor} played Tester's Plan.` })])
+
+  it('a possessive card name the card source knows is accepted; the same line with a username is refused', async () => {
+    const { handler } = setup({ cards: withCards([TESTERS_PLAN]), script: [messageTurn(review())] })
+    await expectOk(handler, post(startBody({ game: planLine('Player') })))
+    await expectError(handler, post(startBody({ game: planLine('player-07') })), 422, 'not_anonymized')
+  })
+
+  it('a possessive card name in a card group is refused when the card source does not know it', async () => {
+    const fixture = setup({ script: [messageTurn(review())] })
+    await expectError(fixture.handler, post(startBody({ game: planLine('Player') })), 422, 'not_anonymized')
+    const empty = setup({ cards: EMPTY_CARD_SOURCE })
+    await expectError(empty.handler, post(startBody({ game: planLine('Player') })), 422, 'not_anonymized')
+  })
+
+  it('a keyed deck entry vouches for its name when the card at that key has the same name', async () => {
+    const { handler } = setup({ cards: withCards([TESTERS_PLAN], { byNameToo: false }), script: [messageTurn(review())] })
+    const game = planLine('Player')
+    game.deckList.push({ name: "Tester's Plan", setCode: 'TST', number: '50', quantity: 2 })
+    await expectOk(handler, post(startBody({ game })))
+    const unkeyed = planLine('Player')
+    unkeyed.deckList.push({ name: "Tester's Plan", setCode: null, number: null, quantity: 2 })
+    await expectError(handler, post(startBody({ game: unkeyed })), 422, 'not_anonymized')
+  })
+
+  it('a username in an event card group does not whitelist itself', async () => {
+    const { handler } = setup({ cards: withCards([TESTERS_PLAN]) })
+    const game = makeGame([
+      ...defaultEvents(),
+      event(4, { actor: 'opponent', cards: ["Rivalcat's Othermon"], text: "Opponent played Rivalcat's Othermon to the Bench." }),
+    ])
+    await expectError(handler, post(startBody({ game })), 422, 'not_anonymized')
+  })
+
+  it('a username as a deck-list name is refused', async () => {
+    const { handler } = setup({ cards: withCards([TESTERS_PLAN]) })
+    const game = makeGame()
+    game.deckList.push({ name: "Rivalcat's Othermon", setCode: null, number: null, quantity: 1 })
+    await expectError(handler, post(startBody({ game })), 422, 'not_anonymized')
+  })
+
+  it('a username as the opponent label is refused, even when it also sits in a card group', async () => {
+    const { handler } = setup({ cards: withCards([TESTERS_PLAN]) })
+    const game = makeGame([...defaultEvents(), event(4, { actor: 'opponent', cards: ["Rivalcat's deck"], text: 'Opponent drew a card.' })])
+    game.context.opponent.name = "Rivalcat's deck"
+    await expectError(handler, post(startBody({ game })), 422, 'not_anonymized')
+  })
+
+  it('a username in ids, archetype ids or fact rules is refused', async () => {
+    const { handler } = setup()
+    const archetype = makeGame()
+    archetype.context.opponent.archetypeId = "rivalcat's-list"
+    await expectError(handler, post(startBody({ game: archetype })), 422, 'not_anonymized')
+    const rule = makeGame()
+    rule.facts.turnCount = { value: 5, certainty: 'inferred', rule: "Rivalcat's count" }
+    await expectError(handler, post(startBody({ game: rule })), 422, 'not_anonymized')
+    const id = makeGame()
+    id.context.seriesId = "Rivalcat's series"
+    await expectError(handler, post(startBody({ game: id })), 422, 'not_anonymized')
   })
 
   it('a possessive name listed only by the client (opening hand) does not whitelist itself', async () => {
@@ -473,15 +582,87 @@ describe('anonymization re-check', () => {
     expect(provider.requests).toHaveLength(1)
   })
 
-  it('tool result with a raw actor line is rejected', async () => {
-    const { handler } = setup({ script: [toolTurn([['get_my_matches', MATCHES_ARGS, 'call_m']])] })
+  it('tool-result prose is not run through the log-line actor check: real coverage notes and hypotheses pass', async () => {
+    const PLAN_ARGS = { planId: 'p1' }
+    const { handler, provider } = setup({
+      script: [
+        toolTurn([
+          ['get_meta_matchup', MATCHUP_ARGS, 'call_x'],
+          ['get_plan_progress', PLAN_ARGS, 'call_p'],
+        ]),
+        messageTurn(review()),
+      ],
+    })
     const first = asToolCalls(await expectOk(handler, post(startBody())))
-    await expectError(
-      handler,
-      post(continueBody(first.state, [{ callId: 'call_m', result: matchesResult("player-07's Turn") }])),
-      422,
-      'not_anonymized',
+    const filter = { window: '30d', from: '2026-10-30', to: '2026-11-29', source: 'all', minPlayers: 0, periodId: null }
+    const record = { wins: 2, losses: 1, ties: 0, n: 3 }
+    const matchup = {
+      ok: true,
+      tool: 'get_meta_matchup',
+      data: {
+        filter,
+        archetype: { id: 'arch-a', name: 'Testmon Box' },
+        cells: [
+          { opponentArchetypeId: 'arch-b', opponentName: 'Other Deck', mirror: false, wins: 2, losses: 1, ties: 0, n: 3, winRate: 0.6667, tieRate: 0, small: true },
+        ],
+      },
+      provenance: { ...PROVENANCE, source: 'meta_cache' },
+      coverage: {
+        numerator: 3,
+        denominator: 10,
+        unit: 'pairing',
+        provisional: false,
+        exclusions: {},
+        note: "Coverage counts every pairing of the selected tournaments, not this archetype's. A cell's sample is its own n. Valid pairing record from the asked side; ties are non-wins.",
+      },
+      truncated: false,
+    }
+    const plan = {
+      ok: true,
+      tool: 'get_plan_progress',
+      data: {
+        plan: {
+          id: 'p1',
+          name: 'Second turn plan',
+          hypothesis: 'Going second won more games',
+          format: 'bo3',
+          status: 'active',
+          verdict: null,
+          originKind: 'manual',
+          deckVersionId: 'dv1',
+          versionLabel: 'v1',
+          baselineVersionLabel: null,
+        },
+        progress: { ratio: 0.5, countedTotal: 3, targetTotal: 6, retroactive: 0, notFinalized: 0, targets: [], offPlan: { wins: 0, losses: 0, ties: 0, n: 0 } },
+        analysis: {
+          overall: { record, winRate: { rate: 0.6667, low: 0.2, high: 0.94 }, tieRate: 0 },
+          onTargets: { record, winRate: { rate: 0.6667, low: 0.2, high: 0.94 } },
+          firstSecond: { first: { wins: 1, games: 2 }, second: { wins: 1, games: 1 } },
+          baseline: null,
+        },
+      },
+      provenance: PROVENANCE,
+      coverage: { numerator: 3, denominator: 6, unit: 'match', provisional: false, exclusions: {}, note: null },
+      truncated: false,
+    }
+    const done = asCompleted(
+      await expectOk(
+        handler,
+        post(continueBody(first.state, [{ callId: 'call_x', result: matchup }, { callId: 'call_p', result: plan }])),
+      ),
     )
+    expect(done.meta.toolCalls.map((r) => r.status)).toEqual(['ok', 'ok'])
+    expect(outputs(provider.requests[1].input).map((o) => o.output.ok)).toEqual([true, true])
+  })
+
+  it('an e-mail as an object key of a tool result is neutralized and never sent', async () => {
+    const { handler, provider } = setup({ script: [toolTurn([['get_my_matches', MATCHES_ARGS, 'call_m']]), messageTurn(review())] })
+    const first = asToolCalls(await expectOk(handler, post(startBody())))
+    const keyed = matchesResult() as { coverage: { exclusions: Record<string, number> } }
+    keyed.coverage.exclusions = { 'someone@example.com': 1 }
+    const result = await send(handler, post(continueBody(first.state, [{ callId: 'call_m', result: keyed }])))
+    expect([200, 422]).toContain(result.status)
+    expect(JSON.stringify(provider.requests.map((r) => r.input))).not.toContain('someone@example.com')
   })
 
   it('tool result with a player not matching player-NN becomes invalid_result', async () => {
@@ -767,17 +948,48 @@ describe('caps', () => {
     expect(done.meta.usage.rounds).toBe(5)
   })
 
-  it('a sixth request is refused', async () => {
+  it('tool calls on the last allowed round are incomplete, not a state that can only fail', async () => {
     const script: Parameters<typeof mockProvider>[0] = [1, 2, 3, 4, 5].map((i) => toolTurn([['get_card', CARD_ARGS, `call_${i}`]]))
     const { handler, provider } = setup({ script })
     let response = asToolCalls(await expectOk(handler, post(startBody())))
-    for (let i = 0; i < 4; i += 1) response = asToolCalls(await expectOk(handler, post(continueBody(response.state, []))))
-    expect(response.round).toBe(5)
-    expect(response.serverCalls).toEqual([{ name: 'get_card', status: 'error' }])
-    await expectError(handler, post(continueBody(response.state, [])), 400, 'bad_request')
+    for (let i = 0; i < 3; i += 1) response = asToolCalls(await expectOk(handler, post(continueBody(response.state, []))))
+    expect(response.round).toBe(4)
+    await expectError(handler, post(continueBody(response.state, [])), 502, 'incomplete')
     expect(provider.requests).toHaveLength(5)
-    const last = outputs(provider.requests[4].input)
-    expect(last).toHaveLength(4)
+    expect(provider.requests[4].allowTools).toBe(false)
+  })
+
+  it('tool calls on the V1 finalize turn are incomplete', async () => {
+    const { handler } = setup({
+      formatWithTools: false,
+      script: [messageTurn('Done.'), toolTurn([['get_card', CARD_ARGS, 'call_late']])],
+    })
+    const first = asToolCalls(await expectOk(handler, post(startBody())))
+    await expectError(handler, post(continueBody(first.state, [])), 502, 'incomplete')
+  })
+
+  it('a sixth request is refused', async () => {
+    const { handler, provider } = setup({ script: [toolTurn([['get_card', CARD_ARGS, 'call_1']])] })
+    const first = asToolCalls(await expectOk(handler, post(startBody())))
+    const state = peekState(first.state) as unknown as SealedState
+    const exhausted = sealState({ ...state, round: 5 }, 'test-key')
+    await expectError(handler, post(continueBody(exhausted, [])), 400, 'bad_request')
+    expect(provider.requests).toHaveLength(1)
+  })
+
+  it('error results sent by the client do not free quota', async () => {
+    const calls: Call[] = [1, 2, 3].map((i) => ['get_my_matches', MATCHES_ARGS, `call_m${i}`] as Call)
+    const { handler, provider } = setup({ script: [toolTurn(calls), toolTurn([['get_my_matches', MATCHES_ARGS, 'call_m4']]), messageTurn(review())] })
+    const first = asToolCalls(await expectOk(handler, post(startBody())))
+    expect(first.calls).toHaveLength(3)
+    const capped = { ok: false, tool: 'get_my_matches', error: 'cap_reached', message: 'No.' }
+    const second = asToolCalls(
+      await expectOk(handler, post(continueBody(first.state, first.calls.map((c) => ({ callId: c.callId, result: capped }))))),
+    )
+    expect(second.calls).toEqual([])
+    expect(second.serverCalls).toEqual([{ name: 'get_my_matches', status: 'error' }])
+    await expectOk(handler, post(continueBody(second.state, [])))
+    expect(outputs(provider.requests[2].input).find((o) => o.call_id === 'call_m4')?.output).toMatchObject({ error: 'cap_reached' })
   })
 
   it('oversized tool result is replaced by cap_reached and bytes are not added', async () => {
@@ -900,6 +1112,15 @@ describe('final answer', () => {
     expect(result.text).not.toContain('test-key')
   })
 
+  it('bad or duplicate model-written finding ids do not reject a paid answer', async () => {
+    const bad = review([defaultFinding(), defaultFinding({ evidence: [{ kind: 'log_event', ref: 'e1', quote: null }] })])
+    bad.findings[0].id = '__proto__'
+    bad.findings[1].id = '__proto__'
+    const { handler } = setup({ script: [messageTurn(JSON.stringify(bad))] })
+    const done = asCompleted(await expectOk(handler, post(startBody())))
+    expect(done.review.findings.map((f) => f.id)).toEqual(['f1', 'f2'])
+  })
+
   it('long review text is clamped', async () => {
     const { handler } = setup({ script: [messageTurn({ ...review(), summary: 's'.repeat(5000) })] })
     const done = asCompleted(await expectOk(handler, post(startBody())))
@@ -996,6 +1217,61 @@ describe('production wiring (compose.ts)', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+// ---------------------------------------------------------------- input and state size
+
+describe('first input and state size', () => {
+  const bigCards = Array.from({ length: 12 }, (_, i) => brief(`Bigcard ${i}`, `BIG|${i + 1}`, 'r'.repeat(1900)))
+
+  function textBytes(request: ModelTurnRequest): number {
+    const first = request.input[0] as unknown as { content: { text: string }[] }
+    return new TextEncoder().encode(first.content[0].text).length
+  }
+
+  it('preloaded cards that push the first input over maxInputBytes are dropped, with a limitation in the review', async () => {
+    const { handler, provider } = setup({
+      env: { ...BASE_ENV, AI_MAX_INPUT_BYTES: '10000' },
+      cards: withCards(bigCards),
+      script: [messageTurn(review())],
+    })
+    const game = makeGame()
+    game.deckList = bigCards.map((c, i) => ({ name: c.name, setCode: 'BIG', number: String(i + 1), quantity: 1 }))
+    const done = asCompleted(await expectOk(handler, post(startBody({ game }))))
+    const sent = provider.requests[0]
+    expect(textBytes(sent)).toBeLessThanOrEqual(10_000)
+    const payload = JSON.parse((sent.input[0] as unknown as { content: { text: string }[] }).content[0].text) as {
+      cards: { preloaded: unknown[]; notes: string[] }
+    }
+    expect(payload.cards.preloaded.length).toBeLessThan(12)
+    const note = payload.cards.notes.find((n) => n.includes('get_card'))
+    expect(note).toBeDefined()
+    expect(done.review.limitations).toContain(note)
+  })
+
+  it('a game that does not fit even without preloaded cards is 413', async () => {
+    const { handler, provider } = setup({ env: { ...BASE_ENV, AI_MAX_INPUT_BYTES: '10000' }, script: [messageTurn(review())] })
+    const events = defaultEvents()
+    const size = () => JSON.stringify(startBody({ game: makeGame(events) })).length
+    for (let i = 4; size() < 9_850; i += 1) {
+      const room = 9_990 - size() - 180
+      events.push(event(i, { text: `Player did ${'x'.repeat(Math.max(1, Math.min(300, room)))}` }))
+    }
+    expect(size()).toBeLessThanOrEqual(10_000)
+    await expectError(handler, post(startBody({ game: makeGame(events) })), 413, 'payload_too_large')
+    expect(provider.requests).toHaveLength(0)
+  })
+
+  it('a turn whose state could not be sealed afterwards is refused before the provider is paid', async () => {
+    const { handler, provider } = setup({
+      env: { ...BASE_ENV, AI_MAX_INPUT_BYTES: '2000000', AI_MAX_OUTPUT_TOKENS_DEEP: '64000' },
+      script: [messageTurn(review())],
+    })
+    const events = Array.from({ length: 1500 }, (_, i) => event(i + 1, { text: `Player did ${'€'.repeat(300)}` }))
+    const error = await expectError(handler, post(startBody({ tier: 'deep', game: makeGame(events) })), 413, 'state_too_large')
+    expect(error.error.retryable).toBe(false)
+    expect(provider.requests).toHaveLength(0)
   })
 })
 

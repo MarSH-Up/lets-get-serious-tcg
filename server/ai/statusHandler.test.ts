@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { StatusResponseSchema } from '../../shared/ai/protocol.ts'
 import type { AiStatus } from '../../shared/ai/protocol.ts'
 import { readAiEnv } from './env.ts'
-import { createStatusHandler } from './statusHandler.ts'
+import { createStatusHandler, STATUS_ACCESS_CHECKS_PER_MINUTE } from './statusHandler.ts'
 import type { StatusDeps } from './statusHandler.ts'
+import { EMPTY_CARD_SOURCE } from './cardKnowledge.ts'
 import { fixtureCardSource } from './testing/cardFixture.ts'
 import { mockTokenValidator } from './testing/mockTokenValidator.ts'
 
@@ -75,7 +76,7 @@ describe('status endpoint', () => {
   })
 
   it('ready without token: access unknown and cardDataVersion fixture-1', async () => {
-    const { handler, cards, validate } = setup()
+    const { handler, validate } = setup()
     const { body } = await status(handler)
     expect(body).toMatchObject({
       protocol: 1,
@@ -90,8 +91,13 @@ describe('status endpoint', () => {
       limits: { maxInputBytes: 200_000, maxToolRounds: 4, maxToolCalls: 12, maxFindings: 8 },
     })
     expect(validate).not.toHaveBeenCalled()
-    await status(handler)
-    expect(cards).toHaveBeenCalledTimes(1)
+  })
+
+  it('cardDataVersion follows the card source, so a transient failure is not kept by the status endpoint', async () => {
+    const answers = [EMPTY_CARD_SOURCE, fixtureCardSource()]
+    const { handler } = setup({ cards: async () => answers.shift() ?? fixtureCardSource() })
+    expect((await status(handler)).body.cardDataVersion).toBe('none')
+    expect((await status(handler)).body.cardDataVersion).toBe('fixture-1')
   })
 
   it('allowlisted token: allowed', async () => {
@@ -107,6 +113,23 @@ describe('status endpoint', () => {
     expect(body).toMatchObject({ access: 'denied', accessReason: 'not_allowlisted' })
     const unknown = await status(handler, 'not-a-known-token')
     expect(unknown.body).toMatchObject({ access: 'denied', accessReason: 'invalid_token' })
+  })
+
+  it('an unreachable sign-in check is auth_unavailable, distinct from invalid_token', async () => {
+    const { handler } = setup({ validator: mockTokenValidator({ 'test-token': 'unavailable' }) })
+    const { body } = await status(handler, 'test-token')
+    expect(body).toMatchObject({ access: 'denied', accessReason: 'auth_unavailable' })
+  })
+
+  it('token checks are rate limited per instance; over the limit the access stays unknown', async () => {
+    let now = T0
+    const { handler, validate } = setup({ now: () => now })
+    for (let i = 0; i < STATUS_ACCESS_CHECKS_PER_MINUTE; i += 1) expect((await status(handler, 'test-token')).body.access).toBe('allowed')
+    const limited = await status(handler, 'test-token')
+    expect(limited.body).toMatchObject({ access: 'unknown', accessReason: null })
+    expect(validate).toHaveBeenCalledTimes(STATUS_ACCESS_CHECKS_PER_MINUTE)
+    now += 60_000
+    expect((await status(handler, 'test-token')).body.access).toBe('allowed')
   })
 
   it('sign-in verification pending: unavailable, with the pending signature, no access check, no card read', async () => {

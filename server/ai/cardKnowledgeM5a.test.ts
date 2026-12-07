@@ -4,7 +4,15 @@ import { smallArtifact } from '../../src/cards/__fixtures__/artifact.ts'
 import { CARD_KNOWLEDGE_FILE, createCardIndex } from '../../src/cards/index.ts'
 import type { CardKnowledgeArtifact } from '../../src/cards/index.ts'
 import { CardBriefSchema, toolResultSchema } from '../../shared/ai/tools.ts'
-import { answerCard, cardToolResult, createM5aCardSource, EMPTY_CARD_SOURCE, loadCardSource } from './cardKnowledge.ts'
+import {
+  answerCard,
+  cardToolResult,
+  createM5aCardSource,
+  EMPTY_CARD_SOURCE,
+  isKnownCardAt,
+  isKnownCardName,
+  loadCardSource,
+} from './cardKnowledge.ts'
 
 const NOW = '2026-11-29T10:00:00.000Z'
 
@@ -133,6 +141,42 @@ describe('loadCardSource', () => {
     expect(readFile).toHaveBeenCalledTimes(1)
     expect(second).toBe(first)
     expect(first.dataVersion).toBe('tcgdex-0123456789abcdef')
+  })
+
+  it('a transient read error is not cached; a missing file and a bad file are', async () => {
+    let calls = 0
+    const flaky = vi.fn(async () => {
+      calls += 1
+      if (calls === 1) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
+      return JSON.stringify(smallArtifact)
+    })
+    expect(await loadCardSource({ readFile: flaky, cwd: '/fixture-f' })).toBe(EMPTY_CARD_SOURCE)
+    expect((await loadCardSource({ readFile: flaky, cwd: '/fixture-f' })).dataVersion).toBe('tcgdex-0123456789abcdef')
+    await loadCardSource({ readFile: flaky, cwd: '/fixture-f' })
+    expect(flaky).toHaveBeenCalledTimes(2)
+
+    const absent = vi.fn(async () => {
+      throw Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' })
+    })
+    await loadCardSource({ readFile: absent, cwd: '/fixture-g' })
+    await loadCardSource({ readFile: absent, cwd: '/fixture-g' })
+    expect(absent).toHaveBeenCalledTimes(1)
+
+    const bad = vi.fn(async () => 'not json')
+    await loadCardSource({ readFile: bad, cwd: '/fixture-h' })
+    await loadCardSource({ readFile: bad, cwd: '/fixture-h' })
+    expect(bad).toHaveBeenCalledTimes(1)
+  })
+
+  it('isKnownCardName and isKnownCardAt only vouch for names the card data has', () => {
+    const cards = source()
+    expect(isKnownCardName(cards, 'Probe Ball')).toBe(true)
+    expect(isKnownCardName(cards, 'Testmon')).toBe(true)
+    expect(isKnownCardName(cards, "Rivalcat's Othermon")).toBe(false)
+    expect(isKnownCardName(EMPTY_CARD_SOURCE, 'Probe Ball')).toBe(false)
+    expect(isKnownCardAt(cards, 'probe ball', 'TST', '2')).toBe(true)
+    expect(isKnownCardAt(cards, "Rivalcat's Ball", 'TST', '2')).toBe(false)
+    expect(isKnownCardAt(cards, 'Probe Ball', 'TST', '99')).toBe(false)
   })
 
   it('the path is CARD_KNOWLEDGE_FILE under cwd', async () => {

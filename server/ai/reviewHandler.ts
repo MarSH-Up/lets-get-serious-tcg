@@ -3,6 +3,7 @@ import type { ReviewGameInput } from '../../shared/ai/gameInput.ts'
 import {
   MAX_BODY_BYTES,
   MAX_MODEL_CALLS,
+  MAX_STATE_BYTES,
   MAX_TOOL_CALLS_PER_REVIEW,
   MAX_TOOL_RESULT_BYTES,
   MAX_TOOL_ROUNDS,
@@ -11,6 +12,7 @@ import {
 import { ReviewRequestSchema, ReviewResponseSchema } from '../../shared/ai/protocol.ts'
 import type { ReviewRequest, ReviewResponse, ToolCall } from '../../shared/ai/protocol.ts'
 import { clampReviewText, ReviewOutputSchema } from '../../shared/ai/reviewOutput.ts'
+import type { ReviewOutput } from '../../shared/ai/reviewOutput.ts'
 import {
   CLIENT_TOOLS,
   TOOL_CALL_CAPS,
@@ -21,7 +23,7 @@ import {
 import type { ClientToolName, ToolCallRecord, ToolErrorCode, ToolName, ToolResult } from '../../shared/ai/tools.ts'
 import { authenticate } from './auth.ts'
 import type { TokenValidator } from './auth.ts'
-import { answerCard, cardToolResult, preloadCards } from './cardKnowledge.ts'
+import { answerCard, cardToolResult, isKnownCardAt, isKnownCardName, preloadCards } from './cardKnowledge.ts'
 import type { CardAnswer, CardKnowledgeSource } from './cardKnowledge.ts'
 import type { createLimiter } from './concurrency.ts'
 import type { AiConfig, AiEnv } from './env.ts'
@@ -72,8 +74,25 @@ export function attemptTimeoutMs(configuredMs: number, elapsedMs: number): numbe
   return perAttempt >= MIN_ATTEMPT_MS ? perAttempt : null
 }
 
+/** Bytes one output token can add to the state: its text, encrypted reasoning, and the server's answer to a call. */
+const STATE_BYTES_PER_OUTPUT_TOKEN = 16
+/** JSON escaping of text stored inside the state's JSON. */
+const JSON_ESCAPE_FACTOR = 1.2
+
+/**
+ * Upper estimate of the sealed state after one more turn: the state now, plus
+ * the turn's output, plus get_card results the server may add, in base64.
+ */
+export function projectedSealedBytes(state: SealedState, maxOutputTokens: number, maxInputBytes: number): number {
+  const cardRoom = Math.min(Math.max(0, maxInputBytes - state.bytesUsed), TOOL_CALL_CAPS.get_card * MAX_TOOL_RESULT_BYTES)
+  const json = byteLength(state) + maxOutputTokens * STATE_BYTES_PER_OUTPUT_TOKEN + cardRoom * JSON_ESCAPE_FACTOR
+  return Math.ceil(json / 3) * 4 + 65
+}
+
 const CERTAINTY_CODE = { observed: 'o', inferred: 'i', unknown: 'u' } as const
 const MAX_CALL_ID_CHARS = 80
+/** ReviewOutputSchema allows at most 8 limitations. */
+const MAX_LIMITATIONS = 8
 const MAX_RECORD_NAME_CHARS = 40
 
 const SERVER_MESSAGES: Record<Exclude<ToolErrorCode, 'invalid_input'>, string> = {
@@ -173,57 +192,55 @@ function parseRequest(bytes: Uint8Array): ReviewRequest {
 
 /**
  * Server-side re-check of the client's anonymization: actor lines and e-mail
- * addresses in every user text. Possessive card names ("Tester's Plan") pass
- * only when the server can vouch for them: event card groups, deck list names,
- * or a name the card source knows. Any other name the client lists (opening
- * hand) never whitelists a possessive.
+ * addresses in every user text. A possessive card name ("Tester's Plan") passes
+ * only when the server's own card source knows it; a name the client sends
+ * (card group, deck list, opening hand) never vouches for itself. With no card
+ * data on the server only the shared built-in owners pass: fail closed.
  */
 function checkGameAnonymized(game: ReviewGameInput, cards: CardKnowledgeSource): void {
-  const vouched = [...game.deckList.map((entry) => entry.name), ...game.events.flatMap((event) => event.cards)]
-  const openingHand = game.facts.openingHand.value ?? []
-  const known = openingHand.filter((name) => vouched.includes(name) || cards.byName(name).status !== 'missing')
-  const cardNames = [...vouched, ...known]
-  const lines = [
-    ...openingHand,
-    ...game.events.map((event) => event.text),
-    game.context.myDeck.name,
-    game.context.myDeck.versionLabel,
-    game.context.opponent.name,
-    ...vouched,
+  const candidates = [
+    ...new Set([
+      ...game.deckList.map((entry) => entry.name),
+      ...game.events.flatMap((event) => event.cards),
+      ...(game.facts.openingHand.value ?? []),
+    ]),
   ]
+  const keyed = game.deckList.filter(
+    (entry) => entry.setCode !== null && entry.number !== null && isKnownCardAt(cards, entry.name, entry.setCode, entry.number),
+  )
+  const cardNames = [
+    ...new Set([...candidates.filter((name) => isKnownCardName(cards, name)), ...keyed.map((entry) => entry.name)]),
+  ]
+  const { context, facts } = game
+  const lines = [
+    ...game.events.map((event) => event.text),
+    ...candidates,
+    context.gameId,
+    context.seriesId,
+    context.myDeck.deckId,
+    context.myDeck.deckVersionId,
+    context.myDeck.archetypeId,
+    context.myDeck.name,
+    context.myDeck.versionLabel,
+    context.opponent.archetypeId,
+    context.opponent.name,
+    context.testingPlanId,
+    ...Object.values(facts).map((fact) => fact.rule),
+  ].filter((line): line is string => line !== null)
   if (findActorLeaks(lines, { cardNames }).length > 0) throw new AiError('not_anonymized', 'actor')
   if (findEmailLeaks(game).length > 0) throw new AiError('not_anonymized', 'email')
 }
 
-/** Every string value and object key of a value, plus the values of `name` keys (card, deck, plan or tournament names). */
-function collectStrings(value: unknown): { strings: string[]; names: string[] } {
-  const strings: string[] = []
-  const names: string[] = []
-  const visit = (node: unknown, key: string | null): void => {
-    if (typeof node === 'string') {
-      strings.push(node)
-      if (key === 'name') names.push(node)
-      return
-    }
-    if (Array.isArray(node)) {
-      for (const item of node) visit(item, null)
-      return
-    }
-    if (typeof node === 'object' && node !== null) {
-      for (const [childKey, child] of Object.entries(node)) {
-        strings.push(childKey)
-        visit(child, childKey)
-      }
-    }
-  }
-  visit(value, null)
-  return { strings, names }
-}
-
-/** Runs only on schema-valid results, whose strings are bounded, so the scans stay cheap. */
+/**
+ * Tool results are prose and data, not log lines: the log-line actor check
+ * would flag ordinary text ("this archetype's", "Going second won more
+ * games"), so it is not run here. A result is bounded by its strict schema
+ * (player fields must be aliases) and scanned for e-mail addresses in values
+ * and keys. A real name inside free text cannot be recognized by the server;
+ * that barrier is the client (scrub and name check). Runs only on schema-valid
+ * results, whose strings are bounded, so the scan stays cheap.
+ */
 function checkResultAnonymized(result: ToolResult): void {
-  const { strings, names } = collectStrings(result)
-  if (findActorLeaks(strings, { cardNames: names }).length > 0) throw new AiError('not_anonymized', 'actor in tool result')
   if (findEmailLeaks(result).length > 0) throw new AiError('not_anonymized', 'email in tool result')
 }
 
@@ -237,6 +254,29 @@ function errorResult(tool: string, error: ToolErrorCode, message?: string): Extr
 
 function appendOutput(state: SealedState, callId: string, result: unknown): void {
   state.input.push({ type: 'function_call_output', call_id: callId, output: JSON.stringify(result) })
+}
+
+const PRELOAD_TRIMMED = 'preloaded card answers were left out to keep the input within its size limit'
+
+/** The note sent with the card data and repeated in the review's limitations. */
+function preloadTrimmedNote(count: number): string {
+  return `${count} ${PRELOAD_TRIMMED}; ask get_card for any card you need.`
+}
+
+/** The trimmed-preload note of this review, read back from the first input item (the server's own payload). */
+function preloadNoteOf(state: SealedState): string | null {
+  try {
+    const content = state.input[0]?.content
+    const first: unknown = Array.isArray(content) ? content[0] : null
+    if (typeof first !== 'object' || first === null || !('text' in first) || typeof first.text !== 'string') return null
+    const payload: unknown = JSON.parse(first.text)
+    const notes = (payload as { cards?: { notes?: unknown } }).cards?.notes
+    if (!Array.isArray(notes)) return null
+    const note = notes.find((n): n is string => typeof n === 'string' && n.includes(PRELOAD_TRIMMED))
+    return note ?? null
+  } catch {
+    return null
+  }
 }
 
 function cardRefsOf(answers: CardAnswer[]): string[] {
@@ -268,7 +308,6 @@ async function startState(
 ): Promise<SealedState> {
   const cards = await deps.cards()
   const game = body.game
-  const preloaded = preloadCards(cards, game)
   const deck = cards.deckCoverage(
     game.deckList.flatMap((entry) =>
       entry.setCode !== null && entry.number !== null
@@ -276,14 +315,25 @@ async function startState(
         : [],
     ),
   )
-  const cardPayload = { dataVersion: cards.dataVersion, notes: cards.artifactNotes, deck, preloaded }
-  let input: ModelItem[]
-  try {
-    input = buildFirstInput(game, cardPayload)
-  } catch {
-    // buildFirstInput re-parses the game strictly; an extra key is a client error.
-    throw new AiError('bad_request', 'game input')
+  // The first turn's input is counted as sent; preloaded cards are dropped from the end until it fits.
+  let preloaded = preloadCards(cards, game)
+  let left = 0
+  const build = (): ModelItem[] => {
+    const notes = left > 0 ? [...cards.artifactNotes, preloadTrimmedNote(left)] : cards.artifactNotes
+    try {
+      return buildFirstInput(game, { dataVersion: cards.dataVersion, notes, deck, preloaded })
+    } catch {
+      // buildFirstInput re-parses the game strictly; an extra key is a client error.
+      throw new AiError('bad_request', 'game input')
+    }
   }
+  let input = build()
+  while (byteLength(input) > config.maxInputBytes && preloaded.length > 0) {
+    preloaded = preloaded.slice(0, -1)
+    left += 1
+    input = build()
+  }
+  if (byteLength(input) > config.maxInputBytes) throw new AiError('payload_too_large', 'game above maxInputBytes')
   const model = body.tier === 'deep' ? config.modelDeep : config.modelQuick
   if (model === null) throw new AiError('bad_request', 'deep tier is not available')
   const issuedAt = deps.now()
@@ -300,7 +350,7 @@ async function startState(
     expiresAt: issuedAt + STATE_TTL_MS,
     round: 0,
     finalize: false,
-    bytesUsed: byteLength(game) + byteLength(cardPayload),
+    bytesUsed: byteLength(input),
     usage: { inputTokens: 0, outputTokens: 0 },
     input,
     pending: [],
@@ -365,9 +415,12 @@ function continueState(
 
 // ---------------------------------------------------------------- model turn
 
+/** Calls that use quota: every call except those the server itself refused as unknown or over the cap. */
 function admittedCalls(records: ToolCallRecord[], name?: string): number {
   return records.filter(
-    (r) => (name === undefined || r.name === name) && r.error !== 'unknown_tool' && r.error !== 'cap_reached',
+    (r) =>
+      (name === undefined || r.name === name) &&
+      !(r.executedBy === 'server' && (r.error === 'unknown_tool' || r.error === 'cap_reached')),
   ).length
 }
 
@@ -390,7 +443,6 @@ function serverRecord(callId: string, name: string, error: ToolErrorCode | null,
 async function handleToolCalls(
   turn: Extract<ModelTurn, { kind: 'tool_calls' }>,
   state: SealedState,
-  allowTools: boolean,
   config: AiConfig,
   deps: ReviewDeps,
   trace: Trace,
@@ -421,7 +473,6 @@ async function handleToolCalls(
     }
     const name = call.name
     if (
-      !allowTools ||
       admittedCalls(state.toolCalls, name) >= TOOL_CALL_CAPS[name] ||
       admittedCalls(state.toolCalls) >= MAX_TOOL_CALLS_PER_REVIEW
     ) {
@@ -494,6 +545,22 @@ function toolCallsResponse(
   }
 }
 
+function withFindingIds(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || !('findings' in value) || !Array.isArray(value.findings)) return value
+  const findings: unknown[] = value.findings.map((finding: unknown, i: number) =>
+    typeof finding === 'object' && finding !== null ? { ...finding, id: `f${i + 1}` } : finding,
+  )
+  return { ...value, findings }
+}
+
+/** Adds the trimmed-preload note to the review's limitations (at most 8: it replaces the last one if needed). */
+function withPreloadNote(output: ReviewOutput, state: SealedState): ReviewOutput {
+  const note = preloadNoteOf(state)
+  if (note === null || output.limitations.includes(note)) return output
+  const limitations = output.limitations.length < MAX_LIMITATIONS ? [...output.limitations, note] : [...output.limitations.slice(0, -1), note]
+  return { ...output, limitations }
+}
+
 function completedResponse(text: string, state: SealedState): ReviewResponse {
   let value: unknown
   try {
@@ -501,7 +568,8 @@ function completedResponse(text: string, state: SealedState): ReviewResponse {
   } catch {
     throw new AiError('incomplete', 'final answer is not JSON')
   }
-  const parsed = ReviewOutputSchema.safeParse(value)
+  // Ids are rewritten before validation: a bad or repeated model-written id must not cost a paid answer.
+  const parsed = ReviewOutputSchema.safeParse(withFindingIds(value))
   if (!parsed.success) throw new AiError('incomplete', 'final answer schema')
   const enforced = enforceEvidence(clampReviewText(parsed.data), {
     events: state.events,
@@ -510,7 +578,7 @@ function completedResponse(text: string, state: SealedState): ReviewResponse {
   })
   return {
     status: 'completed',
-    review: enforced.output,
+    review: withPreloadNote(enforced.output, state),
     meta: {
       reviewId: state.reviewId,
       tier: state.tier,
@@ -535,6 +603,11 @@ async function runModelTurn(
   if (state.round >= MAX_MODEL_CALLS) throw new AiError('bad_request', 'no model calls left')
   const allowTools = state.round < MAX_TOOL_ROUNDS && !state.finalize
   const structured = deps.provider.formatWithTools || !allowTools ? reviewFormat() : null
+  const maxOutputTokens = config.maxOutputTokens[state.tier]
+  // A turn that may need to seal a state afterwards must fit before the provider is paid.
+  if (allowTools && projectedSealedBytes(state, maxOutputTokens, config.maxInputBytes) > MAX_STATE_BYTES) {
+    throw new AiError('state_too_large', 'projected state above MAX_STATE_BYTES')
+  }
   const timeoutMs = attemptTimeoutMs(config.requestTimeoutMs, deps.now() - startedAt)
   if (timeoutMs === null) throw new AiError('upstream_timeout', 'no time left for a model turn')
 
@@ -545,7 +618,7 @@ async function runModelTurn(
     tools: toolDefinitions(),
     allowTools,
     structured,
-    maxOutputTokens: config.maxOutputTokens[state.tier],
+    maxOutputTokens,
     timeoutMs,
   })
   state.input.push(...turn.outputItems)
@@ -557,7 +630,11 @@ async function runModelTurn(
   trace.round = state.round
   trace.usage = state.usage
 
-  if (turn.kind === 'tool_calls') return handleToolCalls(turn, state, allowTools, config, deps, trace)
+  if (turn.kind === 'tool_calls') {
+    // A turn without tools that still asks for tools would leave a state that can only fail.
+    if (!allowTools) throw new AiError('incomplete', 'tool calls on a turn without tools')
+    return handleToolCalls(turn, state, config, deps, trace)
+  }
   if (structured === null) {
     // V1 fallback: the model answered without the format; the next request asks for the structured review.
     state.finalize = true

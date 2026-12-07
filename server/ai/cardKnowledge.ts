@@ -128,6 +128,18 @@ function normalizeName(name: string): string {
     .trim()
 }
 
+/** True when the card data knows this name (found or ambiguous). Only such names may whitelist a possessive. */
+export function isKnownCardName(source: CardKnowledgeSource, name: string): boolean {
+  return normalizeName(name) !== '' && source.byName(name).status !== 'missing'
+}
+
+/** True when the card at this key is found and carries this name. */
+export function isKnownCardAt(source: CardKnowledgeSource, name: string, setCode: string, number: string): boolean {
+  if (setCode.trim() === '' || number.trim() === '') return false
+  const answer = source.byKey(setCode, number)
+  return answer.status === 'found' && answer.cards.some((card) => normalizeName(card.name) === normalizeName(name))
+}
+
 function deckKey(entry: { setCode: string | null; number: string | null }): string | null {
   if (entry.setCode === null || entry.number === null || entry.setCode.trim() === '' || entry.number.trim() === '') return null
   return `${entry.setCode.trim().toUpperCase()}|${entry.number.trim().toUpperCase().replace(/^0+(?=\d)/, '')}`
@@ -323,16 +335,33 @@ const readUtf8: ReadText = (file) => readFileFs(file, 'utf8')
 /** One load per reader and path for the life of the instance (the artifact is a few MB). */
 const loaded = new WeakMap<ReadText, Map<string, Promise<CardKnowledgeSource>>>()
 
-async function readSource(readFile: ReadText, file: string): Promise<CardKnowledgeSource> {
+/** Errors that mean the file is not there, as opposed to a read that may succeed later. */
+const ABSENT_CODES = new Set(['ENOENT', 'ENOTDIR'])
+
+function isAbsent(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && ABSENT_CODES.has(String(error.code))
+}
+
+/** `cache` is false only for a read error that may be transient, so the next call reads again. */
+async function readSource(readFile: ReadText, file: string): Promise<{ source: CardKnowledgeSource; cache: boolean }> {
+  let text: string
   try {
-    return createM5aCardSource(createCardIndex(parseCardKnowledgeText(await readFile(file))))
+    text = await readFile(file)
+  } catch (error) {
+    return { source: EMPTY_CARD_SOURCE, cache: isAbsent(error) }
+  }
+  try {
+    return { source: createM5aCardSource(createCardIndex(parseCardKnowledgeText(text))), cache: true }
   } catch {
-    // Missing file, invalid JSON or another schema version: review without card data, stated as a limitation.
-    return EMPTY_CARD_SOURCE
+    // Invalid JSON or another schema version: review without card data, stated as a limitation.
+    return { source: EMPTY_CARD_SOURCE, cache: true }
   }
 }
 
-/** Reads CARD_KNOWLEDGE_FILE under cwd once per instance; never throws (falls back to EMPTY_CARD_SOURCE). */
+/**
+ * Reads CARD_KNOWLEDGE_FILE under cwd; never throws (falls back to EMPTY_CARD_SOURCE).
+ * A successful load, a missing file or a bad file is kept for the instance; a transient read error is not.
+ */
 export function loadCardSource(deps?: { readFile?: ReadText; cwd?: string }): Promise<CardKnowledgeSource> {
   const readFile = deps?.readFile ?? readUtf8
   const file = path.join(deps?.cwd ?? process.cwd(), CARD_KNOWLEDGE_FILE)
@@ -343,7 +372,11 @@ export function loadCardSource(deps?: { readFile?: ReadText; cwd?: string }): Pr
   }
   const cached = byPath.get(file)
   if (cached !== undefined) return cached
-  const pending = readSource(readFile, file)
+  const cache = byPath
+  const pending = readSource(readFile, file).then(({ source, cache: keep }) => {
+    if (!keep) cache.delete(file)
+    return source
+  })
   byPath.set(file, pending)
   return pending
 }

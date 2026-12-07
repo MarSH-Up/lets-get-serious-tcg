@@ -17,17 +17,37 @@ import type { ReviewDeps } from './reviewHandler.ts'
  * "Sign-in verification pending".
  */
 
+/** Token checks the status endpoint makes per instance and minute; beyond it access is reported as unknown. */
+export const STATUS_ACCESS_CHECKS_PER_MINUTE = 30
+const WINDOW_MS = 60_000
+
+/** A fixed-window counter: at most `max` takes per window of `windowMs`. */
+function createRateLimit(max: number, windowMs: number, now: () => number): () => boolean {
+  let windowStart = Number.NEGATIVE_INFINITY
+  let used = 0
+  return () => {
+    const t = now()
+    if (t - windowStart >= windowMs) {
+      windowStart = t
+      used = 0
+    }
+    if (used >= max) return false
+    used += 1
+    return true
+  }
+}
+
 export type StatusDeps = Pick<ReviewDeps, 'env' | 'validator' | 'now' | 'cards' | 'signInVerified'> & { devMock?: boolean }
 
 export function createStatusHandler(deps: StatusDeps): (request: Request) => Promise<Response> {
-  let cardDataVersion: Promise<string> | null = null
-  const loadCardDataVersion = (): Promise<string> => {
-    cardDataVersion ??= deps.cards().then(
+  const takeAccessCheck = createRateLimit(STATUS_ACCESS_CHECKS_PER_MINUTE, WINDOW_MS, deps.now)
+  // Not cached here: deps.cards() keeps a successful load for the instance and retries a transient read error,
+  // so status and review of one instance always report the same card data version.
+  const loadCardDataVersion = (): Promise<string> =>
+    deps.cards().then(
       (cards) => cards.dataVersion,
       () => 'none',
     )
-    return cardDataVersion
-  }
 
   return async (request) => {
     try {
@@ -47,7 +67,7 @@ export function createStatusHandler(deps: StatusDeps): (request: Request) => Pro
       if (pending) {
         access = 'denied'
         accessReason = 'verification_pending'
-      } else if (ready && request.headers.has('authorization')) {
+      } else if (ready && request.headers.has('authorization') && takeAccessCheck()) {
         const auth = await authenticate(request, { validator: deps.validator, allowedUsers: config.allowedUsers, now: deps.now })
         access = auth.ok ? 'allowed' : 'denied'
         accessReason = auth.ok ? null : auth.reason === 'missing_token' ? 'invalid_token' : auth.reason
