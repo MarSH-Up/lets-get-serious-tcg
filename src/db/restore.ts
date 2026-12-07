@@ -5,6 +5,7 @@ import { findDanglingPlanRefs } from './testingPlanRepo'
 import { importOfficialDataset } from '../meta/officialImport/importer'
 import { OfficialImportError, type OfficialDatasetV1 } from '../meta/officialImport/schema'
 import { LARGE_SNAPSHOT_BYTES, snapshotBytes } from '../meta/snapshotShape'
+import { mergeReview } from '../ai/reviews/reviewRepo'
 import type { RestorePayload } from '../utils/exportBundle'
 import type { ArchetypeMapping, MetaSnapshot, SeriesRow, TestingPlan } from '../types'
 
@@ -128,7 +129,9 @@ async function restoreOfficialImports(datasets: OfficialDatasetV1[]): Promise<Re
 /**
  * Merges a backup into the database per row: `{ ...local, ...backup }`, so
  * backup fields win and fields it lacks (a newer version id, say) are kept.
- * Missing rows are added and nothing is deleted; an existing meta snapshot is never changed. Links are reconciled after,
+ * Missing rows are added and nothing is deleted; an existing meta snapshot is never changed. An AI review on both
+ * sides goes through mergeReview (backup fields win, feedback merged per finding by the later `at`); a review the
+ * device lacks is added, like any other row (there are no deletion records). Links are reconciled after,
  * and series whose plan is missing are kept and reported. Official datasets
  * go to the separate lgs-meta database after the personal transaction.
  */
@@ -137,7 +140,7 @@ export async function restoreBundle(payload: RestorePayload): Promise<RestoreRes
     'rw',
     [
       db.matchLogs, db.series, db.testingPlans, db.sessions, db.decks, db.deckVersions, db.archetypes,
-      db.archetypeMappings, db.competitivePeriods, db.tournamentPeriodOverrides, db.metaSnapshots,
+      db.archetypeMappings, db.competitivePeriods, db.tournamentPeriodOverrides, db.metaSnapshots, db.aiReviews,
     ],
     async () => {
       const snapshots = await addMissingSnapshots(payload.metaSnapshots)
@@ -152,6 +155,7 @@ export async function restoreBundle(payload: RestorePayload): Promise<RestoreRes
         await mergeRows(db.archetypeMappings, payload.archetypeMappings, mergeMapping),
         await mergeRows(db.competitivePeriods, payload.competitivePeriods),
         await mergeRows(db.tournamentPeriodOverrides, payload.tournamentPeriodOverrides),
+        await mergeRows(db.aiReviews, payload.aiReviews, mergeReview),
         snapshots,
       ]
       return {

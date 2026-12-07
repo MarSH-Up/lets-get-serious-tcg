@@ -11,6 +11,7 @@ import { OfficialDatasetSchema } from '../meta/officialImport/schema'
 import officialDataset from '../meta/__fixtures__/official-dataset.v1.json'
 import { buildExportBundle } from '../utils/exportBundle'
 import { sampleSnapshot } from '../meta/__fixtures__/snapshot'
+import { sampleReview } from '../ai/reviews/__fixtures__/review'
 
 /** Export & backup: the opt-in for manually imported official datasets. */
 
@@ -29,6 +30,7 @@ const LABEL = /Include imported official datasets/
 async function clearAll() {
   await Promise.all([
     db.decks.clear(), db.matchLogs.clear(), db.sessions.clear(), db.metaSnapshots.clear(), db.archetypeMappings.clear(),
+    db.aiReviews.clear(),
     ...metaDb.tables.map((t) => t.clear()),
   ])
 }
@@ -137,3 +139,16 @@ describe('ExportCsv with no matches and no decks', () => {
   })
 })
 
+
+describe('ExportCsv AI reviews', () => {
+  it('the exported bundle carries the reviews', async () => {
+    await db.decks.put({ id: 'd1', name: 'Dragapult Dusknoir', archetype: '', createdAt: '2026-08-01T00:00:00.000Z' })
+    await db.aiReviews.put(sampleReview())
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Download full export' }))
+    await waitFor(() => expect(buildExportBundle).toHaveBeenCalledTimes(1))
+    const bundle = vi.mocked(buildExportBundle).mock.results[0].value
+    expect(bundle.aiReviews).toEqual([sampleReview()])
+    expect(bundle.summary.aiReviews).toBe(1)
+  })
+})

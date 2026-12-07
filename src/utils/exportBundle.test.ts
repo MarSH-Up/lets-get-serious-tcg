@@ -3,6 +3,8 @@ import { buildExportBundle, parseExportBundle, diffDeckCards, BUNDLE_FORMAT, BUN
 import type { BundleInput } from './exportBundle'
 import officialDataset from '../meta/__fixtures__/official-dataset.v1.json'
 import { sampleSnapshot } from '../meta/__fixtures__/snapshot'
+import { sampleReview } from '../ai/reviews/__fixtures__/review'
+import bundleV1 from './__fixtures__/bundle-v1.json'
 import { buildCsv } from './exportCsv'
 import type {
   ArchetypeMapping, CompetitivePeriod, Deck, DeckCard, DeckVersion, MatchLog, SeriesRow, Session, TestingPlan, TournamentPeriodOverride,
@@ -326,8 +328,8 @@ describe('bundle v2', () => {
     expect(row.split(',')[header.split(',').indexOf('series_end')]).toBe('')
   })
 
-  it('a bundle with version 6 is refused as newer', () => {
-    const future = JSON.stringify({ format: BUNDLE_FORMAT, version: 6, matches: [], decks: [] })
+  it('a bundle with version 7 is refused as newer', () => {
+    const future = JSON.stringify({ format: BUNDLE_FORMAT, version: 7, matches: [], decks: [] })
     expect(() => parseExportBundle(future)).toThrow(/newer version/)
   })
 
@@ -581,8 +583,6 @@ describe('bundle v5', () => {
   it('bundle v5 includes meta snapshots', () => {
     const bundle = bundleOf([game()], { metaSnapshots: [SNAPSHOT] })
 
-    expect(BUNDLE_VERSION).toBe(5)
-    expect(bundle.version).toBe(5)
     expect(bundle.metaSnapshots).toEqual([SNAPSHOT])
     expect(bundle.summary.metaSnapshots).toBe(1)
     expect(parseExportBundle(JSON.stringify(bundle)).metaSnapshots).toEqual([SNAPSHOT])
@@ -643,6 +643,69 @@ describe('bundle v5', () => {
 
     it('keeps fields the reader does not know about', () => {
       expect(parseWith([{ ...SNAPSHOT, futureField: 1 }]).metaSnapshots[0]).toHaveProperty('futureField', 1)
+    })
+  })
+})
+
+describe('bundle v6', () => {
+  beforeEach(() => { n = 0 })
+
+  const REVIEW = sampleReview()
+
+  it('bundle v6 includes aiReviews with feedback and tool calls', () => {
+    const bundle = bundleOf([game()], { aiReviews: [REVIEW] })
+
+    expect(BUNDLE_VERSION).toBe(6)
+    expect(bundle.version).toBe(6)
+    expect(bundle.aiReviews).toEqual([REVIEW])
+    expect(bundle.aiReviews[0].feedback.f1.verdict).toBe('agree')
+    expect(bundle.aiReviews[0].toolCalls[0].name).toBe('get_my_matches')
+    expect(bundle.summary.aiReviews).toBe(1)
+    expect(CODEBOOK.fields).toHaveProperty('aiReviews')
+    for (const term of ['toolCalls', 'feedback', 'inputHash', 'contentHash']) expect(CODEBOOK.fields.aiReviews).toContain(term)
+  })
+
+  it('round trip: export then parse returns identical reviews', () => {
+    const other = sampleReview({ id: 'review-2', gameId: 'g2', inputHash: 'input-hash-2', feedback: {} })
+    const restored = parseExportBundle(JSON.stringify(bundleOf([game()], { aiReviews: [REVIEW, other] })))
+    expect(restored.aiReviews).toEqual([REVIEW, other])
+  })
+
+  it('defaults reviews to none', () => {
+    expect(bundleOf([game()]).aiReviews).toEqual([])
+  })
+
+  it('bundles v1 to v5 parse with aiReviews = []', () => {
+    expect(parseExportBundle(JSON.stringify(bundleV1)).aiReviews).toEqual([])
+    for (const version of [2, 3, 4, 5]) {
+      const older = JSON.stringify({ format: BUNDLE_FORMAT, version, matches: [], decks: [], testingPlans: [] })
+      expect(parseExportBundle(older).aiReviews, `v${version}`).toEqual([])
+    }
+  })
+
+  describe('review validation', () => {
+    const parseWith = (aiReviews: unknown) =>
+      parseExportBundle(JSON.stringify({ ...bundleOf([game()]), aiReviews }))
+
+    it.each([
+      ['not an array', { id: 'x' }],
+      ['a null element', [REVIEW, null]],
+      ['a review without an id', [{ ...REVIEW, id: undefined }]],
+      ['an unknown kind', [{ ...REVIEW, kind: 'deck' }]],
+      ['a seriesId that is not a string', [{ ...REVIEW, seriesId: 1 }]],
+      ['a missing inputHash', [{ ...REVIEW, inputHash: undefined }]],
+      ['a missing contentHash', [{ ...REVIEW, contentHash: undefined }]],
+      ['an output without findings', [{ ...REVIEW, output: { summary: 'x' } }]],
+      ['an output summary that is not a string', [{ ...REVIEW, output: { ...REVIEW.output, summary: 2 } }]],
+      ['feedback that is not an object', [{ ...REVIEW, feedback: [] }]],
+      ['a createdAt that is not a string', [{ ...REVIEW, createdAt: 1 }]],
+      ['a missing updatedAt', [{ ...REVIEW, updatedAt: undefined }]],
+    ])('malformed aiReviews refuse the file: %s', (_label, value) => {
+      expect(() => parseWith(value)).toThrow('This backup has malformed AI reviews and was not restored')
+    })
+
+    it('keeps fields the reader does not know about', () => {
+      expect(parseWith([{ ...REVIEW, futureField: 1 }]).aiReviews[0]).toHaveProperty('futureField', 1)
     })
   })
 })

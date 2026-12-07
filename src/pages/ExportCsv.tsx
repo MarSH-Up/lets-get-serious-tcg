@@ -70,7 +70,7 @@ export default function ExportCsv() {
     const withOfficial = includeOfficial && officialCount > 0
     const [
       matches, seriesRows, testingPlans, sessionRows, decks, versions, archetypes,
-      archetypeMappings, competitivePeriods, tournamentPeriodOverrides, metaSnapshots, officialImports,
+      archetypeMappings, competitivePeriods, tournamentPeriodOverrides, metaSnapshots, aiReviews, officialImports,
     ] = await Promise.all([
       db.matchLogs.orderBy('createdAt').toArray(),
       db.series.toArray(),
@@ -83,11 +83,12 @@ export default function ExportCsv() {
       db.competitivePeriods.toArray(),
       db.tournamentPeriodOverrides.toArray(),
       db.metaSnapshots.orderBy('createdAt').toArray(),
+      db.aiReviews.orderBy('createdAt').toArray(),
       withOfficial ? metaDb.officialImports.orderBy('importedAt').toArray() : Promise.resolve([]),
     ])
     // Bundled periods and seed or downloaded archetypes come with the app; anything else is the user's own.
     const nothingOwn =
-      [matches, seriesRows, testingPlans, sessionRows, decks, versions, archetypeMappings, tournamentPeriodOverrides, metaSnapshots, officialImports]
+      [matches, seriesRows, testingPlans, sessionRows, decks, versions, archetypeMappings, tournamentPeriodOverrides, metaSnapshots, aiReviews, officialImports]
         .every((rows) => rows.length === 0) &&
       !competitivePeriods.some((p) => p.source === 'user') &&
       !archetypes.some((a) => a.source === 'custom')
@@ -95,7 +96,7 @@ export default function ExportCsv() {
 
     const bundle = buildExportBundle({
       matches, seriesRows, testingPlans, sessions: sessionRows, decks, versions, archetypes,
-      archetypeMappings, competitivePeriods, tournamentPeriodOverrides, metaSnapshots,
+      archetypeMappings, competitivePeriods, tournamentPeriodOverrides, metaSnapshots, aiReviews,
       officialImports: officialImports.map((entry) => entry.document),
       exportedAt: new Date().toISOString(),
       includeGameLogs: includeLogs,

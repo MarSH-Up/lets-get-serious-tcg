@@ -20,9 +20,10 @@ import { groupIntoSeries } from './series'
 import type { SeriesStatus } from './series'
 import { OfficialDatasetSchema, type OfficialDatasetV1 } from '../meta/officialImport/schema'
 import { SnapshotShape } from '../meta/snapshotShape'
+import type { AiReview } from '../ai/types'
 
 export const BUNDLE_FORMAT = 'lets-get-serious-export'
-export const BUNDLE_VERSION = 5
+export const BUNDLE_VERSION = 6
 
 export interface CardDelta {
   name: string
@@ -128,6 +129,8 @@ export const CODEBOOK = {
       'Where a testing plan came from. kind manual: made by hand. kind meta: built from a saved meta snapshot (snapshotId), with the strategy (share | matchup_risk), its params (budget, topN, minShare, minPerTarget, the allocation per archetype, and for matchup_risk deckArchetypeId, minCellMatches and unknownCells) and a copy of the snapshot\'s methodology. The targets stay the plan\'s own and may have been edited after. A meta plan whose snapshot is not on this device keeps its origin and reads "Snapshot missing".',
     metaSnapshots:
       'Saved meta snapshots: a frozen copy of the meta view (filters, data range, sources, coverage, archetype entries with the name and icons at the time, matchup cells, frozen archetype mappings and the methodology versions). Immutable once saved: a restore adds missing snapshots and never changes one that exists. Matchup cells are from a\'s side; a mirror cell (a = b, D decided and T tied matches) stores { W: D, L: D, T: 2T, n: D + T }, so n is the mirror match count. coverage.exclusions uses prefixed keys (pairing.*, aggregate.*, share.*); a missing key reads as 0.',
+    aiReviews:
+      'AI reviews of single games, as stored: one row per completed review (kind game; kind series is reserved), with the gameId and seriesId it reviewed, the model output (summary, outcomeAssessment, findings with their evidence, limitations) and the model, tier, prompt, parser and card data versions. A review is a separate record and never changes a match, series, session, deck or plan field. toolCalls records every data request the reviewer made (tool name, arguments, status, size, provenance and coverage), so a finding can be checked against the data it used. feedback holds the player\'s verdict per finding id (agree | disagree | unsure, optional note, at); a restore merges it per finding and the later entry wins. inputHash identifies what was sent (parser, prompt, model, card data and the anonymized game) and avoids paying twice for the same review; contentHash covers only the parser version and the anonymized game and marks the review stale when the game changes. A review whose game is not in the file belongs to a deleted game.',
     officialImports:
       'Optional: manually imported official datasets (format lgs-official-dataset, version 1), verbatim as imported. Present only when the export opted in. Downloaded tournament data (the provider cache) is never exported: it can be downloaded again.',
   },
@@ -149,6 +152,7 @@ export interface ExportBundle {
   competitivePeriods: CompetitivePeriod[]
   tournamentPeriodOverrides: TournamentPeriodOverride[]
   metaSnapshots: MetaSnapshot[]
+  aiReviews: AiReview[]
   /** Only when the export opted in. */
   officialImports?: unknown[]
   matches: {
@@ -184,6 +188,7 @@ export interface BundleInput {
   competitivePeriods?: CompetitivePeriod[]
   tournamentPeriodOverrides?: TournamentPeriodOverride[]
   metaSnapshots?: MetaSnapshot[]
+  aiReviews?: AiReview[]
   /** Stored official import documents; written only with includeOfficialImports. */
   officialImports?: unknown[]
   exportedAt: string
@@ -195,7 +200,7 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
   const {
     matches, seriesRows = [], testingPlans = [], sessions, decks, versions, archetypes, exportedAt, includeGameLogs = true,
     archetypeMappings = [], competitivePeriods = [], tournamentPeriodOverrides = [], metaSnapshots = [], officialImports = [],
-    includeOfficialImports = false,
+    aiReviews = [], includeOfficialImports = false,
   } = input
 
   const series = groupIntoSeries(matches, seriesRows)
@@ -235,6 +240,7 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
       decks: decks.length,
       testingPlans: testingPlans.length,
       metaSnapshots: metaSnapshots.length,
+      aiReviews: aiReviews.length,
       notFinalizedMatches: record.notFinalized,
       inconsistentMatches: record.inconsistent,
       legacyAssumedMatches: record.legacyAssumed,
@@ -256,6 +262,7 @@ export function buildExportBundle(input: BundleInput): ExportBundle {
     competitivePeriods,
     tournamentPeriodOverrides,
     metaSnapshots,
+    aiReviews,
     ...(includeOfficialImports ? { officialImports } : {}),
     matches: series.map(s => ({
       seriesId: s.seriesId,
@@ -289,6 +296,7 @@ export interface RestorePayload {
   competitivePeriods: CompetitivePeriod[]
   tournamentPeriodOverrides: TournamentPeriodOverride[]
   metaSnapshots: MetaSnapshot[]
+  aiReviews: AiReview[]
   officialImports: OfficialDatasetV1[]
 }
 
@@ -373,6 +381,19 @@ const OverrideShape = z.looseObject({
   periodId: z.string(),
 })
 
+// Validation only, like plans: the fields restore, the merge rule and the review screen rely on.
+const ReviewShape = z.looseObject({
+  id: z.string(),
+  kind: z.enum(['game', 'series']),
+  seriesId: z.string(),
+  inputHash: z.string(),
+  contentHash: z.string(),
+  output: z.looseObject({ summary: z.string(), findings: z.array(z.unknown()) }),
+  feedback: z.record(z.string(), z.unknown()),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+
 /** Validation only, like plans: an absent table is empty, a malformed one refuses the whole file. */
 function parseRows<T>(value: unknown, shape: z.ZodType, what: string): T[] {
   if (value === undefined) return []
@@ -448,6 +469,7 @@ export function parseExportBundle(text: string): RestorePayload {
     ),
     // Every field the snapshot pages read is checked: a stored snapshot is never changed, so a bad one would stay.
     metaSnapshots: parseRows<MetaSnapshot>(bundle.metaSnapshots, SnapshotShape, 'meta snapshots'),
+    aiReviews: parseRows<AiReview>(bundle.aiReviews, ReviewShape, 'AI reviews'),
     officialImports: parseOfficialImports(bundle.officialImports),
   }
 }

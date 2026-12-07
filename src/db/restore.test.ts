@@ -10,6 +10,7 @@ import { metaDb } from '../meta/db'
 import { importOfficialDataset } from '../meta/officialImport/importer'
 import { OfficialDatasetSchema } from '../meta/officialImport/schema'
 import { sampleSnapshot } from '../meta/__fixtures__/snapshot'
+import { sampleReview } from '../ai/reviews/__fixtures__/review'
 import type { ArchetypeMapping, CompetitivePeriod, MatchLog, SeriesRow, TestingPlan, TournamentPeriodOverride } from '../types'
 
 async function clearAll() {
@@ -17,6 +18,7 @@ async function clearAll() {
     db.matchLogs.clear(), db.series.clear(), db.sessions.clear(),
     db.decks.clear(), db.deckVersions.clear(), db.archetypes.clear(), db.testingPlans.clear(),
     db.archetypeMappings.clear(), db.competitivePeriods.clear(), db.tournamentPeriodOverrides.clear(), db.metaSnapshots.clear(),
+    db.aiReviews.clear(),
     ...metaDb.tables.map(t => t.clear()),
   ])
 }
@@ -43,7 +45,7 @@ function seriesRow(overrides: Partial<SeriesRow> = {}): SeriesRow {
 
 const emptyPayload: RestorePayload = {
   matches: [], series: [], testingPlans: [], sessions: [], decks: [], versions: [], archetypes: [],
-  archetypeMappings: [], competitivePeriods: [], tournamentPeriodOverrides: [], metaSnapshots: [], officialImports: [],
+  archetypeMappings: [], competitivePeriods: [], tournamentPeriodOverrides: [], metaSnapshots: [], aiReviews: [], officialImports: [],
 }
 
 const NOW = '2026-11-29T12:00:00.000Z'
@@ -594,3 +596,100 @@ describe('restoreBundle', () => {
   })
 })
 
+
+describe('restoreBundle with AI reviews (bundle v6)', () => {
+  beforeEach(clearAll)
+
+  const GAME: MatchLog = {
+    id: 'g1', seriesId: 'sample-series-1', sessionId: 'sample-session-1', sessionDate: '2026-08-18', sessionType: 'league',
+    location: 'Local League (sample)', myDeck: 'Gardevoir ex (sample)', myDeckVersion: 'v1.0.0',
+    myDeckId: 'sample-deck-1', myDeckVersionId: 'sample-version-1', bestOf: 3, gameNumber: 1,
+    opponentDeck: 'Charizard ex', opponentDeckConfidence: 'certain', result: 'win', firstOrSecond: 'first',
+    setupQuality: 4, brickLevel: 'none', primaryCause: '', gameLog: 'Turn # 1', createdAt: '2026-08-18T10:00:00.000Z',
+  }
+
+  async function restoreFile(input: Partial<Parameters<typeof buildExportBundle>[0]>) {
+    return restoreBundle(parseExportBundle(JSON.stringify(bundleOf(input))))
+  }
+
+  it('restore adds reviews missing locally', async () => {
+    const review = sampleReview()
+    const result = await restoreFile({ matches: [GAME], aiReviews: [review] })
+
+    expect(await db.aiReviews.toArray()).toEqual([review])
+    expect(result).toMatchObject({ added: 2, merged: 0 })
+  })
+
+  it('restore keeps newer local feedback over older backup feedback', async () => {
+    const local = sampleReview({
+      feedback: {
+        f1: { verdict: 'disagree', note: 'Changed my mind', at: '2026-12-01T10:00:00.000Z' },
+        f2: { verdict: 'unsure', at: '2026-12-01T11:00:00.000Z' },
+      },
+      updatedAt: '2026-12-01T11:00:00.000Z',
+    })
+    await db.aiReviews.put(local)
+    const backup = sampleReview()
+    const result = await restoreFile({ aiReviews: [backup] })
+
+    const merged = await db.aiReviews.get(local.id)
+    expect(merged?.feedback).toEqual(local.feedback)
+    expect(merged?.updatedAt).toBe('2026-12-01T11:00:00.000Z')
+    expect(merged?.output).toEqual(backup.output)
+    expect(result).toMatchObject({ added: 0, merged: 1 })
+  })
+
+  it('restore takes newer backup feedback per finding and keeps entries only one side has', async () => {
+    await db.aiReviews.put(sampleReview({
+      feedback: {
+        f1: { verdict: 'disagree', at: '2026-11-29T10:00:00.000Z' },
+        f2: { verdict: 'unsure', at: '2026-11-29T10:00:00.000Z' },
+      },
+    }))
+    await restoreFile({ aiReviews: [sampleReview()] })
+
+    expect((await db.aiReviews.get('review-1'))?.feedback).toEqual({
+      f1: sampleReview().feedback.f1,
+      f2: { verdict: 'unsure', at: '2026-11-29T10:00:00.000Z' },
+    })
+  })
+
+  it('restoring a v5 bundle leaves existing reviews untouched', async () => {
+    const review = sampleReview()
+    await db.aiReviews.put(review)
+    const v5 = { ...bundleOf({ matches: [GAME] }), version: 5 } as Record<string, unknown>
+    delete v5.aiReviews
+    const result = await restoreBundle(parseExportBundle(JSON.stringify(v5)))
+
+    expect(await db.aiReviews.toArray()).toEqual([review])
+    expect(result).toMatchObject({ added: 1, merged: 0 })
+  })
+
+  it('restoring a bundle with reviews changes no matchLogs, series or plan field beyond the documented merge', async () => {
+    const deck = { id: 'sample-deck-1', name: 'Gardevoir ex (sample)', archetype: '', createdAt: NOW }
+    const version = { id: 'sample-version-1', deckId: deck.id, versionLabel: 'v1.0.0', createdAt: NOW }
+    const session = {
+      id: 'sample-session-1', type: 'league' as const, location: 'Local League (sample)', sessionDate: '2026-08-18',
+      myDeckId: deck.id, myDeckVersionId: version.id, isActive: false, createdAt: NOW,
+    }
+    const row = seriesRow({ testingPlanId: 'sample-plan-1' })
+    await Promise.all([
+      db.matchLogs.put(GAME), db.series.put(row), db.sessions.put(session),
+      db.decks.put(deck), db.deckVersions.put(version), db.testingPlans.put(plan()),
+    ])
+    const tables = [db.matchLogs, db.series, db.sessions, db.decks, db.deckVersions, db.testingPlans]
+    const before = await Promise.all(tables.map(table => table.toArray()))
+
+    await restoreFile({ matches: [GAME], aiReviews: [sampleReview(), sampleReview({ id: 'review-2', inputHash: 'input-hash-2' })] })
+
+    expect(await Promise.all(tables.map(table => table.toArray()))).toEqual(before)
+    expect(await db.aiReviews.count()).toBe(2)
+  })
+
+  it('a malformed review refuses the whole file and writes nothing', async () => {
+    const bundle = { ...bundleOf({ matches: [GAME] }), aiReviews: [sampleReview(), { ...sampleReview({ id: 'bad' }), output: null }] }
+    expect(() => parseExportBundle(JSON.stringify(bundle))).toThrow('This backup has malformed AI reviews and was not restored')
+    expect(await db.matchLogs.count()).toBe(0)
+    expect(await db.aiReviews.count()).toBe(0)
+  })
+})
