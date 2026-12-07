@@ -56,6 +56,7 @@ export function useMetaDataset(filters: MetaFilters): MetaDataset | undefined {
       phase: filters.phase,
       now,
       order: meta.share.rows.map(r => r.archetypeId),
+      pending: meta.result.awaitingDetails.length,
     })
     return {
       meta,

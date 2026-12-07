@@ -221,6 +221,18 @@ describe('buildMatrix', () => {
     expect(none.coverage).toBeNull()
   })
 
+  it('tournaments still waiting for details count in the total and make it provisional', () => {
+    const complete = [held(playTournament(0, 3)), held(playTournament(1, 3)), held(playTournament(2, 3))]
+    const m = buildMatrix({
+      tournaments: complete, pairings: [], standings: [], aggregateMatchups: [], resolve: identity, phase: 'swiss', now: NOW, pending: 2,
+    })
+    expect(m.tournaments).toBe(5)
+    expect(m.tournamentsWithData).toBe(3)
+    expect(m.coverage).toBe(3 / 5)
+    expect(m.provisional).toBe(true)
+    expect(matrixOf(complete, {}).provisional).toBe(false)
+  })
+
   it('exclusions come from validPairingRecord', () => {
     const m = matrixOf([T1], {
       standings: PILOTS,

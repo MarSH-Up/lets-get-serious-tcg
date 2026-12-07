@@ -24,6 +24,7 @@ export interface MatchupMatrix {
   archetypeIds: string[]
   /** n > 0 only; both orientations for non-mirrors, mirrors once. */
   cells: MatchupCell[]
+  /** Matching tournaments: the counted ones plus those still waiting for details (`pending`). */
   tournaments: number
   /**
    * Granularity has individualPairings, or aggregateMatchupCounts when phase is 'all' (aggregate rows
@@ -42,7 +43,7 @@ export interface MatchupMatrix {
     aggregateDuplicate: number
     aggregatePhaseUnknown: number
   }
-  /** tournamentsWithData < tournaments, or any tournament not completed. */
+  /** tournamentsWithData < tournaments (so any tournament waiting for details), or any tournament not completed. */
   provisional: boolean
 }
 
@@ -179,8 +180,15 @@ export function buildMatrix(input: {
   phase: PhaseFilter
   now: Date
   order?: string[]
+  /**
+   * Tournaments that match the filters but wait for details, so they cannot be counted yet. They join the
+   * total, as on the Overview: coverage reads "Based on X of Y" over every matching tournament and the
+   * figures are provisional until they arrive.
+   */
+  pending?: number
 }): MatchupMatrix {
   const { tournaments, resolve, phase, now } = input
+  const total = tournaments.length + (input.pending ?? 0)
   const pairingTournaments = tournaments.filter(t => t.granularity.includes('individualPairings'))
   const aggregateTournaments = tournaments.filter(
     t => !t.granularity.includes('individualPairings') && t.granularity.includes('aggregateMatchupCounts'),
@@ -201,15 +209,14 @@ export function buildMatrix(input: {
 
   const cells = counter.list()
   const tournamentsWithData = pairingTournaments.length + (phaseKnown ? aggregateTournaments.length : 0)
-  const provisional =
-    tournamentsWithData < tournaments.length || tournaments.some(t => tournamentStatus(t, now) !== 'completed')
+  const provisional = tournamentsWithData < total || tournaments.some(t => tournamentStatus(t, now) !== 'completed')
 
   return {
     archetypeIds: orderIds(cells, input.order ?? []),
     cells,
-    tournaments: tournaments.length,
+    tournaments: total,
     tournamentsWithData,
-    coverage: tournaments.length === 0 ? null : tournamentsWithData / tournaments.length,
+    coverage: total === 0 ? null : tournamentsWithData / total,
     totalPairings: record.total,
     validPairings: record.observations.length,
     aggregateMatches: tally.matches,

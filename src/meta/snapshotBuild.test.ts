@@ -135,6 +135,21 @@ function inputOf(overrides: Partial<SnapshotInput> = {}): SnapshotInput {
 }
 
 describe('buildSnapshot', () => {
+  it('tournaments still waiting for details are in the stored totals and make the snapshot provisional', () => {
+    const complete = [T1, T2, T3]
+    const base = datasetOf(complete)
+    const waiting = [playTournament(3, 2), playTournament(4, 2)]
+    const matrix = buildMatrix({
+      tournaments: complete, pairings: base.pairings, standings: base.standings, aggregateMatchups: base.aggregateMatchups,
+      resolve: base.resolve, phase: 'all', now: NOW, pending: waiting.length,
+    })
+    const dataset: MetaDataset = { ...base, meta: { ...base.meta, result: { ...base.meta.result, awaitingDetails: waiting } }, matrix }
+    const s = buildSnapshot(inputOf({ dataset }))
+    expect(s.coverage.tournaments).toBe(5)
+    expect(s.coverage.pairingTournamentsWithData).toBe(3)
+    expect(s.coverage.provisional).toBe(true)
+  })
+
   it('buildSnapshot copies counts, names, coverage and methodology', () => {
     const s = buildSnapshot(inputOf())
     expect(s.id).toBe('snap-x')

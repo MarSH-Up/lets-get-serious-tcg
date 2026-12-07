@@ -110,8 +110,10 @@ function coverageOf(dataset: MetaDataset): SnapshotCoverage {
     ...snapshotExclusionsFromMatrix(matrix.exclusions),
     ...snapshotShareExclusions({ unclassified: share.exclusions.unclassified, multideck: share.exclusions.multideck.entries }),
   }
+  const pending = dataset.meta.result.awaitingDetails.length
   return {
-    tournaments: share.tournaments,
+    // Every matching tournament, those still waiting for details included, as the Overview counts them.
+    tournaments: share.tournaments + pending,
     tournamentsWithData: share.tournamentsWithData,
     totalEntries: share.totalEntries,
     classifiedEntries: share.classifiedEntries,
@@ -121,8 +123,8 @@ function coverageOf(dataset: MetaDataset): SnapshotCoverage {
     validPairings: matrix.validPairings,
     aggregateMatches: matrix.aggregateMatches,
     exclusions,
-    // The share's own flag; snapshotCellContext adds the pairing coverage gap for cells.
-    provisional: share.provisional,
+    // The share's own flag, or tournaments waiting for details; snapshotCellContext adds the pairing gap for cells.
+    provisional: share.provisional || pending > 0,
   }
 }
 

@@ -60,7 +60,9 @@ function SaveForm(props: { dataset: MetaDataset; onClose: () => void; onSaved: (
     return snapshotBytes(draft)
   }, [loading, nothingClassified, dataset, archetypes, periods])
   const large = bytes !== null && bytes > LARGE_BYTES
-  const missing = share.tournaments - share.tournamentsWithData
+  // Every matching tournament, those still waiting for details included, as the Overview and the matrix count them.
+  const total = dataset.matrix.tournaments
+  const missing = total - share.tournamentsWithData
 
   async function save() {
     if (disabled || inFlight.current) return
@@ -93,7 +95,7 @@ function SaveForm(props: { dataset: MetaDataset; onClose: () => void; onSaved: (
       </div>
       <div className="grid gap-1 text-sm">
         <span className="break-words text-muted-foreground">{filterSummary(dataset.meta.filters, dataset.meta.window)}</span>
-        <span>{basedOn(share.tournamentsWithData, share.tournaments)}</span>
+        <span>{basedOn(share.tournamentsWithData, total)}</span>
         <span className="tabular-nums">
           {`${plural(share.totalEntries, 'entry', 'entries')} (${share.classifiedEntries} classified) · ${plural(dataset.matrix.validPairings, 'valid pairing')}`}
         </span>
