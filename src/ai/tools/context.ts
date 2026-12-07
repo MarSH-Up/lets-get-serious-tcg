@@ -78,10 +78,25 @@ export function redactContacts(text: string): string {
  * can never glue a name to its neighbor.
  */
 export function label(ctx: ToolContext, text: string, max: number): string {
-  const visible = redactContacts(text.normalize('NFC'))
+  const source = clipForScan(text, max)
+  if (source.trim() === '' && text.trim() !== '') return REMOVED
+  const visible = redactContacts(source.normalize('NFC'))
   // Same redaction with the marks deleted first: any difference means a contact was hidden behind a mark.
-  if (normalizeInvisible(visible) !== redactContacts(normalizeInvisible(text))) return REMOVED
+  if (normalizeInvisible(visible) !== redactContacts(normalizeInvisible(source))) return REMOVED
   return clip(ctx.scrub(visible), max)
+}
+
+/** How much of a label the contact scan reads, in multiples of `max`: the label is cut to `max` anyway. */
+const SCAN_FACTOR = 4
+
+/**
+ * The first `max * SCAN_FACTOR` characters, so the contact scan never runs on a huge text (its regex is slow on
+ * long runs). A token that crosses the cut is dropped whole: it could be an address the scan would no longer see.
+ */
+function clipForScan(text: string, max: number): string {
+  const limit = max * SCAN_FACTOR
+  if (text.length <= limit) return text
+  return text.slice(0, limit).replace(/\S*$/u, '')
 }
 
 /** Wilson 95% on `wins` of `n` (the one implementation in utils/wilson); null when n = 0, never 0 or 0.5. */

@@ -821,6 +821,21 @@ describe('personal data tools', () => {
       expect(out('Gardevoir ex, v2 list (testing)')).toBe('Gardevoir ex, v2 list (testing)')
     })
 
+    it('a 100,000 character label is cut before the contact scan: fast, and the result is clipped', () => {
+      const huge = 'a.'.repeat(50_000)
+      const started = performance.now()
+      const result = label(c, huge, 40)
+      expect(performance.now() - started).toBeLessThan(100)
+      expect(result.length).toBeLessThanOrEqual(40)
+    })
+
+    it('an address that crosses the cut is dropped whole, never shown in part', () => {
+      const text = `ask ${'w'.repeat(10)} locpart@${'d'.repeat(300)}.com`
+      const result = label(c, text, 40)
+      expect(result).not.toContain('locpart')
+      expect(result).not.toContain('@')
+    })
+
     it('documented limit: bare domains and spelled-out addresses are not detected', () => {
       expect(out('x.com/path')).toBe('x.com/path')
       expect(out('name at example dot com')).toBe('name at example dot com')
