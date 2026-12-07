@@ -449,8 +449,8 @@ export default function Settings() {
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {t(
-                    'Permanently deletes all sessions, matches, decks, and versions stored in this browser.',
-                    'Elimina permanentemente todas las sesiones, partidas, mazos y versiones guardadas en este navegador.',
+                    'Permanently deletes all sessions, matches, decks, versions and saved meta snapshots stored in this browser.',
+                    'Elimina permanentemente todas las sesiones, partidas, mazos, versiones y snapshots del meta guardados en este navegador.',
                   )}
                 </p>
               </div>
@@ -487,6 +487,7 @@ export default function Settings() {
                 <li>{t('All sessions', 'Todas las sesiones')}</li>
                 <li>{t('All logged matches', 'Todas las partidas registradas')}</li>
                 <li>{t('All decks and versions', 'Todos los mazos y versiones')}</li>
+                <li>{t('All saved meta snapshots', 'Todos los snapshots del meta guardados')}</li>
                 <li>{t('Your PokeWallet API key', 'Tu clave de API de PokeWallet')}</li>
               </ul>
               <Separator />
@@ -496,7 +497,7 @@ export default function Settings() {
                   'No hay forma de deshacer esta acción.',
                 )}{' '}
                 <span className="font-semibold text-destructive">
-                  {t('Export your CSV before continuing.', 'Exporta tu CSV antes de continuar.')}
+                  {t('Download the full export (JSON) before continuing.', 'Descarga la exportación completa (JSON) antes de continuar.')}
                 </span>
               </p>
             </div>

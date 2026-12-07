@@ -93,6 +93,10 @@ Developer: Mario
 - App version is now v1.7.0 (not deployed)
 - Clicking a player's name in a tournament's standings opens that player's decklist
 - Second on-screen check of the Meta section on desktop and phone size: tournament list, decklists, copy list, official import and its delete, filters and empty states all behave as expected; two small visual touch-ups (dates stay on one line, shorter Filters tile text)
+
+Date: 2026-11-30
+Developer: Mario
+
 - Connected testing (M4) is wired into the app. The Meta page now has four new tiles: Matchups (how each archetype does against each other one, from tournament pairings), Trends (share and win rate week by week), You vs the field (your own results with a deck against the same matchups in the field) and Snapshots
 - The Meta page can save a snapshot of what it shows ("Save snapshot" next to All archetypes) and opens it right away; a saved snapshot never changes afterwards, even after clearing downloaded data
 - Matchups, Trends and the archetype page now describe mirror matches with the same words and numbers, and share one "Include mirrors" switch
@@ -101,8 +105,15 @@ Developer: Mario
 - Backups now include saved snapshots, deck archetypes and where a plan came from. Restoring an older backup still works, never changes a saved snapshot, and keeps a plan made from a snapshot even when that snapshot is gone
 - Documented how the matchup numbers, snapshots, benchmark and plans from the meta are computed, and listed the cloud sync checks for snapshots that still need Mario's test database
 - App version is now v1.8.0 (not deployed)
+
+Date: 2026-12-07
+Developer: Mario
+
 - Card knowledge (M5a) is wired into the app. Settings has a new "Card data" section: tap "Check card data" to see which card data the app has (version, source and licence, how many cards and sets, and which cards are incomplete). It only loads when tapped
 - The real card data file has not been built yet because it needs internet access from Mario's machine, so for now the section says card data is not available on this build yet. Nothing else in the app depends on it
 - Wrote CARD_KNOWLEDGE.md: where the card data comes from, its licence, how to build and refresh it, what is known to be missing, and a list of things Mario still has to confirm after the first real build
 - Card knowledge is ready for the AI review (M6) to use as soon as the file exists
 - App version is now v1.9.0 (not deployed)
+- Backups are checked more carefully: a backup with a damaged saved snapshot is refused as a whole, and a damaged snapshot already on the device shows as "This snapshot cannot be read" with a Delete button instead of breaking the Snapshots page
+- Clear all data in Settings now says it also deletes saved meta snapshots, and points to the full export (JSON) as the backup to make first
+- The full export now works for someone who only has saved snapshots, plans or archetype choices; restoring says that saved snapshots are never changed, and warns about any restored snapshot larger than 1 MB

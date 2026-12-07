@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import 'fake-indexeddb/auto'
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import Settings from './Settings'
 import { db } from '../db/database'
@@ -43,6 +43,17 @@ describe('Clear all data', () => {
 
     await waitFor(async () => expect(await db.matchLogs.count()).toBe(0))
     expect(await db.series.count()).toBe(0)
+  })
+
+  it('says it deletes saved meta snapshots and points to the full export before continuing', async () => {
+    render(<MemoryRouter><Settings /></MemoryRouter>)
+    expect(screen.getByText(/sessions, matches, decks, versions and saved meta snapshots/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all data' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('All saved meta snapshots')).toBeTruthy()
+    expect(within(dialog).getByText('Download the full export (JSON) before continuing.')).toBeTruthy()
+    expect(within(dialog).queryByText(/CSV/)).toBeNull()
   })
 
   it('removes saved meta snapshots too', async () => {
