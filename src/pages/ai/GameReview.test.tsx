@@ -22,7 +22,7 @@ import { saveReview, type NewReview } from '@/ai/reviews/reviewRepo'
 import { createToolContext } from '@/ai/tools/context'
 import { db } from '@/db/database'
 import type { MatchLog } from '@/types'
-import { GameReview, gameReviewHref } from './GameReview'
+import { GameReview, gameReviewHref, PAID_NOTE } from './GameReview'
 
 const cloud = vi.hoisted(() => ({ signedIn: true }))
 vi.mock('@/hooks/useCloudSync', () => ({
@@ -306,12 +306,45 @@ describe('GameReview states', () => {
     expect(await reviewButton()).toBeTruthy()
   })
 
-  it('ready state shows what will be sent with inferred and removed counts', async () => {
+  it('ready state shows what will be sent with inferred, unread and removed counts', async () => {
     giveConsent(NOW.toISOString())
     renderScreen()
     const { stats } = await currentInput()
-    expect(await screen.findByText(`${stats.lines} log lines, ${stats.inferred} read as inferred, ${stats.removed} unreadable removed`)).toBeTruthy()
+    expect(
+      await screen.findByText(
+        `${stats.lines} log lines, ${stats.inferred} read as inferred, ${stats.unknown} unread (sent as placeholders), ${stats.removed} removed to protect names`,
+      ),
+    ).toBeTruthy()
     expect(screen.getByText(/starts a paid review/i, { selector: 'span' })).toBeTruthy()
+  })
+
+  it('the panel counts unread lines and lines removed to protect a name apart', async () => {
+    await db.matchLogs.put(game({ gameLog: `${CLEAN_GAME}\n%% no known shape here` }))
+    giveConsent(NOW.toISOString())
+    renderScreen()
+    const { stats } = await currentInput()
+    expect(stats.unknown).toBe(1)
+    expect(stats.removed).toBeGreaterThan(1)
+    expect(await screen.findByText(new RegExp(`, 1 unread \\(sent as placeholders\\), ${stats.removed} removed to protect names$`))).toBeTruthy()
+    expect(screen.queryByText(/unreadable removed/)).toBeNull()
+  })
+
+  it('a preview that fails on this device carries no charge sentence', async () => {
+    giveConsent(NOW.toISOString())
+    const h = harness()
+    const broken: Harness = {
+      ...h,
+      runDeps: status => ({
+        ...h.runDeps(status),
+        loadGame: async () => {
+          throw new Error('local failure')
+        },
+      }),
+    }
+    renderScreen({ h: broken })
+    expect(await screen.findByText(describeRunFailure('unavailable'))).toBeTruthy()
+    expect(screen.queryByText(/charged/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /review this game/i })).toBeNull()
   })
 
   it('Deep is offered only when the server has a deep model', async () => {
@@ -376,7 +409,8 @@ describe('GameReview running', () => {
     const h = harness([new AiClientError('spend_limit', false)])
     renderScreen({ h })
     fireEvent.click(await reviewButton())
-    expect(await screen.findByText(/The AI budget for this month is used up/)).toBeTruthy()
+    expect(await screen.findByText(/The AI spending limit is reached, or the provider account has no credit left\./)).toBeTruthy()
+    expect(screen.queryByText(/this month/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(h.post).toHaveBeenCalledTimes(1)
@@ -498,6 +532,50 @@ describe('GameReview failures and notices', () => {
     fireEvent.click(await reviewButton())
     expect(await screen.findByText('The review did not start')).toBeTruthy()
     expect(screen.getByRole('alert').textContent).not.toMatch(/charged/)
+  })
+
+  it('a run that fails on this device before anything is sent did not start and carries no charge sentence', async () => {
+    giveConsent(NOW.toISOString())
+    const h = harness([{ status: 'completed', review: makeOutput(), meta: META }])
+    let armed = false
+    const local: Harness = {
+      ...h,
+      runDeps: status => ({
+        ...h.runDeps(status),
+        build: args => {
+          if (armed) throw new Error('local failure')
+          return localRunDeps.build(args)
+        },
+      }),
+    }
+    renderScreen({ h: local })
+    const button = await reviewButton()
+    armed = true
+    fireEvent.click(button)
+    expect(await screen.findByText('The review did not start')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe(describeRunFailure('not_ready'))
+    expect(screen.getByRole('alert').textContent).not.toMatch(/charged/)
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(h.post).not.toHaveBeenCalled()
+  })
+
+  it('a retryable failure offers no Try again once the status is no longer ready', async () => {
+    giveConsent(NOW.toISOString())
+    const h = harness([new AiClientError('busy', true)])
+    const view = renderScreen({ h })
+    fireEvent.click(await reviewButton())
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy()
+    cloud.signedIn = false
+    view.rerender(
+      <MemoryRouter initialEntries={[gameReviewHref('game-1')]}>
+        <Routes>
+          <Route path="/history/:id/review" element={<GameReview runDeps={h.runDeps} statusDeps={{ fetch: statusFetch(READY) }} />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Sign in to use AI review')).toBeTruthy()
+    expect(screen.getByText('The review did not start')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 
   it('a failure after a paid turn is titled as not finished', async () => {
@@ -701,6 +779,8 @@ describe('copy that must stay equal to the runner', () => {
   })
 
   it('the paid note and the consent say the server may send a failed step again once', () => {
+    expect(PAID_NOTE).toContain('the server may send a failed step again once')
+    expect(PAID_NOTE).not.toContain('is never repeated automatically')
     expect(CONSENT_POINTS.join(' ')).toContain('the server may send that one step again once')
     expect(CONSENT_POINTS.join(' ')).not.toContain('is never repeated automatically')
   })

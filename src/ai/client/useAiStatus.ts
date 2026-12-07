@@ -35,7 +35,12 @@ export function deriveAvailability(status: AiStatus | null, signedIn: boolean): 
   if (!status.configured) return { state: 'not_configured' }
   if (status.devMock && import.meta.env.DEV) return { state: 'ready', status }
   if (!signedIn) return { state: 'sign_in_required' }
-  if (status.access === 'denied') return { state: 'denied', reason: status.accessReason ?? 'denied' }
+  if (status.access === 'denied') {
+    // Only the allowlist (or an unknown reason) is a real "no": a token check that is down or a stale token is not.
+    if (status.accessReason === 'auth_unavailable') return { state: 'access_unchecked' }
+    if (status.accessReason === 'expired' || status.accessReason === 'invalid_token') return { state: 'sign_in_required' }
+    return { state: 'denied', reason: status.accessReason ?? 'denied' }
+  }
   // The server answers `unknown` for a signed-in user when its per-minute limit for token checks is reached.
   if (status.access === 'unknown') return { state: 'access_unchecked' }
   return { state: 'ready', status }

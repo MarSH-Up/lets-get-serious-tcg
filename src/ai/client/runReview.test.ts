@@ -723,6 +723,26 @@ describe('runGameReview', () => {
     expect(await db.aiReviews.count()).toBe(1)
   })
 
+  it('a local error before anything is sent is not_ready, with no charge sentence and no request', async () => {
+    const throwing = harness([COMPLETED])
+    throwing.build.mockImplementation(() => {
+      throw new Error('boom player-01')
+    })
+    const built = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, throwing.deps))
+    expect(built.reason).toBe('not_ready')
+    expect(built.earlierTurnsPaid).toBe(false)
+    expect(describeRunFailure(built.reason)).not.toMatch(/charged/)
+    expect(throwing.post).not.toHaveBeenCalled()
+
+    const tokenThrows = harness([COMPLETED], {
+      getToken: async () => {
+        throw new Error('boom')
+      },
+    })
+    expect((await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, tokenThrows.deps))).reason).toBe('not_ready')
+    expect(tokenThrows.post).not.toHaveBeenCalled()
+  })
+
   it('an unexpected error from a dependency becomes a safe unavailable failure', async () => {
     const h = harness([new Error('boom tok-1 secret text')])
     const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))

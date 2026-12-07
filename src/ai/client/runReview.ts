@@ -172,6 +172,15 @@ function toRunError(error: unknown, signal: AbortSignal): ReviewRunError {
   return new ReviewRunError('unavailable')
 }
 
+/**
+ * Like `toRunError`, for a failure raised before any request was sent: an unexpected local error becomes `not_ready`
+ * (nothing was sent, so nothing can have been charged), never `unavailable`.
+ */
+function toLocalRunError(error: unknown, signal: AbortSignal): ReviewRunError {
+  const mapped = toRunError(error, signal)
+  return error instanceof ReviewRunError || error instanceof AiClientError || mapped.reason !== 'unavailable' ? mapped : new ReviewRunError('not_ready')
+}
+
 function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) fail('cancelled')
 }
@@ -318,6 +327,8 @@ const inFlight = new Map<string, Promise<RunOutcome>>()
 /** Shared between the run and its caller: once the paid answer is in hand, Cancel no longer abandons the wait. */
 interface RunGuard {
   committed: boolean
+  /** True once the first request was handed to `deps.post`: from then on a step may have been charged. */
+  sent: boolean
   /** Validated server responses so far: each one is a paid model turn. */
   responses: number
 }
@@ -467,6 +478,7 @@ async function executeLocked(
 
   const post = async (request: ReviewRequest, withToken: string): Promise<ReviewResponse> => {
     let response: ReviewResponse
+    guard.sent = true
     try {
       response = await deps.post(request, withToken, signal)
     } catch (error) {
@@ -642,9 +654,9 @@ export async function runGameReview(
     if (running !== undefined) return await raceAbort(running, signal)
 
     // No await between the lookup above and the registration below: two taps cannot both start a run.
-    const guard: RunGuard = { committed: false, responses: 0 }
+    const guard: RunGuard = { committed: false, sent: false, responses: 0 }
     const run = withReviewLock(prepared.inputKey, signal, guard, () => executeLocked(full, prepared, deps, guard)).catch((error: unknown) => {
-      const mapped = toRunError(error, signal)
+      const mapped = guard.sent ? toRunError(error, signal) : toLocalRunError(error, signal)
       if (guard.responses === 0 || mapped.earlierTurnsPaid) throw mapped
       throw new ReviewRunError(mapped.reason, mapped.retryable, mapped.unsaved, true)
     })
@@ -661,6 +673,7 @@ export async function runGameReview(
       signal.removeEventListener('abort', release)
     }
   } catch (error) {
-    throw toRunError(error, signal)
+    // Errors of the run itself arrive here already mapped; anything else was raised by the local preparation.
+    throw toLocalRunError(error, signal)
   }
 }

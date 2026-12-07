@@ -57,9 +57,9 @@ export function failedBeforeAnyStep(reason: RunFailure, earlierTurnsPaid: boolea
 const EARLIER_CHARGED = 'Earlier steps of this review were already charged.'
 const STEP_MAY_BE_CHARGED = 'This step may already have been charged.'
 
-/** The overrides keep the runner's reasons but state what the screen must (15 minute lifetime, monthly budget). */
+/** The overrides keep the runner's reasons but state what the screen must (15 minute lifetime, spending limit or no credit). */
 const TEXT_OVERRIDE: Partial<Record<RunFailure, string>> = {
-  spend_limit: 'The AI budget for this month is used up.',
+  spend_limit: 'The AI spending limit is reached, or the provider account has no credit left.',
   state_expired: 'The review took too long and expired: a review stays open for 15 minutes. Start it again.',
   state_invalid:
     'The review lost its place on the server: a review stays open for 15 minutes, and a change in the server settings also ends it. Start it again.',

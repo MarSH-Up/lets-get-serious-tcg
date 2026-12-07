@@ -6,7 +6,7 @@ import type { LogEvent } from '../../../shared/ai/gameInput.ts'
 import type { AiStatus } from '../../../shared/ai/protocol.ts'
 import { defaultRunDeps, LOCAL_PREVIEW_STATUS } from '@/ai/client/defaultDeps'
 import { giveConsent, hasCurrentConsent } from '@/ai/client/consent'
-import { previewReview, ReviewRunError, runGameReview, saveUnsavedReview, type ReviewPreview, type RunDeps, type RunFailure, type RunProgress, type UnsavedReview } from '@/ai/client/runReview'
+import { describeRunFailure, previewReview, ReviewRunError, runGameReview, saveUnsavedReview, type ReviewPreview, type RunDeps, type RunFailure, type RunProgress, type UnsavedReview } from '@/ai/client/runReview'
 import { useAiStatus } from '@/ai/client/useAiStatus'
 import { deleteReview, feedbackFor, isStale, restoreReview, setFindingFeedback } from '@/ai/reviews/reviewRepo'
 import { useGameReviews } from '@/ai/reviews/useReviews'
@@ -31,7 +31,9 @@ export function gameReviewHref(gameId: string): string {
 const NO_EVENTS: Map<string, LogEvent> = new Map()
 const SEVERITY_ORDER = { major: 0, moderate: 1, minor: 2 } as const
 const RESULT_TEXT: Record<MatchLog['result'], string> = { win: 'Win', loss: 'Loss', tie: 'Tie' }
-const PAID_NOTE = 'This starts a paid review. It costs money on the provider account. The app never repeats it on its own, but the server may send a failed step again once. A review that is cancelled or fails can still be charged for the steps already made.'
+// The paid note is pinned by the copy test next to the consent text.
+// eslint-disable-next-line react-refresh/only-export-components
+export const PAID_NOTE = 'This starts a paid review. It costs money on the provider account. The app never repeats it on its own, but the server may send a failed step again once. A review that is cancelled or fails can still be charged for the steps already made.'
 const LINK_CLASS = 'inline-flex min-h-10 items-center text-sm font-medium underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
 
 function plural(count: number, one: string, many: string): string {
@@ -412,7 +414,8 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
 
   const controls: JSX.Element[] = []
   const running = run.phase === 'running'
-  const retryOffered = failure !== null && failure.unsaved === null && (failure.retryable || RETRY_REASONS.has(failure.reason))
+  // Try again needs a ready status: without one, startRun would do nothing.
+  const retryOffered = deps !== null && failure !== null && failure.unsaved === null && (failure.retryable || RETRY_REASONS.has(failure.reason))
 
   if (savedAfterCancel) {
     controls.push(
@@ -541,7 +544,8 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
       } else if (!tierPreview.ok) {
         controls.push(
           <BentoTile key="blocked" size="2x1" title="What will be sent">
-            <p className="text-sm">{failureText(tierPreview.reason)}</p>
+            {/* A preview sends nothing, so no charge sentence can apply. */}
+            <p className="text-sm">{describeRunFailure(tierPreview.reason)}</p>
             {SETTINGS_REASONS.has(tierPreview.reason) && (
               <Link to="/settings" className={LINK_CLASS}>
                 Open Settings
@@ -555,7 +559,7 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
         controls.push(
           <BentoTile key="panel" size="2x2" title="What will be sent">
             <p className="text-sm">
-              {`${plural(stats.lines, 'log line', 'log lines')}, ${stats.inferred} read as inferred, ${stats.removed} unreadable removed`}
+              {`${plural(stats.lines, 'log line', 'log lines')}, ${stats.inferred} read as inferred, ${stats.unknown} unread (sent as placeholders), ${stats.removed} removed to protect names`}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
               The anonymized log, your deck list and the game's own facts go to the reviewer. The reviewer may also ask for your match records, testing plans, deck versions and meta data.

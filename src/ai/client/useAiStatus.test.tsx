@@ -61,6 +61,18 @@ describe('deriveAvailability', () => {
       reason: 'not_allowlisted',
     })
   })
+  it('access denied because the token check is down is access_unchecked, not an allowlist answer', () => {
+    expect(deriveAvailability({ ...READY, access: 'denied', accessReason: 'auth_unavailable' }, true)).toEqual({ state: 'access_unchecked' })
+  })
+  it('access denied because the token expired asks to sign in again', () => {
+    expect(deriveAvailability({ ...READY, access: 'denied', accessReason: 'expired' }, true)).toEqual({ state: 'sign_in_required' })
+  })
+  it('access denied because the token is invalid asks to sign in again', () => {
+    expect(deriveAvailability({ ...READY, access: 'denied', accessReason: 'invalid_token' }, true)).toEqual({ state: 'sign_in_required' })
+  })
+  it('access denied without a reason stays denied', () => {
+    expect(deriveAvailability({ ...READY, access: 'denied', accessReason: null }, true)).toEqual({ state: 'denied', reason: 'denied' })
+  })
   it('allowed and signed in is ready with the status', () => {
     expect(deriveAvailability(READY, true)).toEqual({ state: 'ready', status: READY })
   })
