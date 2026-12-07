@@ -276,7 +276,7 @@ function SnapshotView({ snapshot }: { snapshot: MetaSnapshot }): JSX.Element {
   const plans = useLiveQuery(() => plansUsingSnapshot(snapshot.id), [snapshot.id])
   const header = (
     <header className="grid min-w-0 gap-0.5">
-      <Link to={META_PATHS.snapshots} className="flex min-h-10 items-center text-sm text-muted-foreground underline-offset-4 hover:underline">
+      <Link to={META_PATHS.snapshots} className="flex min-h-10 items-center text-sm text-muted-foreground underline underline-offset-4">
         All snapshots
       </Link>
       <h1 className="text-2xl font-semibold tracking-tight break-words">{snapshot.name}</h1>

@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { formatShare, rateText } from '@/components/meta/format'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { META_PATHS } from '@/meta/paths'
-import { useMetaSnapshot, useMetaSnapshots } from '@/meta/snapshotQueries'
+import { useMetaSnapshots } from '@/meta/snapshotQueries'
 import { isReadableSnapshot } from '@/meta/snapshotShape'
 import { snapshotCellContext } from '@/meta/matrix'
 import { STRATEGY_DEFAULTS, metaTargets, originParams, type Candidate, type CandidateStatus, type MetaPlanStrategy } from '@/stats/metaPlan'
@@ -308,12 +308,12 @@ const BACK_ICON = <svg aria-hidden width="15" height="15" viewBox="0 0 24 24" fi
 
 /**
  * Back to where the builder was opened from (a snapshot, the Testing Lab); picking another snapshot replaces
- * the entry, so one step back is always the previous page. Opened directly (no history), it leads to the Testing Lab.
+ * the entry, so one step back is always the previous page. Opened directly (no history), it leads to the
+ * Testing Lab. `direct` is decided once on mount by the caller: each replace gives the location a new key.
  */
-function BackButton() {
+function BackButton({ direct }: { direct: boolean }) {
   const navigate = useNavigate()
-  const location = useLocation()
-  if (location.key === 'default') {
+  if (direct) {
     return (
       <Link to="/testing" aria-label="Back to Testing Lab" className={BACK_CLASS}>
         {BACK_ICON}
@@ -327,11 +327,11 @@ function BackButton() {
   )
 }
 
-function Screen({ children }: { children: React.ReactNode }) {
+function Screen({ direct, children }: { direct: boolean; children: React.ReactNode }) {
   return (
     <div className="flex min-h-svh flex-col bg-background">
       <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-border bg-background px-4 pt-2.5 pb-3">
-        <BackButton />
+        <BackButton direct={direct} />
         <h1 className="flex-1 text-lg font-semibold tracking-tight">Plan from meta</h1>
       </header>
       {children}
@@ -344,11 +344,14 @@ export function MetaPlanBuilder() {
   const [params, setParams] = useSearchParams()
   const stored = useMetaSnapshots()
   const requested = params.get('snapshot') ?? undefined
-  const storedRequest = useMetaSnapshot(requested)
   const location = useLocation()
+  // Decided once, before the stale-link replace and any snapshot pick: both replace the entry with a new key.
+  const [direct] = useState(() => location.key === 'default')
   // Damaged rows are never offered nor opened: a requested one reads as not found.
   const snapshots = useMemo(() => stored?.filter(isReadableSnapshot), [stored])
-  const requestedSnapshot = storedRequest && !isReadableSnapshot(storedRequest) ? null : storedRequest
+  // Read from the same list, never from a second query: a query keyed by the id would still hold the previous
+  // answer (null for "no id") right after a pick, and the stale-link replace would bounce back to the newest.
+  const requestedSnapshot = snapshots === undefined ? undefined : requested === undefined ? null : (snapshots.find(s => s.id === requested) ?? null)
   const newest = snapshots?.[0]
   const staleLink = requested !== undefined && requestedSnapshot === null && newest !== undefined
 
@@ -364,7 +367,7 @@ export function MetaPlanBuilder() {
   if (snapshots.length === 0) {
     const damaged = (stored?.length ?? 0) > 0
     return (
-      <Screen>
+      <Screen direct={direct}>
         <main className="flex flex-1 flex-col gap-3 px-4 py-4">
           <BentoGrid>
             <BentoTile size="2x2" icon={<BarChart3 />} title={damaged ? 'No readable snapshot' : 'No snapshots yet'}>
@@ -386,7 +389,7 @@ export function MetaPlanBuilder() {
 
   const snapshot = requestedSnapshot ?? snapshots[0]
   return (
-    <Screen>
+    <Screen direct={direct}>
       <Builder
         key={snapshot.id}
         snapshots={snapshots}

@@ -335,6 +335,28 @@ describe('Meta plan builder (mobile)', () => {
     expect(screen.getByRole('link', { name: 'Back to Testing Lab' }).getAttribute('href')).toBe('/testing')
   })
 
+  it('opened directly, the back arrow stays the Testing Lab link after another snapshot is picked', async () => {
+    await db.metaSnapshots.bulkAdd([
+      sampleSnapshot({ id: 'snap-old', name: 'Older meta', createdAt: '2026-11-01T12:00:00.000Z' }),
+      sampleSnapshot({ id: 'snap-new', name: 'Newer meta', createdAt: '2026-11-20T12:00:00.000Z' }),
+    ])
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+    fireEvent.change(screen.getByLabelText('Snapshot'), { target: { value: 'snap-old' } })
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/testing/from-meta?snapshot=snap-old'))
+    expect(screen.getByRole('link', { name: 'Back to Testing Lab' }).getAttribute('href')).toBe('/testing')
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+  })
+
+  it('opened directly on a missing snapshot link, the back arrow stays the Testing Lab link', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta?snapshot=gone')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/testing/from-meta?snapshot=snap-1'))
+    expect(screen.getByRole('link', { name: 'Back to Testing Lab' }).getAttribute('href')).toBe('/testing')
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+  })
+
   it('a provisional snapshot carries a warning, and the query parameter picks the snapshot', async () => {
     const base = sampleSnapshot()
     await db.metaSnapshots.bulkAdd([
