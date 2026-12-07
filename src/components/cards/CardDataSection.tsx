@@ -126,7 +126,7 @@ export function CardDataSection({ load = loadCardKnowledge }: { load?: () => Pro
           </div>
           {state.status === 'error' && (
             <p role="alert" className="text-xs text-muted-foreground">
-              Card data is not available on this build yet, or the connection failed. Card lookups will report every card as unknown.
+              Card data is missing or unreadable on this build, or the connection failed. Card lookups will report every card as unknown.
             </p>
           )}
           {state.status !== 'loaded' && (

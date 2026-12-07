@@ -80,7 +80,7 @@ describe('Card data section', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Check card data' }))
 
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('Card data is not available on this build yet')
+    expect(alert.textContent).toContain('Card data is missing or unreadable on this build')
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
     const cardDataCalls = fetchSpy.mock.calls.filter(([input]) => String(input).includes('/cards/card-knowledge.v1.json'))
     expect(cardDataCalls).toHaveLength(1)

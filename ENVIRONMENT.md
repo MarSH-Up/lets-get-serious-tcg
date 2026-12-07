@@ -28,8 +28,8 @@ No new variable is needed for Meta Intelligence (M3, v1.7.0). Limitless Play sta
 
 No new variable is needed for card knowledge (M5a, v1.9.0). TCGdex is keyless, and `.env.example` is unchanged:
 
-- The card knowledge builder (`yarn cards:build`, `yarn cards:probe`) runs only on a maintainer machine. It is never part of `yarn build`, `yarn test` or a Vercel deployment, and it sends only `Accept` and a generic `User-Agent`.
-- The artifact `public/cards/card-knowledge.v1.json` is committed and served as a static file. M6 reads the same file from disk in its function, so M6 must include `public/cards/**` in its function files (`vercel.json` `functions["api/**"].includeFiles`, owned by M6).
+- The card knowledge builder (`yarn cards:build`, `yarn cards:probe`) runs only on a maintainer machine, with Node 22.18 or later (the scripts run with `node file.ts`). It is never part of `yarn build`, `yarn test` or a Vercel deployment, and it sends only `Accept` and a generic `User-Agent`.
+- The artifact `public/cards/card-knowledge.v1.json` is committed and served as a static file. M6 reads the same file from disk in its function, and `vercel.json` already has `"api/**/*.ts": { "includeFiles": "public/cards/**", "maxDuration": 300 }` (added by the AI milestone), so the artifact is configured to ship with the functions. Still to confirm on a Preview deployment: that the function finds the artifact once it exists (not verified, and the folder is absent until the first real build).
 - Until the first real build is committed the file is absent, and a missing file on Vercel answers 200 with HTML (the SPA rewrite), which the client loader reports as a format error. See `CARD_KNOWLEDGE.md`.
 
 ## Public vs. server-only rules

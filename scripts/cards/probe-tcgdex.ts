@@ -219,6 +219,11 @@ async function main(): Promise<void> {
   console.log(`\nrequests=${requestCount} medianLatencyMs=${Math.round(median(latencies))} throttled=${throttled}`)
 }
 
-await main()
+try {
+  await main()
+} catch {
+  console.log('Probe stopped: a network request failed. Check your connection and run the probe again.')
+  process.exitCode = 1
+}
 
 export {}

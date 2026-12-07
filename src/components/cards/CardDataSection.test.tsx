@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { smallArtifact } from '@/cards/__fixtures__/artifact'
 import { createCardIndex } from '@/cards/lookup'
+import { CardKnowledgeFormatError } from '@/cards/schema'
 import type { CardIndex } from '@/cards/types'
 import { CardDataSection } from './CardDataSection'
 
@@ -67,11 +68,11 @@ describe('CardDataSection', () => {
       .mockResolvedValueOnce(createCardIndex(smallArtifact))
     render(<CardDataSection load={load} />)
     fireEvent.click(screen.getByRole('button', { name: 'Check card data' }))
-    await screen.findByText('Card data is not available on this build yet, or the connection failed. Card lookups will report every card as unknown.')
+    await screen.findByText('Card data is missing or unreadable on this build, or the connection failed. Card lookups will report every card as unknown.')
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await screen.findByText(/cards from/)
     expect(load).toHaveBeenCalledTimes(2)
-    expect(screen.queryByText(/not available on this build yet/)).toBeNull()
+    expect(screen.queryByText(/missing or unreadable on this build/)).toBeNull()
   })
 
   it('renders at mobile width with full-width buttons', async () => {
@@ -97,11 +98,18 @@ describe('CardDataSection', () => {
     await screen.findByText(/cards from/)
   })
 
+  it('says the card data is missing or unreadable when the artifact is invalid', async () => {
+    render(<CardDataSection load={vi.fn(async () => { throw new CardKnowledgeFormatError('bad') })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Check card data' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Card data is missing or unreadable on this build')
+  })
+
   it('announces the error with role alert', async () => {
     render(<CardDataSection load={vi.fn(async () => { throw new Error('x') })} />)
     fireEvent.click(screen.getByRole('button', { name: 'Check card data' }))
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('Card data is not available on this build yet')
+    expect(alert.textContent).toContain('Card data is missing or unreadable on this build')
   })
 
   it('puts the loaded summary inside a polite live region', async () => {
