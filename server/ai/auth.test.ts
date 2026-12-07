@@ -82,8 +82,8 @@ describe('authenticate', () => {
     })
   })
 
-  it('validator 500, timeout and thrown fetch → unauthorized auth_unavailable (fail closed)', async () => {
-    const unavailable = { ok: false, code: 'unauthorized', reason: 'auth_unavailable' }
+  it('validator 500, timeout and thrown fetch → auth_unavailable (fail closed)', async () => {
+    const unavailable = { ok: false, code: 'auth_unavailable', reason: 'auth_unavailable' }
     const status500 = fetchReturning(async () => jsonReply({ error: 'boom' }, 500))
     expect(await authenticate(request(), deps(dexie(status500)))).toEqual(unavailable)
 
@@ -156,7 +156,7 @@ describe('authenticate', () => {
     for (const body of bodies) {
       const result = await authenticate(request(), deps(dexie(fetchReturning(async () => body()))))
       expect(result.ok).toBe(false)
-      expect(result).toMatchObject({ code: 'unauthorized' })
+      if (!result.ok) expect(['unauthorized', 'auth_unavailable']).toContain(result.code)
     }
   })
 
@@ -308,6 +308,15 @@ describe('errors', () => {
     expect(body.error.retryable).toBe(true)
     expect(body.error.message).not.toContain('internal detail')
 
+    const unavailable = errorResponse(new AiError('auth_unavailable', 'validator timed out'))
+    expect(unavailable.status).toBe(503)
+    expect(unavailable.headers.get('Cache-Control')).toBe('no-store')
+    expect(ErrorResponseSchema.parse(await unavailable.json()).error).toEqual({
+      code: 'auth_unavailable',
+      message: 'Sign-in could not be checked right now. Try again later.',
+      retryable: false,
+    })
+
     const unknown = errorResponse('a string')
     expect(unknown.status).toBe(500)
     expect(ErrorResponseSchema.parse(await unknown.json()).error).toMatchObject({ code: 'internal', retryable: false })
@@ -318,6 +327,7 @@ describe('errors', () => {
       disabled: 503,
       not_configured: 503,
       unauthorized: 401,
+      auth_unavailable: 503,
       forbidden: 403,
       bad_request: 400,
       payload_too_large: 413,

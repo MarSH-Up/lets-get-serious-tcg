@@ -13,7 +13,7 @@ export type AuthResult =
   | { ok: true; userId: string }
   | {
       ok: false
-      code: 'unauthorized' | 'forbidden'
+      code: 'unauthorized' | 'auth_unavailable' | 'forbidden'
       reason: 'missing_token' | 'invalid_token' | 'expired' | 'not_allowlisted' | 'auth_unavailable'
     }
 
@@ -177,7 +177,11 @@ function plausibleExp(exp: unknown, now: number): boolean {
   )
 }
 
-/** Fail-closed request authentication: bearer token, validator, expiry, then allowlist (ASCII case-insensitive). */
+/**
+ * Fail-closed request authentication: bearer token, validator, expiry, then allowlist (ASCII case-insensitive).
+ * `code` is the public error code: an unreachable or unexpected validator is 'auth_unavailable' (503, not retryable);
+ * a missing, invalid or expired token is 'unauthorized'; a user outside the allowlist is 'forbidden'.
+ */
 export async function authenticate(
   request: Request,
   deps: { validator: TokenValidator; allowedUsers: string[]; now: () => number },
@@ -191,12 +195,13 @@ export async function authenticate(
   try {
     validation = await deps.validator.validate(token, request.headers.get('origin'))
   } catch {
-    return { ok: false, code: 'unauthorized', reason: 'auth_unavailable' }
+    return { ok: false, code: 'auth_unavailable', reason: 'auth_unavailable' }
   }
 
   if (validation.valid !== true) {
-    const reason = validation.reason === 'invalid_token' ? 'invalid_token' : 'auth_unavailable'
-    return { ok: false, code: 'unauthorized', reason }
+    return validation.reason === 'invalid_token'
+      ? { ok: false, code: 'unauthorized', reason: 'invalid_token' }
+      : { ok: false, code: 'auth_unavailable', reason: 'auth_unavailable' }
   }
   const { sub, exp } = validation
   if (typeof sub !== 'string' || sub.trim() === '') return { ok: false, code: 'unauthorized', reason: 'invalid_token' }
