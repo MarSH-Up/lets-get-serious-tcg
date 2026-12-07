@@ -286,6 +286,22 @@ describe('Benchmark (mobile)', () => {
     expect(screen.queryByText(/NaN/)).toBeNull()
   })
 
+  it('in snapshot mode the no-matches line says "in this snapshot", and an archetype the snapshot never saw is marked', async () => {
+    await db.metaSnapshots.put(sampleSnapshot())
+    await seedPersonal()
+    renderBenchmark('/meta/benchmark?snapshot=snap-1&archetype=ext-zeta')
+    expect(await screen.findByText('The field has no matches for Zeta Box: it is not in this snapshot')).toBeTruthy()
+    expect(screen.queryByText(/with these filters/)).toBeNull()
+  })
+
+  it('in snapshot mode an archetype of the snapshot without field matches reads "in this snapshot"', async () => {
+    await db.metaSnapshots.put(sampleSnapshot())
+    await db.decks.add(deck('d5', 'Zoroark deck', 'n-zoroark'))
+    await db.deckVersions.add(version('v5', 'd5', 'v1'))
+    renderBenchmark('/meta/benchmark?snapshot=snap-1&archetype=n-zoroark')
+    expect(await screen.findByText(/^The field has no matches for .* in this snapshot$/)).toBeTruthy()
+  })
+
   it('an unknown snapshot says so', async () => {
     renderBenchmark('/meta/benchmark?snapshot=missing')
     expect(await screen.findByText('Snapshot not found')).toBeTruthy()
@@ -456,5 +472,15 @@ describe('Benchmark basis, way out and defaults', () => {
     expect(zeta.textContent).toContain('Field: No data')
     const mark = within(zeta).getByText('(not in this snapshot)')
     expect(mark.className).toMatch(/text-muted-foreground/)
+  })
+})
+
+describe('Benchmark snapshot mode on desktop', () => {
+  it('marks an archetype the snapshot never saw on the comparison title', async () => {
+    desktop = true
+    await db.metaSnapshots.put(sampleSnapshot())
+    await seedPersonal()
+    renderBenchmark('/meta/benchmark?snapshot=snap-1&archetype=ext-zeta')
+    expect(await screen.findByRole('heading', { name: 'Zeta Box (not in this snapshot) against the field' })).toBeTruthy()
   })
 })

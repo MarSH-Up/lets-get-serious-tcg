@@ -38,6 +38,12 @@ export const SNAPSHOT_EXCLUSION_LABELS: Record<string, string> = {
   'share.multideck': 'Multideck entries',
 }
 
+/** Display order of the matrix exclusions in the "Valid pairing record" sheet. */
+const MATRIX_ORDER: Array<keyof MatrixExclusions> = [
+  'bye', 'doubleLoss', 'unknownOutcome', 'unclassified', 'multideck', 'phaseFiltered',
+  'aggregateMirror', 'aggregateUnmapped', 'aggregateDuplicate', 'aggregatePhaseUnknown',
+]
+
 /** Human label of a snapshot exclusion key; an unknown key reads as its raw text. */
 export function exclusionLabel(key: string): string {
   return Object.hasOwn(SNAPSHOT_EXCLUSION_LABELS, key) ? SNAPSHOT_EXCLUSION_LABELS[key] : key
@@ -60,15 +66,6 @@ export function matrixExclusionsFromSnapshot(exclusions: Record<string, number>)
   }
 }
 
-/** The `share.*` counts of a snapshot, without the prefix. */
-export function shareExclusionsFromSnapshot(exclusions: Record<string, number>): Record<string, number> {
-  const out: Record<string, number> = {}
-  for (const [key, value] of Object.entries(exclusions)) {
-    if (key.startsWith(SHARE_PREFIX)) out[key.slice(SHARE_PREFIX.length)] = value
-  }
-  return out
-}
-
 /** The keys a snapshot stores for a live matrix exclusion object: the reader's key table, written. */
 export function snapshotExclusionsFromMatrix(exclusions: MatchupMatrix['exclusions']): Record<string, number> {
   const out: Record<string, number> = {}
@@ -80,3 +77,9 @@ export function snapshotExclusionsFromMatrix(exclusions: MatchupMatrix['exclusio
 export function snapshotShareExclusions(share: { unclassified: number; multideck: number }): Record<string, number> {
   return { [`${SHARE_PREFIX}unclassified`]: share.unclassified, [`${SHARE_PREFIX}multideck`]: share.multideck }
 }
+
+/**
+ * The matrix exclusions with their labels, in sheet order: the same words the snapshot detail uses for the
+ * same counts, read from the one label table above.
+ */
+export const MATRIX_EXCLUSION_ROWS: Array<[keyof MatrixExclusions, string]> = MATRIX_ORDER.map(key => [key, exclusionLabel(SNAPSHOT_KEY_OF[key])])

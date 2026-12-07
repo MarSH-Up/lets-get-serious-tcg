@@ -11,7 +11,7 @@ import { DEFAULT_FILTERS, type MetaFilters } from './filters'
 import { buildMatrix, cellStat, snapshotCellContext } from './matrix'
 import { metaShare } from './metaStats'
 import { METHODOLOGY_VERSIONS } from './methodology'
-import { matrixExclusionsFromSnapshot, shareExclusionsFromSnapshot } from './snapshotExclusions'
+import { matrixExclusionsFromSnapshot } from './snapshotExclusions'
 import { buildSnapshot, defaultSnapshotName, type SnapshotInput } from './snapshotBuild'
 import type { MetaAggregateMatchup, MetaPairing, MetaStanding, MetaTournament } from './types'
 
@@ -225,7 +225,7 @@ describe('buildSnapshot', () => {
     expect(s.coverage.aggregateMatches).toBe(7)
     expect(dataset.matrix.aggregateMatches).toBe(7)
     expect(matrixExclusionsFromSnapshot(s.coverage.exclusions)).toEqual(dataset.matrix.exclusions)
-    expect(shareExclusionsFromSnapshot(s.coverage.exclusions)).toEqual({ unclassified: 2, multideck: 0 })
+    expect(s.coverage.exclusions).toMatchObject({ 'share.unclassified': 2, 'share.multideck': 0 })
     expect(buildSnapshot(inputOf({ dataset: datasetOf([T1]) })).coverage.aggregateMatches).toBe(0)
   })
 

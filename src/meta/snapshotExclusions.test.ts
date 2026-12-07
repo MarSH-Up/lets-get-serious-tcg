@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { sampleSnapshot } from './__fixtures__/snapshot'
 import {
+  MATRIX_EXCLUSION_ROWS,
   SNAPSHOT_EXCLUSION_LABELS,
   exclusionLabel,
   matrixExclusionsFromSnapshot,
-  shareExclusionsFromSnapshot,
   snapshotExclusionsFromMatrix,
   snapshotShareExclusions,
 } from './snapshotExclusions'
@@ -49,7 +49,7 @@ describe('snapshot exclusion keys', () => {
       aggregateDuplicate: 0,
       aggregatePhaseUnknown: 0,
     })
-    expect(shareExclusionsFromSnapshot(exclusions)).toEqual({ unclassified: 10, multideck: 0 })
+    expect(exclusions['share.unclassified']).toBe(10)
   })
 
   it('an unknown key keeps its raw text', () => {
@@ -63,7 +63,6 @@ describe('snapshot exclusion keys', () => {
     expect(matrix.aggregateDuplicate).toBe(7)
     expect(matrix.aggregatePhaseUnknown).toBe(0)
     expect(matrix.bye).toBe(0)
-    expect(shareExclusionsFromSnapshot({ 'pairing.bye': 1 })).toEqual({})
   })
 })
 
@@ -102,6 +101,19 @@ describe('snapshot exclusion writers', () => {
   it('writes the share counts under share.* and the reader gets them back', () => {
     const written = snapshotShareExclusions({ unclassified: 12, multideck: 34 })
     expect(written).toEqual({ 'share.unclassified': 12, 'share.multideck': 34 })
-    expect(shareExclusionsFromSnapshot(written)).toEqual({ unclassified: 12, multideck: 34 })
   })
 })
+
+describe('one label table for the matrix and the snapshot pages', () => {
+  it('names every matrix exclusion with the snapshot label of its key, in sheet order', () => {
+    const live = Object.keys(matrixExclusionsFromSnapshot({}))
+    expect(MATRIX_EXCLUSION_ROWS.map(([key]) => key).sort()).toEqual([...live].sort())
+    const written = snapshotExclusionsFromMatrix(
+      Object.fromEntries(live.map(key => [key, 1])) as Parameters<typeof snapshotExclusionsFromMatrix>[0],
+    )
+    const labels = Object.keys(written).map(exclusionLabel).sort()
+    expect(MATRIX_EXCLUSION_ROWS.map(([, label]) => label).sort()).toEqual(labels)
+    expect(MATRIX_EXCLUSION_ROWS[0]).toEqual(['bye', 'Byes'])
+  })
+})
+

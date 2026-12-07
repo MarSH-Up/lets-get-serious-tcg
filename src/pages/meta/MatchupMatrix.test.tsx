@@ -185,12 +185,12 @@ describe('MatchupMatrix (mobile)', () => {
     const expected: Record<string, string> = {
       Byes: '1',
       'Double losses': '1',
-      'Unknown outcome': '0',
-      'Unclassified archetype': '0',
-      'Multi-deck events': '0',
-      'Other phase': '0',
-      'Aggregate mirrors': '0',
-      'Aggregate unmapped': '0',
+      'Unknown outcomes': '0',
+      'Pairings with an unclassified player': '0',
+      'Pairings in multideck events': '0',
+      'Pairings outside the phase': '0',
+      'Aggregate mirror rows': '0',
+      'Unmapped aggregate rows': '0',
       'Duplicate aggregate rows': '0',
       'Aggregate rows without phase': '0',
     }
@@ -457,7 +457,7 @@ describe('MatchupMatrix (mobile)', () => {
       fireEvent.click(tile)
       const sheet = await screen.findByRole('dialog')
       expect(within(sheet).getByText('Byes').closest('li')?.textContent).toBe('Byes2')
-      expect(within(sheet).getByText('Unclassified archetype').closest('li')?.textContent).toBe('Unclassified archetype3')
+      expect(within(sheet).getByText('Pairings with an unclassified player').closest('li')?.textContent).toBe('Pairings with an unclassified player3')
     })
 
     it('reads the prefixed exclusion keys and the stored aggregate matches of a saved snapshot', async () => {
@@ -480,9 +480,9 @@ describe('MatchupMatrix (mobile)', () => {
       const count = (label: string) => within(sheet).getByText(label).closest('li')?.textContent
       expect(count('Byes')).toBe('Byes2')
       expect(count('Double losses')).toBe('Double losses5')
-      expect(count('Aggregate mirrors')).toBe('Aggregate mirrors7')
+      expect(count('Aggregate mirror rows')).toBe('Aggregate mirror rows7')
       expect(count('Aggregate rows without phase')).toBe('Aggregate rows without phase1')
-      expect(count('Unclassified archetype')).toBe('Unclassified archetype0')
+      expect(count('Pairings with an unclassified player')).toBe('Pairings with an unclassified player0')
     })
 
     it('hides the aggregate line when the snapshot did not store it', async () => {
@@ -499,6 +499,28 @@ describe('MatchupMatrix (mobile)', () => {
       const tile = heading.closest('[data-size]') as HTMLElement
       expect(within(tile).getByRole('link', { name: 'Open the snapshot' }).getAttribute('href')).toBe('/meta/snapshots/bad')
       expect(screen.queryByText(/NaN/)).toBeNull()
+    })
+
+    it('the Overall tile says Small sample by the same rule as the archetype page', async () => {
+      const cells = [
+        { a: 'dragapult-ex', b: 'charizard-ex', W: 4, L: 4, T: 0, n: 8 },
+        { a: 'charizard-ex', b: 'dragapult-ex', W: 4, L: 4, T: 0, n: 8 },
+        { a: 'dragapult-ex', b: 'dragapult-ex', W: 1, L: 1, T: 0, n: 1 },
+      ]
+      await db.metaSnapshots.put(sampleSnapshot({ matchupCells: cells }))
+      renderMatrix('/meta/matchups?snapshot=snap-1')
+      await findGrid()
+      const overall = tileOf('Overall')
+      expect(overall.textContent).toContain('4-4-0 · n = 8')
+      expect(overall.textContent).toContain('Small sample')
+      expect(within(tileOf('Matchups of Dragapult ex')).getByText('Mirror · 1 match · no interval')).toBeTruthy()
+    })
+
+    it('the Overall tile has no Small sample label from 10 matches', async () => {
+      await db.metaSnapshots.put(sampleSnapshot())
+      renderMatrix('/meta/matchups?snapshot=snap-1')
+      await findGrid()
+      expect(tileOf('Overall').textContent).not.toContain('Small sample')
     })
 
     it('an unknown snapshot id says so', async () => {

@@ -99,7 +99,7 @@ describe('metaTargets', () => {
     expect(zoroark?.weight).toBe(0)
     expect(draft.notes).toEqual([
       'Unclassified entries (10 of 110) are never allocated.',
-      '1 archetypes without enough matchup data got only the minimum.',
+      '1 archetype without enough matchup data got only the minimum.',
     ])
   })
 
@@ -112,7 +112,7 @@ describe('metaTargets', () => {
     expect(draft.targets.reduce((sum, t) => sum + t.targetMatches, 0)).toBe(30)
     expect(draft.notes).toEqual([
       'Unclassified entries (10 of 110) are never allocated.',
-      '1 archetypes without enough matchup data were left out.',
+      '1 archetype without enough matchup data was left out.',
     ])
   })
 

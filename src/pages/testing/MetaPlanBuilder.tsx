@@ -9,6 +9,7 @@ import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { META_PATHS } from '@/meta/paths'
 import { useMetaSnapshot, useMetaSnapshots } from '@/meta/snapshotQueries'
 import { isReadableSnapshot } from '@/meta/snapshotShape'
+import { snapshotCellContext } from '@/meta/matrix'
 import { STRATEGY_DEFAULTS, metaTargets, originParams, type Candidate, type CandidateStatus, type MetaPlanStrategy } from '@/stats/metaPlan'
 import { winRate } from '@/utils/wilson'
 import { cn } from '@/lib/utils'
@@ -113,7 +114,7 @@ function SnapshotTile({ snapshots, snapshot, onPick }: { snapshots: MetaSnapshot
         <select aria-label="Snapshot" className={SELECT} value={snapshot.id} onChange={e => onPick(e.target.value)}>
           {snapshots.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
-        {snapshot.coverage.provisional && (
+        {snapshotCellContext(snapshot).provisional && (
           <p className="text-sm font-medium">Provisional: this snapshot includes data that may still change.</p>
         )}
       </div>
@@ -124,7 +125,7 @@ function SnapshotTile({ snapshots, snapshot, onPick }: { snapshots: MetaSnapshot
 function candidateCell(c: Candidate): string | null {
   if (c.cell === null) return null
   if (c.cell.rate === null || c.cell.sampleSize === 0) return 'No data'
-  return `${c.cell.mirror ? 'Mirror ' : ''}${rateText(c.cell.rate)} · n=${c.cell.sampleSize}`
+  return `${c.cell.mirror ? 'Mirror ' : ''}${rateText(c.cell.rate)} · n = ${c.cell.sampleSize}`
 }
 
 /** Same rule as the matrix page: the Wilson estimate's `small` flag (n < 10). */

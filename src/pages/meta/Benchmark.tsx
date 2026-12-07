@@ -252,6 +252,16 @@ function useBenchmarkParams(): { archetype: string | null; version: string | nul
   }
 }
 
+/** A name with the "(not in this snapshot)" mark when the snapshot never saw that archetype. */
+function markedName(label: Label): string {
+  return label.notInSnapshot ? `${label.name} (not in this snapshot)` : label.name
+}
+
+function noFieldMatchesText(label: Label, live: boolean): string {
+  if (label.notInSnapshot) return `The field has no matches for ${label.name}: it is not in this snapshot`
+  return `The field has no matches for ${label.name} ${live ? 'with these filters' : 'in this snapshot'}`
+}
+
 /** The comparison itself: picks, filters, then one row per opponent archetype. */
 function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: string | null }): JSX.Element {
   const isDesktop = useIsDesktop()
@@ -414,7 +424,7 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
       <p data-testid="comparison-basis" className="text-muted-foreground">
         {`Your matches: every finalized match of these versions, any date. The field: ${source.basis}. BO1/BO3 applies to your matches only.`}
       </p>
-      {!fieldHasArchetype && <p>{`The field has no matches for ${labelFor(archetypeId).name} with these filters`}</p>}
+      {!fieldHasArchetype && <p>{noFieldMatchesText(labelFor(archetypeId), source.live)}</p>}
       {noFieldData && (
         <p data-testid="field-data-notice">
           {'There is no matchup data yet for these filters. Download it from '}
@@ -443,7 +453,7 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
           </div>
           <div className="flex min-w-0 flex-col gap-3">
             {rowNotes}
-            <BentoTile size="2x2" title={`${labelFor(archetypeId).name} against the field`}>
+            <BentoTile size="2x2" title={`${markedName(labelFor(archetypeId))} against the field`}>
               {result.rows.length === 0 ? emptyRows : <BenchmarkTable rows={result.rows} labelOf={labelFor} />}
             </BentoTile>
             {footer}

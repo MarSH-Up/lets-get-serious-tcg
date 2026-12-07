@@ -9,7 +9,7 @@ import { FilterBar } from '@/components/meta/FilterBar'
 import { FilterSheet } from '@/components/meta/FilterSheet'
 import { MatrixGrid, type MatrixLabel } from '@/components/meta/MatrixGrid'
 import { MetaSheet } from '@/components/meta/MetaSheet'
-import { basedOn, filterSummary, overallLine, rateText, recordText } from '@/components/meta/format'
+import { basedOn, filterSummary, overallLine, plural, rateText, recordText } from '@/components/meta/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useArchetypes } from '@/hooks/useArchetypes'
@@ -20,7 +20,7 @@ import { archetypeOverall, cellStat, findCell, snapshotCellContext } from '@/met
 import { useMetaDataset } from '@/meta/dataset'
 import { useCompetitivePeriods } from '@/meta/periods'
 import { META_PATHS, archetypeHref } from '@/meta/paths'
-import { matrixExclusionsFromSnapshot } from '@/meta/snapshotExclusions'
+import { MATRIX_EXCLUSION_ROWS, matrixExclusionsFromSnapshot } from '@/meta/snapshotExclusions'
 import { useMetaSnapshot } from '@/meta/snapshotQueries'
 import { isReadableSnapshot } from '@/meta/snapshotShape'
 import { UnreadableSnapshotLink } from '@/components/meta/UnreadableSnapshot'
@@ -28,7 +28,7 @@ import { readIncludeMirrors, writeIncludeMirrors } from '@/meta/mirrorsPreferenc
 import { organizerOptions } from '@/meta/organizers'
 import type { MatchupCell } from '@/types'
 import { cn } from '@/lib/utils'
-import { formatPct } from '@/utils/wilson'
+import { formatPct, winRate } from '@/utils/wilson'
 
 export const MATRIX_TOPN_KEY = 'lgs.meta.matrix.topN'
 export { MATRIX_MIRRORS_KEY } from '@/meta/mirrorsPreference'
@@ -52,19 +52,6 @@ function writeStored(key: string, value: string): void {
     return
   }
 }
-
-const EXCLUSION_LABELS: Array<[string, string]> = [
-  ['bye', 'Byes'],
-  ['doubleLoss', 'Double losses'],
-  ['unknownOutcome', 'Unknown outcome'],
-  ['unclassified', 'Unclassified archetype'],
-  ['multideck', 'Multi-deck events'],
-  ['phaseFiltered', 'Other phase'],
-  ['aggregateMirror', 'Aggregate mirrors'],
-  ['aggregateUnmapped', 'Aggregate unmapped'],
-  ['aggregateDuplicate', 'Duplicate aggregate rows'],
-  ['aggregatePhaseUnknown', 'Aggregate rows without phase'],
-]
 
 interface MatrixView {
   ids: string[]
@@ -106,7 +93,7 @@ function ExclusionsSheet(props: { open: boolean; onOpenChange: (open: boolean) =
           A pairing is valid with two players, both with a classified archetype, and a known outcome. These are the pairings left out.
         </p>
         <ul className="grid">
-          {EXCLUSION_LABELS.map(([key, label]) => (
+          {MATRIX_EXCLUSION_ROWS.map(([key, label]) => (
             <li key={key} className="flex items-baseline justify-between gap-3 border-b border-border py-2 text-sm last:border-b-0">
               <span>{label}</span>
               <span className="font-mono font-semibold tabular-nums">{view.exclusions[key] ?? 0}</span>
@@ -155,7 +142,7 @@ function MatchupsList({ view, rowId }: { view: MatrixView; rowId: string }): JSX
             <ArchetypeSprite icons={label.icons} name={label.name} size={28} />
             <div className="grid min-w-0 flex-1">
               {mirror ? (
-                <span className="text-sm font-medium">{cell.n === 0 ? 'Mirror · No data' : `Mirror · ${cell.n} matches · no interval`}</span>
+                <span className="text-sm font-medium">{cell.n === 0 ? 'Mirror · No data' : `Mirror · ${plural(cell.n, 'match', 'matches')} · no interval`}</span>
               ) : (
                 <Link to={archetypeHref(id)} className="inline-flex min-h-10 items-center truncate text-sm font-medium underline-offset-4 hover:underline">
                   {label.name}
@@ -184,11 +171,14 @@ function OverallBody(props: { view: MatrixView; rowId: string; includeMirrors: b
   const overall = archetypeOverall(view.cells, rowId, includeMirrors)
   const { interval } = overall
   const line = overallLine(overall)
+  const hasRate = overall.rate !== null
   return (
     <>
       <span className="text-xs font-medium text-muted-foreground">{view.labels.get(rowId)?.name ?? rowId}</span>
       <span className="mt-1 font-mono text-[26px] leading-none font-semibold tracking-tight tabular-nums">{rateText(overall.rate)}</span>
       <span className="mt-1.5 text-xs text-muted-foreground tabular-nums">{line.record}</span>
+      {/* Same rule as the archetype page and the trend rows: the sample the line shows. */}
+      {hasRate && winRate(overall.nonMirror.W, line.n).small && <span className="text-xs font-medium text-muted-foreground">Small sample</span>}
       {interval && (
         <span className="text-xs text-muted-foreground tabular-nums">
           {`95% Wilson interval ${formatPct(interval.low)} to ${formatPct(interval.high)}, descriptive, assumes independent matches`}

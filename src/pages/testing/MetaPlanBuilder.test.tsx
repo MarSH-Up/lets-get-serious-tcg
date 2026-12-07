@@ -129,7 +129,7 @@ describe('Meta plan builder (mobile)', () => {
     expect(within(zoroark).getByText('No data')).toBeTruthy()
     expect(within(zoroark).getByText('Unknown matchup')).toBeTruthy()
     expect(within(zoroark).getByLabelText('Allocated matches').textContent).toBe('1')
-    expect(within(row('Gardevoir ex')).getByText(/^60.* · n=20$/)).toBeTruthy()
+    expect(within(row('Gardevoir ex')).getByText(/^60.* · n = 20$/)).toBeTruthy()
     expect(screen.getByText('Σ 30 of 30 matches')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('radio', { name: 'Leave out' }))
@@ -142,7 +142,7 @@ describe('Meta plan builder (mobile)', () => {
     await screen.findByRole('list', { name: 'Candidates' }, SLOW)
 
     fireEvent.click(screen.getByRole('radio', { name: 'By matchup difficulty' }))
-    expect(within(row('Dragapult ex')).getByText(/^Mirror .* · n=4$/)).toBeTruthy()
+    expect(within(row('Dragapult ex')).getByText(/^Mirror .* · n = 4$/)).toBeTruthy()
   })
 
   it('infeasible budget explains and disables Continue', async () => {
@@ -302,11 +302,23 @@ describe('Meta plan builder (mobile)', () => {
     expect(screen.getByRole('link', { name: 'Open snapshots' }).getAttribute('href')).toBe('/meta/snapshots')
   })
 
+  it('the Provisional warning uses the same flag as the snapshot pages: a pairing gap is provisional too', async () => {
+    const base = sampleSnapshot()
+    // Saved flag off, but only 3 of 4 tournaments had pairings.
+    await db.metaSnapshots.add(sampleSnapshot({ coverage: { ...base.coverage, provisional: false } }))
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+    expect(screen.getByText(/^Provisional/)).toBeTruthy()
+  })
+
   it('a provisional snapshot carries a warning, and the query parameter picks the snapshot', async () => {
     const base = sampleSnapshot()
     await db.metaSnapshots.bulkAdd([
       sampleSnapshot({ id: 'snap-old', name: 'Older meta', createdAt: '2026-11-01T12:00:00.000Z', coverage: { ...base.coverage, provisional: true } }),
-      sampleSnapshot({ id: 'snap-new', name: 'Newer meta', createdAt: '2026-11-20T12:00:00.000Z' }),
+      sampleSnapshot({
+        id: 'snap-new', name: 'Newer meta', createdAt: '2026-11-20T12:00:00.000Z',
+        coverage: { ...base.coverage, pairingTournamentsWithData: base.coverage.tournaments, provisional: false },
+      }),
     ])
     renderAt('/testing/from-meta?snapshot=snap-old')
 

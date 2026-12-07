@@ -93,8 +93,8 @@ function buildNotes(snapshot: MetaSnapshot, strategy: MetaPlanStrategy, candidat
   if (strategy.kind === 'matchup_risk' && feasible) {
     const unknown = candidates.filter(c => c.status === 'unknown_matchup').length
     if (unknown > 0) {
-      const outcome = strategy.unknownCells === 'minimum' ? 'got only the minimum' : 'were left out'
-      notes.push(`${unknown} archetypes without enough matchup data ${outcome}.`)
+      const outcome = strategy.unknownCells === 'minimum' ? 'got only the minimum' : unknown === 1 ? 'was left out' : 'were left out'
+      notes.push(`${unknown} ${unknown === 1 ? 'archetype' : 'archetypes'} without enough matchup data ${outcome}.`)
     }
   }
   return notes
