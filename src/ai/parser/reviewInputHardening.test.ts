@@ -66,13 +66,14 @@ function ok(result: BuildResult) {
   return result
 }
 
-/** A plain two-player log with the given lines in the first turn. */
+/** A plain two-player log: both players own a turn header, the given lines sit in the first turn. */
 function game(me: string, opponent: string, lines: string[]): string {
   return [
     `${me} drew 7 cards for the opening hand.`,
     `${opponent} drew 7 cards for the opening hand.`,
     `${me}'s Turn`,
     ...lines,
+    `${opponent}'s Turn`,
   ].join('\n')
 }
 
@@ -127,7 +128,9 @@ describe('possessives are vouched only by the deck list, the caller and built-in
     ])
     const { input } = ok(build(log, 'Hero'))
     expect(JSON.stringify(input)).not.toContain("cat's")
-    expect(input.events.slice(-2).every(e => e.text === '[line removed]' && e.cards.length === 0)).toBe(true)
+    const touched = input.events.filter(e => e.type === 'attach' || e.type === 'use')
+    expect(touched).toHaveLength(2)
+    expect(touched.every(e => e.text === '[line removed]' && e.cards.length === 0)).toBe(true)
   })
 
   it('a third-party name in card positions never reaches the input', () => {
@@ -174,7 +177,7 @@ describe('short names, words and cards as names', () => {
     const log = game('Hero', 'Rivalcat', ['Rivalcatdrew a card.', 'BenchRivalcat gg', 'Hero played Testmon to the Bench.'])
     const { input } = ok(build(log, 'Hero'))
     expect(JSON.stringify(input)).not.toContain('Rivalcat')
-    expect(input.events.filter(e => e.text === '[line removed]')).toHaveLength(2)
+    expect(input.events.filter(e => e.text === '[unread line]')).toHaveLength(2)
   })
 
   it('device-only names list every real name', () => {
@@ -225,11 +228,17 @@ describe('honest counts and normalized names', () => {
   })
 
   it('an NFD log matches an NFC username and a curly apostrophe matches a straight one', () => {
-    const nfd = game('Zoë Müller', 'Rivalcat', ['Zoë Müller played Testmon to the Bench.'])
-    const a = ok(build(nfd, 'Zoë Müller'))
+    const nfd = 'Zoëlle Müller'
+    const a = ok(build(game(nfd, 'Rivalcat', [`${nfd} played Testmon to the Bench.`]), 'Zoëlle Müller'))
     expect(JSON.stringify(a.input).toLowerCase()).not.toContain('müller')
     const log = game("D'Arcy", 'Rivalcat', ["D'Arcy played Testmon to the Bench."])
     expect(reason(build(log, 'D’Arcy'))).toBe('ok')
+  })
+
+  it('a curly apostrophe in a turn header is read on the parse path too', () => {
+    const log = game('Hero', 'D’Arcy', ['Hero played Testmon to the Bench.'])
+    const { input } = ok(build(log, 'Hero'))
+    expect(input.events.filter(e => e.type === 'turn_start' && e.certainty === 'observed')).toHaveLength(2)
   })
 
   it('a typo or glued name in a label is removed, not sent', () => {
@@ -260,5 +269,97 @@ describe('honest counts and normalized names', () => {
     expect([...reasons].sort()).toEqual(
       ['invalid_game', 'name_conflicts_with_log_words', 'name_too_short', 'no_log', 'opponent_not_found', 'username_missing', 'username_not_in_log'].sort(),
     )
+  })
+})
+
+describe('fix round 2', () => {
+  it('R1: a junk opening-hand line cannot stand in for an opponent who owns no turn header', () => {
+    const log = [
+      'Hero drew 7 cards for the opening hand.',
+      'Junky drew 7 cards for the opening hand.',
+      "Hero's Turn",
+      "Hero attached Probe Energy to Rivalcat's Othermon.",
+      "Rivalcat's Punk Helmet was activated.",
+      "Hero's Testmon used Probe Beam on Rivalcat's Othermon for 90 damage.",
+      'GG Rivalcat',
+    ].join('\n')
+    expect(build(log, 'Hero')).toEqual({ ok: false, reason: 'opponent_not_found' })
+  })
+
+  it('a log with a single turn header in total is a partial paste', () => {
+    const log = [
+      'Hero drew 7 cards for the opening hand.',
+      'Rivalcat drew 7 cards for the opening hand.',
+      "Hero's Turn",
+      'Hero drew a card.',
+    ].join('\n')
+    expect(build(log, 'Hero')).toEqual({ ok: false, reason: 'opponent_not_found' })
+  })
+
+  it('R2: the text of a line that cannot be read is never sent', () => {
+    const log = game('Hero', 'Rivalcat', [
+      'Spectator Carol joined the match.',
+      'Hero drew a card.Carol says hi',
+      'GG Rivalcat',
+      'Carol is watching.',
+    ])
+    const { input } = ok(build(log, 'Hero'))
+    const json = JSON.stringify(input)
+    expect(json).not.toContain('Carol')
+    expect(json).not.toContain('Rivalcat')
+    const unread = input.events.filter(e => e.certainty === 'unknown')
+    expect(unread).toHaveLength(4)
+    for (const event of unread) expect(event).toMatchObject({ actor: 'unknown', type: 'other', text: '[unread line]', cards: [] })
+    expect(input.events.some(e => e.type === 'draw' && e.text === 'Player drew a card.' && e.inferredFrom === 'repair')).toBe(true)
+    expect(input.stats.unknown).toBe(4)
+  })
+
+  it('a truncated parse never reports its counts as observed', () => {
+    const turns = Array.from({ length: 800 }, (_, i) => `${i % 2 === 0 ? 'Hero' : 'Rivalcat'}'s Turn\n${i % 2 === 0 ? 'Hero' : 'Rivalcat'} drew a card.`)
+    const log = ['Hero drew 7 cards for the opening hand.', 'Rivalcat drew 7 cards for the opening hand.', ...turns].join('\n')
+    const { input } = ok(build(log, 'Hero'))
+    expect(input.stats.truncated).toBe(true)
+    for (const fact of [input.facts.turnCount, input.facts.prizesTakenMe, input.facts.prizesTakenOpponent]) {
+      expect(fact.certainty).toBe('inferred')
+      expect(fact.rule).toContain('lower_bound')
+    }
+  })
+
+  it('every word of a name needs 4 characters, measured without spaces', () => {
+    expect(build(game('Al Bo Cy', 'Rivalcat', []), 'Al Bo Cy')).toEqual({ ok: false, reason: 'name_too_short' })
+    expect(build(game('Hero', 'Al Bo Cy', ['Al Bo Cydrew a card.', 'gg Al Bo']), 'Hero')).toEqual({
+      ok: false,
+      reason: 'name_too_short',
+    })
+    expect(build(game('Ash Ketchum', 'Rivalcat', []), 'Ash Ketchum')).toEqual({ ok: false, reason: 'name_too_short' })
+    expect(reason(build(game('Hero Prime', 'Rivalcat', []), 'Hero Prime'))).toBe('ok')
+  })
+
+  it('size drops are counted apart and a lower maxBytes is respected', () => {
+    const lines = Array.from({ length: 200 }, (_, i) => `Hero drew a card.`.concat(i % 2 === 0 ? '' : ''))
+    const built = buildReviewInput({
+      game: makeGame(game('Hero', 'Rivalcat', lines)),
+      seriesRow: null,
+      deckVersion: version(),
+      myArchetypeId: null,
+      username: 'Hero',
+      maxBytes: 20_000,
+    })
+    if (!built.ok) throw new Error(`expected ok, got ${built.reason}`)
+    expect(new TextEncoder().encode(JSON.stringify(built.input)).length).toBeLessThanOrEqual(20_000)
+    expect(built.droppedForSize ?? 0).toBeGreaterThan(0)
+    expect(built.input.stats.removed).toBe(0)
+  })
+
+  it('empty is reachable: a byte budget with no room for any event', () => {
+    const built = buildReviewInput({
+      game: makeGame(game('Hero', 'Rivalcat', ['Hero drew a card.'])),
+      seriesRow: null,
+      deckVersion: version(),
+      myArchetypeId: null,
+      username: 'Hero',
+      maxBytes: 600,
+    })
+    expect(built).toEqual({ ok: false, reason: 'empty' })
   })
 })

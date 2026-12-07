@@ -141,10 +141,10 @@ describe('buildReviewInput', () => {
     expect(buildReviewInput(base({ username: 'someone-else' }))).toEqual({ ok: false, reason: 'username_not_in_log' })
   })
 
-  it('a log with only the two opening hands still builds (empty is a defensive reason)', () => {
+  it('a log with only the two opening hands is refused: the opponent owns no turn header', () => {
     const lines = ['player-01 drew 7 cards for the opening hand.', 'player-02 drew 7 cards for the opening hand.']
     const result = buildReviewInput(base({ game: makeGame({ gameLog: lines.join('\n') }) }))
-    expect(result.ok).toBe(true)
+    expect(result).toEqual({ ok: false, reason: 'opponent_not_found' })
   })
 
   it('opponent label containing the opponent\'s name is scrubbed', () => {
@@ -213,11 +213,11 @@ describe('buildReviewInput', () => {
   })
 
   it('a log in the hostile-name format still builds and leaks nothing', () => {
-    const log = withNames(CLEAN_TEMPLATE_TEXT, "Zed O'Neil", 'Ünal Çelik')
+    const log = withNames(CLEAN_TEMPLATE_TEXT, "Zedd O'Neil", 'Ünal Çelik')
     const game = makeGame({ gameLog: log, opponentDeck: "Ünal Çelik's Othermon" })
-    const input = ok(buildReviewInput(base({ game, username: "zed o'neil" })))
+    const input = ok(buildReviewInput(base({ game, username: "zedd o'neil" })))
     const json = JSON.stringify(input).toLowerCase()
-    expect(json).not.toContain("zed o'neil")
+    expect(json).not.toContain("zedd o'neil")
     expect(json).not.toContain('ünal')
     expect(input.context.opponent.name).toBe('[name] Othermon')
   })
@@ -256,6 +256,7 @@ describe('buildReviewInput', () => {
       'player-01 drew 7 cards for the opening hand.',
       'player-02 drew 7 cards for the opening hand.',
       "player-01's Turn",
+      "player-02's Turn",
       ...filler,
     ].join('\n')
     const input = ok(buildReviewInput(base({ game: makeGame({ gameLog: log }) })))
@@ -265,19 +266,25 @@ describe('buildReviewInput', () => {
   })
 
   it('over the byte budget, unreadable-line events are dropped first and counted', () => {
-    const noise = Array.from({ length: 1000 }, (_, i) => `%%unreadable line ${i} ${'x'.repeat(300)}`)
+    const noise = Array.from({ length: 1400 }, (_, i) => `%%unreadable line ${i} ${'x'.repeat(300)}`)
     const lines = [
       'player-01 drew 7 cards for the opening hand.',
       'player-02 drew 7 cards for the opening hand.',
       "player-01's Turn",
+      "player-02's Turn",
       ...noise,
       'player-01 drew a card.',
       'player-01 wins.',
     ]
-    const input = ok(buildReviewInput(base({ game: makeGame({ gameLog: lines.join('\n') }) })))
+    const built = buildReviewInput(base({ game: makeGame({ gameLog: lines.join('\n') }) }))
+    if (!built.ok) throw new Error(`expected ok, got ${built.reason}`)
+    const input = built.input
     expect(byteLength(input)).toBeLessThanOrEqual(MAX_GAME_INPUT_BYTES)
-    expect(input.stats.removed).toBeGreaterThan(0)
+    expect(built.droppedForSize ?? 0).toBeGreaterThan(0)
+    expect(input.stats.removed).toBe(0)
     expect(input.stats.truncated).toBe(true)
+    expect(input.facts.turnCount.certainty).toBe('inferred')
+    expect(input.facts.prizesTakenMe.rule).toContain('events_dropped')
     expect(input.events.some(e => e.type === 'result')).toBe(true)
     expect(input.events.some(e => e.type === 'draw')).toBe(true)
     const ids = new Set(input.events.map(e => e.id))

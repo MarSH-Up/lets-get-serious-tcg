@@ -6,6 +6,8 @@
  */
 
 export const LINE_REMOVED = '[line removed]'
+/** Fixed text of an event whose line could not be read: the raw text of such a line is never kept. */
+export const UNREAD_LINE = '[unread line]'
 const SCRUB_PLACEHOLDER = '[name]'
 const MIN_SCRUB_NAME_CHARS = 3
 const FRAGMENT_CHARS = 4
@@ -15,14 +17,19 @@ export interface LogNames {
   opponent: string | null
 }
 
-const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g
+/** Every Unicode format character (zero-width, direction marks, soft hyphen...): the shared leak check treats the whole class alike. */
+const FORMAT_MARKS = /\p{Cf}/gu
 const WORD = String.raw`\p{L}\p{N}\p{M}_`
 const BEFORE = `(?<![${WORD}])`
 const AFTER = `(?![${WORD}])`
 
-/** NFC form without invisible characters: what every comparison runs on. */
+/**
+ * NFC form where each format character becomes a space (then runs of spaces
+ * collapse), so removing one can never glue a name to its neighbor. What every
+ * comparison runs on.
+ */
 export function normalizeText(text: string): string {
-  return text.normalize('NFC').replace(ZERO_WIDTH, '')
+  return text.normalize('NFC').replace(FORMAT_MARKS, ' ').replace(/ {2,}/g, ' ')
 }
 
 /** Comparison key: normalized, lowercase, one apostrophe, single spaces. */

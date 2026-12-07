@@ -191,4 +191,7 @@ player-02's Turn
 player-02 drew a card.
 player-02's Othermon used Test Slash on player-01's Testmon for 30 damage.
 layer-02's Othermon is now in the Active Spot.
+
+player-01's Turn
+player-01 drew a card.
 `

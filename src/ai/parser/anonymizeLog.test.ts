@@ -95,6 +95,21 @@ describe('aliasNames and hasNameFragment', () => {
   })
 })
 
+describe('format characters never glue a name to its neighbor', () => {
+  it('createScrubber replaces the name next to a direction mark, joiner or embedding', () => {
+    const scrub = createScrubber(['Ash'])
+    expect(scrub('foo\u200EAsh')).toBe('foo [name]')
+    expect(scrub('Ash\u200Ebrew')).toBe('[name] brew')
+    expect(scrub('deck\u202AAsh')).toBe('deck [name]')
+    expect(scrub('deck\u2066Ash\u2069 list')).toBe('deck [name] list')
+  })
+
+  it('aliasNames sees the same name across a format mark', () => {
+    expect(aliasNames('foo\u200Eplayer-01 drew a card.', NAMES)).toBe('foo Player drew a card.')
+    expect(aliasNames('player-01\u200Fdrew a card.', NAMES)).toBe('Player drew a card.')
+  })
+})
+
 describe('createScrubber', () => {
   it('scrubber replaces names in free text and ignores names under 3 characters', () => {
     const scrub = createScrubber(['Zed Rogers', 'player-02', 'Al', ''])

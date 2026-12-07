@@ -175,20 +175,20 @@ describe('parseGameLogV2', () => {
     const { facts } = parse(MANGLED_GAME, ME)
     expect(facts.turnCount.certainty).toBe('inferred')
     expect(facts.turnCount.rule).toContain('repaired_header')
-    expect(facts.turnCount.value).toBe(3)
+    expect(facts.turnCount.value).toBe(4)
   })
 
-  it('garbage line is unknown and kept only when leak-free', () => {
+  it('an unreadable line is kept as an unknown event with a fixed placeholder, never its text', () => {
     const { events, stats } = parse(MANGLED_GAME, ME)
-    const garbage = events.find(e => e.text.includes('garbled linezzz'))
-    expect(garbage).toMatchObject({ type: 'other', actor: 'unknown', certainty: 'unknown', cards: [], inferredFrom: null })
-    const eaten = events.find(e => e.text.includes('Mttached'))
-    expect(eaten).toMatchObject({ type: 'other', certainty: 'unknown' })
-    const glued = events.filter(e => e.text === '[line removed]')
-    expect(glued.length).toBeGreaterThanOrEqual(2)
-    for (const event of glued) expect(event.certainty).toBe('unknown')
-    expect(stats.removed).toBe(glued.length)
-    expect(stats.unknown).toBeGreaterThanOrEqual(4)
+    const unread = events.filter(e => e.certainty === 'unknown' && e.type === 'other')
+    expect(unread.length).toBeGreaterThanOrEqual(4)
+    for (const event of unread) {
+      expect(event).toMatchObject({ actor: 'unknown', text: '[unread line]', cards: [], inferredFrom: null })
+    }
+    const json = JSON.stringify(events)
+    for (const raw of ['garbled linezzz', 'Mttached', 'layer-02', 'player-01drew']) expect(json).not.toContain(raw)
+    expect(stats.unknown).toBe(unread.length)
+    expect(stats.removed).toBe(0)
   })
 
   it('a recognized line whose text keeps a name fragment is classified but its text removed', () => {
@@ -209,7 +209,7 @@ describe('parseGameLogV2', () => {
     expect(evolve?.cards).toEqual(["N's Zorua", "N's Zoroark ex"])
     // The glued rest names an unreadable actor: its side is not guessed, and the raw text is not kept.
     const rest = events[events.indexOf(evolve!) + 1]
-    expect(rest).toMatchObject({ type: 'other', actor: 'unknown', certainty: 'unknown', text: '[line removed]' })
+    expect(rest).toMatchObject({ type: 'other', actor: 'unknown', certainty: 'unknown', text: '[unread line]' })
   })
 
   it('a passive discard line keeps its literal text and passes the leak check', () => {
@@ -375,6 +375,17 @@ describe('parseGameLogV2', () => {
       `Totally unrecognized ${long}`,
     ].join('\n')
     const last = parse(log, ME).events.at(-1)
+    expect(last).toMatchObject({ type: 'other', certainty: 'unknown', text: '[unread line]' })
+  })
+
+  it('event text of a readable line is cut at MAX_EVENT_TEXT_CHARS', () => {
+    const log = [
+      'player-01 drew 7 cards for the opening hand.',
+      'player-02 drew 7 cards for the opening hand.',
+      `player-01 attached ${'x'.repeat(500)} to Testmon in the Active Spot.`,
+    ].join('\n')
+    const last = parse(log, ME).events.at(-1)
+    expect(last?.type).toBe('attach')
     expect(last?.text.length).toBe(MAX_EVENT_TEXT_CHARS)
     expect(last?.text.endsWith('…')).toBe(true)
   })
@@ -427,10 +438,11 @@ describe('parseGameLogV2', () => {
 
   it('sample log: mangled lines are explicit, never silently dropped', () => {
     const { events, stats } = parse(SAMPLE_GAME_LOG, 'PlayerOne')
-    expect(stats.removed).toBe(1)
     expect(stats.unknown).toBe(5)
-    expect(events.some(e => e.text.includes('Mttached') && e.certainty === 'unknown')).toBe(true)
-    expect(events.some(e => e.text.includes('Pecharuntis') && e.certainty === 'unknown')).toBe(true)
+    expect(stats.removed).toBe(0)
+    expect(events.filter(e => e.text === '[unread line]')).toHaveLength(5)
+    const json = JSON.stringify(events)
+    for (const raw of ['Mttached', 'Pecharuntis', 'Marput']) expect(json).not.toContain(raw)
     const nonEmpty = SAMPLE_GAME_LOG.split('\n').filter(l => l.trim() !== '').length
     expect(stats.lines).toBe(nonEmpty)
     expect(stats.observed + stats.inferred + stats.unknown).toBeGreaterThan(0)
@@ -484,7 +496,7 @@ describe('parseGameLogV2', () => {
     expect(parsed.players).toEqual({ meFound: true, opponentFound: false })
     expect(parsed.warnings).toContain('Could not find the opponent in this log')
     expect(JSON.stringify(parsed)).not.toContain('Rival1234')
-    expect(parsed.events.at(-1)).toMatchObject({ certainty: 'unknown', text: '[line removed]' })
+    expect(parsed.events.at(-1)).toMatchObject({ certainty: 'unknown', text: '[unread line]' })
   })
 
   it('more than two player names is ambiguous: no opponent is picked', () => {
@@ -516,7 +528,7 @@ describe('parseGameLogV2', () => {
     ].join('\n')
     const { events } = parse(log, 'Hero')
     expect(JSON.stringify(events)).not.toContain('Rivalcat')
-    expect(events.slice(-2).map(e => e.text)).toEqual(['[line removed]', '[line removed]'])
+    expect(events.slice(-2).map(e => e.text)).toEqual(['[unread line]', '[unread line]'])
   })
 
   it('a glued second half is aliased again and names the side only when the line itself does', () => {

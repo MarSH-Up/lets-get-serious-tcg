@@ -8,7 +8,15 @@ import {
   type ReviewGameInput,
 } from '../../../shared/ai/gameInput.ts'
 import { MAX_EVENT_TEXT_CHARS, MAX_LOG_EVENTS } from '../../../shared/ai/limits.ts'
-import { aliasNames, hasNameFragment, LINE_REMOVED, nameKey, normalizeText, type LogNames } from './anonymizeLog'
+import {
+  aliasNames,
+  hasNameFragment,
+  LINE_REMOVED,
+  nameKey,
+  normalizeText,
+  UNREAD_LINE,
+  type LogNames,
+} from './anonymizeLog'
 
 export const PARSER_VERSION = 2
 
@@ -180,6 +188,12 @@ export interface PlayerDetection {
   ambiguous: boolean
   /** Every distinct player name found (raw, device only). */
   names: string[]
+  /**
+   * Exactly two names, and each of them owns a well-formed turn header
+   * ("<name>'s Turn"). A second name that only appears in an opening-hand line,
+   * or a log with a single header in total, is not confirmed.
+   */
+  confirmed: boolean
 }
 
 function normalizeLine(line: string): string {
@@ -202,15 +216,20 @@ export function detectPlayers(text: string, myUsername: string): PlayerDetection
     const m = OPENING_HAND_RAW.exec(line)
     if (m) add(m[1])
   }
+  const headerKeys = new Set<string>()
   for (const line of lines) {
     const m = TURN_HEADER_RAW.exec(line)
-    if (m) add(m[1])
+    if (m) {
+      add(m[1])
+      headerKeys.add(nameKey(m[1]))
+    }
   }
   const wanted = nameKey(myUsername)
   const me = wanted === '' ? null : (names.find(name => nameKey(name) === wanted) ?? null)
   const ambiguous = names.length > 2
   const opponent = ambiguous ? null : (names.find(name => name !== me) ?? null)
-  return { me, opponent, ambiguous, names }
+  const confirmed = me !== null && opponent !== null && !ambiguous && [me, opponent].every(name => headerKeys.has(nameKey(name)))
+  return { me, opponent, ambiguous, names, confirmed }
 }
 
 /** The two players as raw names (device only). */
@@ -455,24 +474,15 @@ function parseLog(text: string, detected: PlayerDetection, options: ParseOptions
     return event
   }
 
-  const unknownDraft = (body: string): Draft => ({
+  const unknownDraft = (): Draft => ({
     actor: 'unknown',
     type: 'other',
     cards: [],
     count: null,
-    text: guardText(body),
+    text: UNREAD_LINE,
     certainty: 'unknown',
     inferredFrom: null,
   })
-
-  /**
-   * A fragment of a name left in the text: the line is replaced, never kept.
-   * Without an opponent name nothing can be scrubbed, so no free text is kept.
-   */
-  function guardText(body: string): string {
-    if (names.opponent === null) return LINE_REMOVED
-    return hasNameFragment(body, names) ? LINE_REMOVED : body
-  }
 
   const draftFor = (found: Located, body: string, sub: boolean, repaired: boolean, fromGlue: boolean): Draft => {
     const { pattern: p, match } = found
@@ -503,7 +513,7 @@ function parseLog(text: string, detected: PlayerDetection, options: ParseOptions
       inferredFrom = 'turn_owner'
       if (span !== undefined) text = `${body.slice(0, span[0])}${alias}${body.slice(span[1])}`
     } else {
-      return unknownDraft(body)
+      return unknownDraft()
     }
 
     if (repaired && certainty === 'observed') {
@@ -512,7 +522,7 @@ function parseLog(text: string, detected: PlayerDetection, options: ParseOptions
     } else if (repaired && inferredFrom === 'turn_owner') {
       inferredFrom = 'repair'
     }
-    if (!readable && actor === 'unknown') return unknownDraft(body)
+    if (!readable && actor === 'unknown') return unknownDraft()
 
     const removed = hasNameFragment(text, names)
     const countGroup = p.count === null ? undefined : match[p.count]
@@ -599,7 +609,7 @@ function parseLog(text: string, detected: PlayerDetection, options: ParseOptions
         processBody(aliasNames(glued.rest, names), false, true, depth + 1, true)
         return
       }
-      emit(unknownDraft(body), sub)
+      emit(unknownDraft(), sub)
       return
     }
     const isHeader = found.pattern.id === 'turn_header' || found.pattern.id === 'turn_header_mangled'
@@ -612,7 +622,7 @@ function parseLog(text: string, detected: PlayerDetection, options: ParseOptions
     const previous = events[events.length - 1]
     const listed = BULLET.exec(body)?.[1] ?? ''
     if (previous === undefined) {
-      emit(unknownDraft(body), false)
+      emit(unknownDraft(), false)
       return
     }
     const removed = hasNameFragment(body, names)
@@ -629,7 +639,7 @@ function parseLog(text: string, detected: PlayerDetection, options: ParseOptions
     if (raw === '') continue
     linesRead += 1
     if (capped) continue
-    const aliased = aliasNames(raw, names)
+    const aliased = aliasNames(raw, names).replace(/[‘’ʼ]/g, "'")
     if (BULLET.test(aliased)) {
       appendBullet(aliased.slice(0, MAX_BULLET_CHARS))
       continue
@@ -667,13 +677,14 @@ function parseLog(text: string, detected: PlayerDetection, options: ParseOptions
 
   // A count is observed only if every line that could change it was read.
   const unread = stats.unknown > 0 || events.some(e => e.inferredFrom === 'repair')
+  const doubtful = unread || stats.truncated
   const ruleOf = (parts: (string | null)[]): string | null => {
     const rule = parts.filter((part): part is string => part !== null).join('+')
     return rule === '' ? null : rule.slice(0, MAX_RULE_CHARS)
   }
   const countFact = (tally: Tally): GameFacts['prizesTakenMe'] => ({
     value: tally.n,
-    certainty: tally.inferred || unread ? 'inferred' : 'observed',
+    certainty: tally.inferred || doubtful ? 'inferred' : 'observed',
     rule: ruleOf([tally.inferred ? 'inferred_lines' : null, unread ? 'unread_lines' : null, stats.truncated ? 'lower_bound' : null]),
   })
   // The mulligan wording is a guess: no matching line means unknown, never "observed zero".
@@ -693,7 +704,7 @@ function parseLog(text: string, detected: PlayerDetection, options: ParseOptions
     endReason: endReasonFact(conceded, prizes),
     turnCount: {
       value: observedHeaders + repairedHeaders,
-      certainty: turnsRepaired || unread ? 'inferred' : 'observed',
+      certainty: turnsRepaired || doubtful ? 'inferred' : 'observed',
       rule: ruleOf([turnsRepaired ? 'repaired_header' : null, unread ? 'unread_lines' : null, stats.truncated ? 'lower_bound' : null]),
     },
     prizesTakenMe: countFact(prizes.me),
