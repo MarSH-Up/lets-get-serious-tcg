@@ -24,7 +24,7 @@ import {
   toolResultSchema,
   validateToolInput,
 } from './tools.ts'
-import { ACCESS_REASONS, ReviewRequestSchema, ReviewResponseSchema, StatusResponseSchema } from './protocol.ts'
+import { ACCESS_REASONS, AI_ERROR_CODES, ErrorResponseSchema, ReviewRequestSchema, ReviewResponseSchema, StatusResponseSchema } from './protocol.ts'
 
 function event(i: number): LogEvent {
   return {
@@ -556,5 +556,36 @@ describe('fix round 2', () => {
     for (const value of [true, false, null, 'maybe']) {
       expect(TOOL_DATA_SCHEMAS.get_archetype_results.safeParse(archetypeResults([row(value)])).success, String(value)).toBe(false)
     }
+  })
+})
+
+// Fix round 3 -----------------------------------------------------------------
+
+describe('fix round 3', () => {
+  it('plan status, format and origin kind accept their values and null, and reject other strings', () => {
+    const schema = TOOL_DATA_SCHEMAS.get_plan_progress
+    const cases = [
+      { field: 'status', values: PLAN_STATUSES },
+      { field: 'format', values: PLAN_FORMATS },
+      { field: 'originKind', values: PLAN_ORIGIN_KINDS },
+    ] as const
+    for (const { field, values } of cases) {
+      for (const value of [...values, null]) {
+        expect(schema.safeParse(planProgress({ [field]: value })).success, `${field}=${String(value)}`).toBe(true)
+      }
+      for (const value of ['other', '', 'Active']) {
+        expect(schema.safeParse(planProgress({ [field]: value })).success, `${field}=${value}`).toBe(false)
+      }
+    }
+  })
+
+  it('the error response accepts auth_unavailable, distinct from unauthorized', () => {
+    expect(AI_ERROR_CODES).toContain('auth_unavailable')
+    expect(AI_ERROR_CODES).toContain('unauthorized')
+    const body = (code: string) => ({
+      error: { code, message: 'Sign-in could not be checked right now. Try again later.', retryable: false },
+    })
+    expect(ErrorResponseSchema.safeParse(body('auth_unavailable')).success).toBe(true)
+    expect(ErrorResponseSchema.safeParse(body('auth_down')).success).toBe(false)
   })
 })

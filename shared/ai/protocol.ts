@@ -51,10 +51,16 @@ export const ReviewResponseSchema = z.discriminatedUnion('status', [
   S({ status: z.literal('completed'), review: ReviewOutputSchema, meta: ReviewMetaSchema }),
 ])
 
+/**
+ * Public error codes. 'unauthorized': the token is invalid or expired (sign in
+ * again). 'auth_unavailable': the token could not be checked because the
+ * validation service failed; the client must not auto-resend.
+ */
 export const AI_ERROR_CODES = [
   'disabled',
   'not_configured',
   'unauthorized',
+  'auth_unavailable',
   'forbidden',
   'bad_request',
   'payload_too_large',
