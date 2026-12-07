@@ -13,6 +13,10 @@ vi.mock('@/pages/meta/SnapshotList', () => ({ SnapshotList: () => <p>page: Snaps
 vi.mock('@/pages/meta/SnapshotDetail', () => ({ SnapshotDetail: () => <p>page: SnapshotDetail</p> }))
 vi.mock('@/pages/testing/MetaPlanBuilder', () => ({ MetaPlanBuilder: () => <p>page: MetaPlanBuilder</p> }))
 vi.mock('@/pages/testing/TestingPlanDetail', () => ({ default: () => <p>page: TestingPlanDetail</p> }))
+vi.mock('@/pages/ai/GameReview', () => ({
+  GameReview: () => <p>page: GameReview</p>,
+  gameReviewHref: (gameId: string) => `/history/${gameId}/review`,
+}))
 
 function setViewport(desktop: boolean) {
   window.matchMedia = ((query: string) => ({
@@ -106,5 +110,20 @@ describe('M4 routes', () => {
     window.history.pushState({}, '', '/testing/plan-1')
     render(<App />)
     expect(screen.getByText('page: TestingPlanDetail')).toBeTruthy()
+  })
+})
+
+describe('M6 routes', () => {
+  it('/history/:id/review renders the review screen', () => {
+    setViewport(false)
+    window.history.pushState({}, '', '/history/game-1/review')
+    render(<App />)
+    expect(screen.getByText('page: GameReview')).toBeTruthy()
+    expect(window.location.pathname).toBe('/history/game-1/review')
+    cleanup()
+
+    setViewport(true)
+    render(<App />)
+    expect(screen.getByText('page: GameReview')).toBeTruthy()
   })
 })

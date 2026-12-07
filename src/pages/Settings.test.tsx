@@ -99,3 +99,17 @@ describe('Card data section', () => {
     resetCardKnowledgeCache()
   })
 })
+
+describe('AI review section', () => {
+  it('Settings shows the AI review section', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<!doctype html>', { status: 200 }))
+    render(<MemoryRouter><Settings /></MemoryRouter>)
+
+    expect(screen.getByRole('heading', { name: 'AI review' })).toBeTruthy()
+    expect(screen.queryByLabelText(/api key/i)).toBeNull()
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalled())
+    const calls = fetchSpy.mock.calls.map(([input]) => String(input))
+    expect(calls.every(url => url.startsWith('/api/ai/status'))).toBe(true)
+    fetchSpy.mockRestore()
+  })
+})

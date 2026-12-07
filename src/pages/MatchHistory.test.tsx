@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest'
 import 'fake-indexeddb/auto'
 import { render, screen, fireEvent, within, cleanup, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import MatchHistory from './MatchHistory'
 import type { MatchLog, SeriesRow, Session, TestingPlan } from '../types'
@@ -20,7 +20,8 @@ let seeded: MatchLog[] = []
 vi.mock('../hooks/useMatches', () => ({
   useMatches: () => ({ matches: seeded, loading: false, deleteSeries, undo }),
 }))
-vi.mock('../hooks/useIsDesktop', () => ({ useIsDesktop: () => true }))
+let desktop = true
+vi.mock('../hooks/useIsDesktop', () => ({ useIsDesktop: () => desktop }))
 // The Toaster lives in App, so assert on the toast the page raises.
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
@@ -560,5 +561,65 @@ describe('History plan membership', () => {
     await renderHistory()
     await screen.findByText('Gardevoir ex')
     expect(screen.queryByRole('button', { name: 'Add to plan…' })).toBeNull()
+  })
+})
+
+describe('History review entry points', () => {
+  const LOG = 'Turn # 1 - player-01\'s Turn'
+
+  function ReviewTarget() {
+    const { id } = useParams<{ id: string }>()
+    return <p>{`review of ${id}`}</p>
+  }
+
+  async function renderWithRoutes() {
+    render(
+      <MemoryRouter initialEntries={['/history']}>
+        <Routes>
+          <Route path="/history" element={<MatchHistory />} />
+          <Route path="/history/:id/review" element={<ReviewTarget />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.queryByLabelText('Loading history')).toBeNull())
+  }
+
+  beforeEach(() => {
+    n = 0
+    seeded = [
+      game({ id: 'solo', seriesId: 'bo1', bestOf: 1, gameNumber: undefined, opponentDeck: 'Charizard ex', gameLog: LOG }),
+      game({ id: 'g1', seriesId: 'bo3', gameNumber: 1, result: 'win' }),
+      game({ id: 'g2', seriesId: 'bo3', gameNumber: 2, result: 'loss', gameLog: LOG }),
+    ]
+  })
+  afterEach(() => { desktop = true })
+
+  it.each([['desktop', true], ['mobile', false]])(
+    'a game with an imported log offers Review and navigates to its review (%s)',
+    async (_layout, isDesktop) => {
+      desktop = isDesktop
+      await renderWithRoutes()
+      fireEvent.click(screen.getByRole('button', { name: 'Review with AI' }))
+      expect(await screen.findByText('review of solo')).toBeTruthy()
+      cleanup()
+
+      await renderWithRoutes()
+      fireEvent.click(screen.getByText('Gardevoir ex'))
+      expect(screen.getAllByRole('button', { name: 'Review with AI' })).toHaveLength(2)
+      fireEvent.click(within(screen.getByText('G2').closest('div') as HTMLElement).getByRole('button', { name: 'Review with AI' }))
+      expect(await screen.findByText('review of g2')).toBeTruthy()
+    },
+  )
+
+  it('a game without a log has no Review action', async () => {
+    seeded = [
+      game({ id: 'solo', seriesId: 'bo1', bestOf: 1, gameNumber: undefined, opponentDeck: 'Charizard ex' }),
+      game({ id: 'g1', seriesId: 'bo3', gameNumber: 1, result: 'win', gameLog: '   ' }),
+      game({ id: 'g2', seriesId: 'bo3', gameNumber: 2, result: 'loss' }),
+    ]
+    await renderWithRoutes()
+    fireEvent.click(screen.getByText('Gardevoir ex'))
+    expect(screen.getByText('G1')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Review with AI' })).toBeNull()
   })
 })

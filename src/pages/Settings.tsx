@@ -19,6 +19,7 @@ import { useLang } from '@/hooks/useLang'
 import { getPtcgLiveUsername, setPtcgLiveUsername } from '@/services/ptcgLive'
 import { APP_VERSION } from '@/constants/version'
 import { CardDataSection } from '@/components/cards/CardDataSection'
+import { AiSettingsSection } from '@/components/ai/AiSettingsSection'
 import { useCloudSync, signIn, signOut, syncNow } from '@/hooks/useCloudSync'
 import { loadSampleData, removeSampleData } from '@/utils/sampleData'
 
@@ -397,6 +398,8 @@ export default function Settings() {
         </section>
 
         <CardDataSection />
+
+        <AiSettingsSection />
 
         {/* Sample data — for trying sync and stats without waiting for real games */}
         <section className="flex flex-col gap-2">

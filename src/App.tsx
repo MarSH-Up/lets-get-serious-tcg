@@ -26,6 +26,7 @@ import { Benchmark } from '@/pages/meta/Benchmark'
 import { ArchetypeDetail } from '@/pages/meta/ArchetypeDetail'
 import { SnapshotList } from '@/pages/meta/SnapshotList'
 import { SnapshotDetail } from '@/pages/meta/SnapshotDetail'
+import { GameReview } from '@/pages/ai/GameReview'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { DesktopLayout } from '@/components/DesktopLayout'
 import { MobileNav } from '@/components/MobileNav'
@@ -42,6 +43,7 @@ function AppContent() {
       <Route path="/full-log" element={<FullLogMatch />} />
       <Route path="/history" element={<MatchHistory />} />
       <Route path="/history/:id/edit" element={<FullLogMatch />} />
+      <Route path="/history/:id/review" element={<GameReview />} />
       <Route path="/decks" element={<DeckVersions />} />
       <Route path="/deck-view/:versionId" element={<DeckImageView />} />
       <Route path="/export" element={<ExportCsv />} />
