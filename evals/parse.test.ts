@@ -11,6 +11,11 @@ import { AnnotationSchema } from './annotationSchema.ts'
  * Every eval fixture must go through the real client pipeline (parser v2 and buildReviewInput) with the
  * annotation's own `myUsername`, and come out as a valid game input with no name left in it. Nothing here
  * calls a model or any network.
+ *
+ * "Leak free" here means leak free with the client's vouching: the deck list vouches for "Tester's Plan". This is
+ * not a server-acceptance test: a server without card data vouches for none of these cards and would refuse such a
+ * start as not_anonymized, unless the client builds without deck list vouching (it does when the status reports
+ * cardDataVersion 'none').
  */
 
 const FIXTURES_DIR = path.join(import.meta.dirname, 'fixtures')
