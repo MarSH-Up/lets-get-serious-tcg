@@ -14,6 +14,7 @@ import {
   LINE_REMOVED,
   nameKey,
   normalizeText,
+  spacelessKey,
   UNREAD_LINE,
   type LogNames,
 } from './anonymizeLog'
@@ -191,7 +192,9 @@ export interface PlayerDetection {
   /**
    * Exactly two names, and each of them owns a well-formed turn header
    * ("<name>'s Turn"). A second name that only appears in an opening-hand line,
-   * or a log with a single header in total, is not confirmed.
+   * or a log with a single header in total, is not confirmed. Neither are two
+   * names that only differ by spaces or format marks ("Rival catty" and
+   * "Rivalcatty"): the aliases could not tell them apart.
    */
   confirmed: boolean
 }
@@ -228,7 +231,12 @@ export function detectPlayers(text: string, myUsername: string): PlayerDetection
   const me = wanted === '' ? null : (names.find(name => nameKey(name) === wanted) ?? null)
   const ambiguous = names.length > 2
   const opponent = ambiguous ? null : (names.find(name => name !== me) ?? null)
-  const confirmed = me !== null && opponent !== null && !ambiguous && [me, opponent].every(name => headerKeys.has(nameKey(name)))
+  const confirmed =
+    me !== null &&
+    opponent !== null &&
+    !ambiguous &&
+    spacelessKey(me) !== spacelessKey(opponent) &&
+    [me, opponent].every(name => headerKeys.has(nameKey(name)))
   return { me, opponent, ambiguous, names, confirmed }
 }
 

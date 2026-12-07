@@ -60,6 +60,14 @@ function foldKey(text: string): string {
   return text.normalize('NFC').replace(FORMAT_MARKS, '').toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ').trim()
 }
 
+/**
+ * Comparison key with spaces and format marks deleted: how `aliasNames` tells
+ * the two sides apart. Two players with the same key cannot be told apart.
+ */
+export function spacelessKey(text: string): string {
+  return foldKey(text).replace(/ /g, '')
+}
+
 /** Longest first, so "Ash Ketchum" wins over "Ash". */
 function alternation(names: readonly string[]): string {
   return [...names]
@@ -108,7 +116,7 @@ export function aliasNames(line: string, names: LogNames): string {
   const re = new RegExp(`${BEFORE}(${alternation(pairs.map(p => p.name))})(['’]s)?${AFTER}`, 'giu')
   return normalizeText(
     text.replace(re, (_match, name: string, possessive: string | undefined) => {
-      const alias = foldKey(name).replace(/ /g, '') === mine.replace(/ /g, '') ? 'Player' : 'Opponent'
+      const alias = spacelessKey(name) === spacelessKey(mine) ? 'Player' : 'Opponent'
       return `${alias}${possessive ?? ''}`
     }),
   )

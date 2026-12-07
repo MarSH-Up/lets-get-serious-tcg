@@ -403,3 +403,24 @@ describe('fix round 3', () => {
     expect(ok(build(log, 'Hero', { known: ["Tester's Plan"] })).deviceOnlyNames).not.toContain('Tester')
   })
 })
+
+describe('fix round 4', () => {
+  const lines = (opponent: string): string[] => [`${opponent} played Othermon to the Active Spot.`]
+
+  it('two names that differ only by a space are refused, whichever side has the space', () => {
+    expect(build(game('Rival catty', 'Rivalcatty', lines('Rivalcatty')), 'Rival catty')).toEqual({ ok: false, reason: 'opponent_not_found' })
+    expect(build(game('Rivalcatty', 'Rival catty', lines('Rival catty')), 'Rivalcatty')).toEqual({ ok: false, reason: 'opponent_not_found' })
+  })
+
+  it('two names that differ only by a format mark are refused', () => {
+    expect(build(game('Rivalcatty', 'Rival​catty', lines('Rival​catty')), 'Rivalcatty')).toEqual({ ok: false, reason: 'opponent_not_found' })
+    expect(build(game('Rivalcatty', 'Rival­catty', lines('Rival­catty')), 'Rivalcatty')).toEqual({ ok: false, reason: 'opponent_not_found' })
+    expect(build(game('Rival catty', 'Rival‎ catty', lines('Rival‎ catty')), 'Rival catty')).toEqual({ ok: false, reason: 'opponent_not_found' })
+  })
+
+  it('an opponent whose name carries a format mark in every line still builds and is the opponent', () => {
+    const { input } = ok(build(game('Hero', 'Rival​catty', lines('Rival​catty')), 'Hero'))
+    expect(input.events.find(e => e.text === 'Opponent played Othermon to the Active Spot.')).toMatchObject({ actor: 'opponent' })
+    expect(JSON.stringify(input).toLowerCase()).not.toMatch(/rival|catty/)
+  })
+})
