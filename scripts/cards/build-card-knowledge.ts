@@ -18,6 +18,8 @@ import type { TcgdexClient } from './tcgdexClient.ts'
 export const CARD_SCOPE: CardScope = { source: 'tcgdex', series: ['sv', 'me'], excludedSets: ['mfb'] }
 export const ARTIFACT_PATH = 'public/cards/card-knowledge.v1.json'
 export const MAX_ARTIFACT_BYTES = 8_000_000
+// More cards than this answering 404 in one run looks like a service fault, not real gaps.
+export const MAX_NOT_FOUND_CARDS = 10
 export const CACHE_ROOT = 'data/tcgdex-cache/en'
 
 export interface BuildArgs {
@@ -43,6 +45,7 @@ export interface BuildSummary {
   setFailures: number
   invalidRecords: number
   missingSets: number
+  notFoundCards: number
 }
 
 type FailureReason = SourceFailure['reason']
@@ -50,7 +53,7 @@ type FailureReason = SourceFailure['reason']
 // Ids and schema field paths only; never response bodies.
 export interface BuildDiagnostic {
   sourceId: string
-  reason: FailureReason
+  reason: FailureReason | 'no_cards_mapped'
   issue: string | null
 }
 
@@ -119,7 +122,9 @@ async function listSetIds(client: TcgdexClient): Promise<string[]> {
     const outcome = await client.get(`/series/${seriesId}`)
     if (!outcome.ok) throw new Error(`Could not fetch series ${seriesId} (${outcome.reason}); nothing was built.`)
     const parsed = TcgdexSeries.safeParse(outcome.body)
-    if (!parsed.success) throw new Error(`Series ${seriesId} has an unexpected shape; nothing was built.`)
+    if (!parsed.success) {
+      throw new Error(`Series ${seriesId} has an unexpected shape (${firstIssue(parsed.error)}); nothing was built.`)
+    }
     for (const set of parsed.data.sets) {
       if (!CARD_SCOPE.excludedSets.includes(set.id) && !ids.includes(set.id)) ids.push(set.id)
     }
@@ -214,7 +219,11 @@ async function buildSet(client: TcgdexClient, setId: string, limitPerSet: number
     }
     cards.push(mapTcgdexCard(parsedCard.data, set, response.retrievedAt))
   }
-  return { set, cards, failures, setFailure: null, invalidCards }
+  const setFailure: BuildDiagnostic | null =
+    entries.length > 0 && cards.length === 0
+      ? { sourceId: setId, reason: 'no_cards_mapped', issue: null }
+      : null
+  return { set, cards, failures, setFailure, invalidCards }
 }
 
 export interface BuildOptions {
@@ -264,6 +273,7 @@ export async function buildCardKnowledge(
     setFailures: setFailures.length,
     invalidRecords: invalidCards.length,
     missingSets: missingSets.length,
+    notFoundCards: failures.filter((f) => f.reason === 'not_found' && f.key !== null).length,
   }
   return { artifact, text, summary, diagnostics: { setFailures, invalidCards, missingSets, failuresByReason } }
 }
@@ -292,6 +302,7 @@ async function previousSetIdsOf(deps: CliDeps, out: string): Promise<string[]> {
   try {
     return parseCardKnowledgeText(text).sets.map((set) => set.sourceId)
   } catch {
+    deps.log(`The file at ${out} exists but does not parse, so the check for vanished sets was skipped.`)
     return []
   }
 }
@@ -337,10 +348,16 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       )
       return 1
     }
-    const permanent = summary.setFailures + summary.invalidRecords + summary.missingSets
+    const tooManyNotFound = summary.notFoundCards > MAX_NOT_FOUND_CARDS
+    if (tooManyNotFound) {
+      deps.log(
+        `${summary.notFoundCards} cards were not found, more than ${MAX_NOT_FOUND_CARDS}. That looks like a service or CDN fault rather than real gaps.`,
+      )
+    }
+    const permanent = summary.setFailures + summary.invalidRecords + summary.missingSets + (tooManyNotFound ? 1 : 0)
     if (permanent > 0 && !args.acceptFailures) {
       deps.log(
-        `${permanent} permanent problem(s) (failed or missing sets, invalid records), so the artifact was not written and the previous file is untouched. Fix the cause (usually src/cards/build/tcgdexSchemas.ts) and rerun; the cache is kept. If the failures are understood and acceptable, rerun with --accept-failures.`,
+        `${permanent} permanent problem(s) (failed or missing sets, invalid records, too many cards not found), so the artifact was not written and the previous file is untouched. Fix the cause (usually src/cards/build/tcgdexSchemas.ts) and rerun; the cache is kept. If the failures are understood and acceptable, rerun with --accept-failures.`,
       )
       return 1
     }

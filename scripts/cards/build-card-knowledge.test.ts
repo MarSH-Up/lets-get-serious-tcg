@@ -11,6 +11,7 @@ import {
   buildCardKnowledge,
   CARD_SCOPE,
   MAX_ARTIFACT_BYTES,
+  MAX_NOT_FOUND_CARDS,
   parseArgs,
   refreshPredicate,
   runCli,
@@ -318,6 +319,16 @@ describe('buildCardKnowledge', () => {
     expect(summary.missingSets).toBe(1)
   })
 
+  it('names the first issue path when the series shape fails, never a value', async () => {
+    const world = baseWorld()
+    world['/series/me'] = { sets: 'secret-value' }
+    const { client } = clientFor(world)
+    const error = await buildCardKnowledge(client, args()).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toMatch(/sets: invalid_type expected array/)
+    expect((error as Error).message).not.toContain('secret-value')
+  })
+
   it('second build from the same cache is byte-identical and makes no card requests', async () => {
     const cache = memoryCache()
     const first = clientFor(baseWorld(), args(), cache)
@@ -566,6 +577,67 @@ describe('file cache and CLI (temporary directory, stubbed fetch)', () => {
     await runCli(['--out', path.join(dir, 'x.json')], deps)
     expect(lines).toContain('progress: 3 requests, 0 cache hits')
     expect(lines).toContain('progress: 6 requests, 0 cache hits')
+  })
+
+  function bigSet(listed: number, valid: number): World {
+    const world = baseWorld()
+    const ids = Array.from({ length: listed }, (_, i) => `me03-${String(i + 1).padStart(3, '0')}`)
+    world['/sets/me03'] = { ...setMe03, cards: ids.map((id, i) => ({ id, localId: String(i + 1), name: 'x' })) }
+    for (const key of Object.keys(world)) if (key.startsWith('/cards/me03')) delete world[key]
+    ids.slice(0, valid).forEach((id, i) => {
+      world[`/cards/${id}`] = { ...spinarak, id, localId: String(i + 1), name: `Mon ${i + 1}` }
+    })
+    return world
+  }
+
+  it('a loaded set whose listing has cards but maps none is a set failure, overridable', async () => {
+    const world = bigSet(3, 0)
+    const out = path.join(dir, 'x.json')
+    const refused = cliDeps(world)
+    expect(await runCli(['--out', out], refused.deps)).toBe(1)
+    expect(refused.writeText).not.toHaveBeenCalled()
+    expect(refused.lines).toContain('set failed: me03 (no_cards_mapped)')
+    expect(refused.lines.join('\n')).toMatch(/--accept-failures/)
+
+    const accepted = cliDeps(world)
+    expect(await runCli(['--out', out, '--accept-failures'], accepted.deps)).toBe(0)
+    expect(accepted.writeText).toHaveBeenCalledTimes(1)
+  })
+
+  it('an empty listing is not a failure', async () => {
+    const world = baseWorld()
+    world['/sets/me03'] = { ...setMe03, cards: [] }
+    const { deps, writeText } = cliDeps(world)
+    expect(await runCli(['--out', path.join(dir, 'x.json')], deps)).toBe(0)
+    expect(writeText).toHaveBeenCalledTimes(1)
+  })
+
+  it('more than MAX_NOT_FOUND_CARDS not_found cards refuse the write, overridable; exactly that many still write', async () => {
+    expect(MAX_NOT_FOUND_CARDS).toBe(10)
+    const out = path.join(dir, 'x.json')
+    const atLimit = cliDeps(bigSet(12, 2))
+    expect(await runCli(['--out', out], atLimit.deps)).toBe(0)
+    expect(atLimit.lines).toContain('notFoundCards: 10')
+
+    const over = cliDeps(bigSet(12, 1))
+    over.deps.cacheRoot = path.join(dir, 'cache-over')
+    expect(await runCli(['--out', out], over.deps)).toBe(1)
+    expect(over.writeText).toHaveBeenCalledTimes(0)
+    expect(over.lines).toContain('notFoundCards: 11')
+    expect(over.lines.join('\n')).toMatch(/11 cards were not found, more than 10/)
+
+    const accepted = cliDeps(bigSet(12, 1))
+    accepted.deps.cacheRoot = path.join(dir, 'cache-over')
+    expect(await runCli(['--out', out, '--accept-failures'], accepted.deps)).toBe(0)
+    expect(accepted.writeText).toHaveBeenCalledTimes(1)
+  })
+
+  it('says so when the file at --out exists but does not parse, and still builds', async () => {
+    const out = path.join(dir, 'x.json')
+    await writeFile(out, '{not json')
+    const { deps, lines } = cliDeps(baseWorld())
+    expect(await runCli(['--out', out], deps)).toBe(0)
+    expect(lines.join('\n')).toMatch(/does not parse, so the check for vanished sets was skipped/)
   })
 
   it('--delay-ms sets the spacing between request starts, default 250 ms', async () => {
