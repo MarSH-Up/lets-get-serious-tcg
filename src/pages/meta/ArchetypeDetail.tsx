@@ -149,7 +149,7 @@ function MatchupsBody(props: { data: MetaDataset; archetypeId: string; describe:
                   {mirror ? (
                     <span className="text-sm font-medium">{`Mirror · ${plural(stat.sampleSize, 'match', 'matches')} · no interval`}</span>
                   ) : (
-                    <Link to={archetypeHref(id)} className="inline-flex min-h-10 items-center truncate text-sm font-medium underline-offset-4 hover:underline">
+                    <Link to={archetypeHref(id)} className="inline-flex min-h-10 items-center truncate text-sm font-medium underline underline-offset-4">
                       {label.name}
                     </Link>
                   )}

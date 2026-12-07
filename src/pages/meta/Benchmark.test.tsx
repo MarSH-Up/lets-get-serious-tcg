@@ -302,6 +302,18 @@ describe('Benchmark (mobile)', () => {
     expect(await screen.findByText(/^The field has no matches for .* in this snapshot$/)).toBeTruthy()
   })
 
+  it('in snapshot mode it links back to the snapshot and opponent names do not open the live archetype page', async () => {
+    await seedField()
+    await db.metaSnapshots.put(sampleSnapshot())
+    await db.decks.add(deck('d1', 'My Drag', 'dragapult-ex'))
+    await db.deckVersions.add(version('v1', 'd1', 'v1'))
+    await play('m1', 'v1', 'gardevoir-ex', ['win'])
+    renderBenchmark('/meta/benchmark?snapshot=snap-1')
+    const gardevoir = await rowOf('Gardevoir ex')
+    expect(within(gardevoir).queryByRole('link')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Back to the snapshot' }).getAttribute('href')).toBe('/meta/snapshots/snap-1')
+  })
+
   it('an unknown snapshot says so', async () => {
     renderBenchmark('/meta/benchmark?snapshot=missing')
     expect(await screen.findByText('Snapshot not found')).toBeTruthy()

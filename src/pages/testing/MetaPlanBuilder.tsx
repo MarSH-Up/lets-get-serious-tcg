@@ -303,17 +303,35 @@ function Builder({ snapshots, snapshot, onPick, notFound }: { snapshots: MetaSna
   )
 }
 
+const BACK_CLASS = 'flex size-10 items-center justify-center rounded-full border border-border bg-card text-muted-foreground'
+const BACK_ICON = <svg aria-hidden width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="m15 18-6-6 6-6" /></svg>
+
+/**
+ * Back to where the builder was opened from (a snapshot, the Testing Lab); picking another snapshot replaces
+ * the entry, so one step back is always the previous page. Opened directly (no history), it leads to the Testing Lab.
+ */
+function BackButton() {
+  const navigate = useNavigate()
+  const location = useLocation()
+  if (location.key === 'default') {
+    return (
+      <Link to="/testing" aria-label="Back to Testing Lab" className={BACK_CLASS}>
+        {BACK_ICON}
+      </Link>
+    )
+  }
+  return (
+    <button type="button" aria-label="Back" className={BACK_CLASS} onClick={() => navigate(-1)}>
+      {BACK_ICON}
+    </button>
+  )
+}
+
 function Screen({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-svh flex-col bg-background">
       <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-border bg-background px-4 pt-2.5 pb-3">
-        <Link
-          to="/testing"
-          aria-label="Back to Testing Lab"
-          className="flex size-10 items-center justify-center rounded-full border border-border bg-card text-muted-foreground"
-        >
-          <svg aria-hidden width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="m15 18-6-6 6-6" /></svg>
-        </Link>
+        <BackButton />
         <h1 className="flex-1 text-lg font-semibold tracking-tight">Plan from meta</h1>
       </header>
       {children}

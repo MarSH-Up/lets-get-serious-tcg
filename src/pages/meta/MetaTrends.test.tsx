@@ -117,6 +117,7 @@ describe('Meta trends on a phone', () => {
     const tile = await waitFor(() => tileOf('Meta share by week'))
     await waitFor(() => expect(tile.textContent).toContain('46.2%'))
     expect(within(tile).getByRole('link', { name: 'Zeta Box' }).getAttribute('href')).toBe('/meta/archetypes/ext-zeta')
+    expect(within(tile).getByRole('link', { name: 'Zeta Box' }).className.split(' ')).toContain('underline')
 
     const chips = screen.getByRole('group', { name: 'Archetype' })
     expect(within(chips).getByRole('button', { name: 'Zeta Box' }).getAttribute('aria-pressed')).toBe('true')

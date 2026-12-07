@@ -394,3 +394,14 @@ describe('ArchetypeShareList', () => {
     expect(screen.getAllByRole('link')).toHaveLength(3)
   })
 })
+
+describe('links on a phone', () => {
+  it('matchup names are underlined without hover', async () => {
+    await seed()
+    renderDetail('ext-zeta')
+    const matchups = await waitFor(() => headingTile('Matchups'))
+    const link = await within(matchups).findByRole('link', { name: 'Gamma Toolbox' })
+    expect(link.className.split(' ')).toContain('underline')
+  })
+})
+

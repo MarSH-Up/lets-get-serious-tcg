@@ -19,7 +19,7 @@ import { useMetaTournaments } from '@/meta/hooks'
 import { archetypeOverall, cellStat, findCell, snapshotCellContext } from '@/meta/matrix'
 import { useMetaDataset } from '@/meta/dataset'
 import { useCompetitivePeriods } from '@/meta/periods'
-import { META_PATHS, archetypeHref } from '@/meta/paths'
+import { META_PATHS, archetypeHref, snapshotHref } from '@/meta/paths'
 import { MATRIX_EXCLUSION_ROWS, matrixExclusionsFromSnapshot } from '@/meta/snapshotExclusions'
 import { useMetaSnapshot } from '@/meta/snapshotQueries'
 import { isReadableSnapshot } from '@/meta/snapshotShape'
@@ -54,6 +54,8 @@ function writeStored(key: string, value: string): void {
 }
 
 interface MatrixView {
+  /** False for a saved snapshot: names then stay plain text, since the archetype page shows the current meta. */
+  live: boolean
   ids: string[]
   labels: Map<string, MatrixLabel>
   cells: MatchupCell[]
@@ -143,10 +145,12 @@ function MatchupsList({ view, rowId }: { view: MatrixView; rowId: string }): JSX
             <div className="grid min-w-0 flex-1">
               {mirror ? (
                 <span className="text-sm font-medium">{cell.n === 0 ? 'Mirror · No data' : `Mirror · ${plural(cell.n, 'match', 'matches')} · no interval`}</span>
-              ) : (
-                <Link to={archetypeHref(id)} className="inline-flex min-h-10 items-center truncate text-sm font-medium underline-offset-4 hover:underline">
+              ) : view.live ? (
+                <Link to={archetypeHref(id)} className="inline-flex min-h-10 items-center truncate text-sm font-medium underline underline-offset-4">
                   {label.name}
                 </Link>
+              ) : (
+                <span className="inline-flex min-h-10 items-center truncate text-sm font-medium">{label.name}</span>
               )}
               {!mirror && cell.n > 0 && (
                 <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground tabular-nums">
@@ -395,6 +399,7 @@ function LiveMatchups(): JSX.Element {
       labels.set(id, { id, name: archetype?.name ?? id, icons: archetype?.icons ?? [] })
     }
     return {
+      live: true,
       ids: matrix.archetypeIds,
       labels,
       cells: matrix.cells,
@@ -483,6 +488,7 @@ function SnapshotMatchups({ id }: { id: string }): JSX.Element {
     const extra = [...new Set(snapshot.matchupCells.map(c => c.a))].filter(a => !known.has(a)).sort()
     const { coverage } = snapshot
     return {
+      live: false,
       ids: [...snapshot.archetypes.map(a => a.archetypeId), ...extra],
       labels,
       cells: snapshot.matchupCells,
@@ -517,6 +523,9 @@ function SnapshotMatchups({ id }: { id: string }): JSX.Element {
   const sub = (
     <>
       <span className="block">{`Snapshot · ${snapshot.name} · saved ${snapshot.createdAt.slice(0, 10)}`}</span>
+      <Link to={snapshotHref(snapshot.id)} className="inline-flex min-h-10 items-center font-medium text-foreground underline underline-offset-4">
+        Back to the snapshot
+      </Link>
       <span className="block">{filterSummary({ ...snapshot.filters, datePreset: 'custom' }, snapshot.dataRange)}</span>
       {snapshot.dataRange.firstEvent && snapshot.dataRange.lastEvent && (
         <span className="block">{`First event ${snapshot.dataRange.firstEvent.slice(0, 10)} · last event ${snapshot.dataRange.lastEvent.slice(0, 10)}`}</span>

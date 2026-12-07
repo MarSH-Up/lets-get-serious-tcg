@@ -108,6 +108,8 @@ describe('MatchupMatrix (mobile)', () => {
     const gamma = within(list).getByRole('link', { name: 'Gamma Toolbox' }).closest('li') as HTMLElement
     for (const text of ['60%', '3-1-1', 'n = 5', 'Tie rate 20%', 'Small sample']) expect(gamma.textContent).toContain(text)
     expect(within(list).getByRole('link', { name: 'Gamma Toolbox' }).getAttribute('href')).toBe('/meta/archetypes/ext-gamma')
+    // Always underlined: a phone has no hover.
+    expect(within(list).getByRole('link', { name: 'Gamma Toolbox' }).className.split(' ')).toContain('underline')
     const alpha = within(list).getByRole('link', { name: 'Alpha Control' }).closest('li') as HTMLElement
     for (const text of ['100%', '1-0-0', 'n = 1', 'Small sample']) expect(alpha.textContent).toContain(text)
     expect(alpha.textContent).not.toContain('Tie rate')
@@ -521,6 +523,16 @@ describe('MatchupMatrix (mobile)', () => {
       renderMatrix('/meta/matchups?snapshot=snap-1')
       await findGrid()
       expect(tileOf('Overall').textContent).not.toContain('Small sample')
+    })
+
+    it('links back to its snapshot, and opponent names stay inside the snapshot (no link to the live page)', async () => {
+      await db.metaSnapshots.put(sampleSnapshot())
+      renderMatrix('/meta/matchups?snapshot=snap-1')
+      await findGrid()
+      expect(screen.getByRole('link', { name: 'Back to the snapshot' }).getAttribute('href')).toBe('/meta/snapshots/snap-1')
+      const list = tileOf('Matchups of Dragapult ex')
+      expect(within(list).getByText('Gardevoir ex')).toBeTruthy()
+      expect(within(list).queryByRole('link')).toBeNull()
     })
 
     it('an unknown snapshot id says so', async () => {

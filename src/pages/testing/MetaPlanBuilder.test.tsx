@@ -311,6 +311,30 @@ describe('Meta plan builder (mobile)', () => {
     expect(screen.getByText(/^Provisional/)).toBeTruthy()
   })
 
+  it('the back arrow returns to where the builder was opened from, the snapshot included', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    render(
+      <MemoryRouter initialEntries={['/meta/snapshots/snap-1', '/testing/from-meta?snapshot=snap-1']} initialIndex={1}>
+        <Routes>
+          <Route path="/testing/from-meta" element={<MetaPlanBuilder />} />
+          <Route path="/meta/snapshots/:id" element={<div>Snapshot page</div>} />
+        </Routes>
+        <Where />
+      </MemoryRouter>,
+    )
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByText('Snapshot page')).toBeTruthy()
+    expect(screen.getByTestId('where').textContent).toBe('/meta/snapshots/snap-1')
+  })
+
+  it('opened directly, the back arrow leads to the Testing Lab', async () => {
+    await db.metaSnapshots.add(sampleSnapshot())
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+    expect(screen.getByRole('link', { name: 'Back to Testing Lab' }).getAttribute('href')).toBe('/testing')
+  })
+
   it('a provisional snapshot carries a warning, and the query parameter picks the snapshot', async () => {
     const base = sampleSnapshot()
     await db.metaSnapshots.bulkAdd([

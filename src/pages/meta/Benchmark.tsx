@@ -13,7 +13,7 @@ import { useSeriesRows } from '@/hooks/useSeriesRows'
 import { useMetaDataset } from '@/meta/dataset'
 import { DEFAULT_FILTERS, useMetaFilters, type MetaFilters } from '@/meta/filters'
 import { snapshotCellContext } from '@/meta/matrix'
-import { META_PATHS, archetypeHref } from '@/meta/paths'
+import { META_PATHS, archetypeHref, snapshotHref } from '@/meta/paths'
 import { useMetaSnapshot, useMetaSnapshots } from '@/meta/snapshotQueries'
 import { isReadableSnapshot } from '@/meta/snapshotShape'
 import { UnreadableSnapshotLink } from '@/components/meta/UnreadableSnapshot'
@@ -98,14 +98,14 @@ function fieldText(row: BenchmarkRow): string {
 
 const SMALL = <span className="font-medium">Small sample</span>
 
-function RowTile({ row, label }: { row: BenchmarkRow; label: Label }): JSX.Element {
+function RowTile({ row, label, linked }: { row: BenchmarkRow; label: Label; linked: boolean }): JSX.Element {
   const { global, cell } = row
   const diff = difference(row)
   return (
     <BentoTile size="2x1" className="gap-1">
       <div className="flex min-w-0 items-center gap-3">
         <ArchetypeSprite icons={label.icons} name={label.name} size={28} />
-        {global.mirror ? (
+        {global.mirror || !linked ? (
           <h3 className="min-w-0 truncate text-sm font-semibold">
             <NameText label={label} />
           </h3>
@@ -141,7 +141,7 @@ function RowTile({ row, label }: { row: BenchmarkRow; label: Label }): JSX.Eleme
   )
 }
 
-function BenchmarkTable({ rows, labelOf }: { rows: BenchmarkRow[]; labelOf: (id: string) => Label }): JSX.Element {
+function BenchmarkTable({ rows, labelOf, linked }: { rows: BenchmarkRow[]; labelOf: (id: string) => Label; linked: boolean }): JSX.Element {
   const head = 'px-2 py-2 text-left text-xs font-medium text-muted-foreground'
   const cellClass = 'px-2 py-2 align-top tabular-nums'
   return (
@@ -169,7 +169,7 @@ function BenchmarkTable({ rows, labelOf }: { rows: BenchmarkRow[]; labelOf: (id:
                 <th scope="row" className={`${cellClass} text-left font-medium`}>
                   <span className="flex items-center gap-2">
                     <ArchetypeSprite icons={label.icons} name={label.name} size={24} />
-                    {global.mirror ? (
+                    {global.mirror || !linked ? (
                       <NameText label={label} />
                     ) : (
                       <Link to={archetypeHref(row.opponentId)} className="underline underline-offset-4">
@@ -221,11 +221,16 @@ function exclusionNotes(result: Pick<Benchmark, 'excluded' | 'missingVersion'>):
   return parts.filter(([n]) => n > 0).map(([n, text]) => `${plural(n, 'match', 'matches')} ${text}`)
 }
 
-function PageHeader({ sub }: { sub: ReactNode }): JSX.Element {
+function PageHeader({ sub, snapshotId = null }: { sub: ReactNode; snapshotId?: string | null }): JSX.Element {
   return (
     <header className="grid min-w-0 content-start gap-0.5">
       <h1 className="text-2xl font-semibold tracking-tight">Benchmark</h1>
       <p className="text-sm break-words text-muted-foreground">{sub}</p>
+      {snapshotId !== null && (
+        <Link to={snapshotHref(snapshotId)} className="inline-flex min-h-10 items-center self-start text-sm font-medium underline underline-offset-4">
+          Back to the snapshot
+        </Link>
+      )}
     </header>
   )
 }
@@ -335,7 +340,7 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
 
   if (archetypeId === null || result === null) {
     return (
-      <Frame isDesktop={isDesktop} header={<PageHeader sub="Your results against the field" />}>
+      <Frame isDesktop={isDesktop} header={<PageHeader sub="Your results against the field" snapshotId={snapshotId} />}>
         <BentoGrid>
           {sourceTile}
           <BentoTile size="2x2" to="/decks" title="Map a deck to a competitive archetype">
@@ -444,7 +449,7 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
 
   if (isDesktop) {
     return (
-      <Frame isDesktop header={<PageHeader sub="Your results against the field" />}>
+      <Frame isDesktop header={<PageHeader sub="Your results against the field" snapshotId={snapshotId} />}>
         <div className="grid grid-cols-[22rem_minmax(0,1fr)] items-start gap-4">
           <div className="flex min-w-0 flex-col gap-3">
             {sourceTile}
@@ -454,7 +459,7 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
           <div className="flex min-w-0 flex-col gap-3">
             {rowNotes}
             <BentoTile size="2x2" title={`${markedName(labelFor(archetypeId))} against the field`}>
-              {result.rows.length === 0 ? emptyRows : <BenchmarkTable rows={result.rows} labelOf={labelFor} />}
+              {result.rows.length === 0 ? emptyRows : <BenchmarkTable rows={result.rows} labelOf={labelFor} linked={source.live} />}
             </BentoTile>
             {footer}
           </div>
@@ -464,7 +469,7 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
   }
 
   return (
-    <Frame isDesktop={false} header={<PageHeader sub="Your results against the field" />}>
+    <Frame isDesktop={false} header={<PageHeader sub="Your results against the field" snapshotId={snapshotId} />}>
       <BentoGrid>
         {sourceTile}
         {deckTile}
@@ -475,7 +480,7 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
             {emptyRows}
           </BentoTile>
         ) : (
-          result.rows.map(row => <RowTile key={row.opponentId} row={row} label={labelFor(row.opponentId)} />)
+          result.rows.map(row => <RowTile key={row.opponentId} row={row} label={labelFor(row.opponentId)} linked={source.live} />)
         )}
       </BentoGrid>
       {footer}

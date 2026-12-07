@@ -202,7 +202,7 @@ function PlanLinks({ plans }: { plans: TestingPlan[] }): JSX.Element {
         <li key={plan.id}>
           <Link
             to={`/testing/${encodeURIComponent(plan.id)}`}
-            className="flex min-h-10 items-center text-sm font-medium underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="flex min-h-10 items-center text-sm font-medium underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             {plan.name}
           </Link>

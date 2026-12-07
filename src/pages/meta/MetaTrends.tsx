@@ -148,7 +148,7 @@ function ArchetypeName(props: { id: string; name: string; icons: string[] }): JS
   return (
     <span className="flex min-w-0 items-center gap-2">
       <ArchetypeSprite icons={props.icons} name={props.name} size={24} />
-      <Link to={archetypeHref(props.id)} className="inline-flex min-h-10 min-w-0 items-center truncate text-sm font-semibold underline-offset-2 hover:underline">
+      <Link to={archetypeHref(props.id)} className="inline-flex min-h-10 min-w-0 items-center truncate text-sm font-semibold underline underline-offset-2">
         {props.name}
       </Link>
     </span>

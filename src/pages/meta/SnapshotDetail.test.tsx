@@ -193,6 +193,7 @@ describe('Snapshot detail on a phone', () => {
     renderDetail()
     const link = await screen.findByRole('link', { name: 'Anti-Dragapult plan' })
     expect(link.getAttribute('href')).toBe('/testing/plan-1')
+    expect(link.className.split(' ')).toContain('underline')
     expect(screen.queryByText('Other snapshot plan')).toBeNull()
   })
 
