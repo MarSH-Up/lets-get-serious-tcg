@@ -700,12 +700,30 @@ describe('bundle v6', () => {
       ['feedback that is not an object', [{ ...REVIEW, feedback: [] }]],
       ['a createdAt that is not a string', [{ ...REVIEW, createdAt: 1 }]],
       ['a missing updatedAt', [{ ...REVIEW, updatedAt: undefined }]],
+      ['a null finding', [{ ...REVIEW, output: { ...REVIEW.output, findings: [null] } }]],
+      ['a finding without evidence', [{ ...REVIEW, output: { ...REVIEW.output, findings: [{ ...REVIEW.output.findings[0], evidence: undefined }] } }]],
+      ['a finding whose id is not a finding id', [{ ...REVIEW, output: { ...REVIEW.output, findings: [{ ...REVIEW.output.findings[0], id: '__proto__' }] } }]],
+      ['a finding whose claim is not a string', [{ ...REVIEW, output: { ...REVIEW.output, findings: [{ ...REVIEW.output.findings[0], claim: 3 }] } }]],
+      ['limitations that are not a list', [{ ...REVIEW, output: { ...REVIEW.output, limitations: 'none' } }]],
+      ['a null feedback entry', [{ ...REVIEW, feedback: { f1: null } }]],
+      ['a feedback entry without its time', [{ ...REVIEW, feedback: { f1: { verdict: 'agree' } } }]],
+      ['a feedback entry with an unknown verdict', [{ ...REVIEW, feedback: { f1: { verdict: 'maybe', at: '2026-11-30T10:00:00.000Z' } } }]],
+      ['a game review without a gameId', [{ ...REVIEW, gameId: undefined }]],
+      ['a game review whose gameId is not a string', [{ ...REVIEW, gameId: 7 }]],
+      ['a null tool call record', [{ ...REVIEW, toolCalls: [null] }]],
+      ['missing usage', [{ ...REVIEW, usage: undefined }]],
+      ['an unknown tier', [{ ...REVIEW, tier: 'max' }]],
     ])('malformed aiReviews refuse the file: %s', (_label, value) => {
       expect(() => parseWith(value)).toThrow('This backup has malformed AI reviews and was not restored')
     })
 
     it('keeps fields the reader does not know about', () => {
       expect(parseWith([{ ...REVIEW, futureField: 1 }]).aiReviews[0]).toHaveProperty('futureField', 1)
+    })
+
+    it('a series review needs no gameId', () => {
+      const series = { ...REVIEW, kind: 'series', gameId: undefined }
+      expect(parseWith([series]).aiReviews).toHaveLength(1)
     })
   })
 })

@@ -140,6 +140,63 @@ describe('ExportCsv with no matches and no decks', () => {
 })
 
 
+function restoreFile(json: string): void {
+  const file = new File([json], 'backup.json', { type: 'application/json' })
+  // jsdom's File has no text().
+  Object.defineProperty(file, 'text', { value: async () => json })
+  const { container } = render(<MemoryRouter><ExportCsv /></MemoryRouter>)
+  const input = container.querySelector('input[type="file"]') as HTMLInputElement
+  fireEvent.change(input, { target: { files: [file] } })
+}
+
+const MATCH = {
+  id: 'g1', sessionId: 'session-1', sessionDate: '2026-08-18', sessionType: 'league', location: 'Fictional Store',
+  myDeck: 'Testmon ex', myDeckVersion: 'v1', bestOf: 1, opponentDeck: 'Othermon', opponentDeckConfidence: 'certain',
+  result: 'win', firstOrSecond: 'first', setupQuality: 4, brickLevel: 'none', primaryCause: '', createdAt: '2026-08-18T10:00:00.000Z',
+} as const
+
+function v6With(aiReviews: unknown[]): string {
+  const bundle = buildExportBundle({ matches: [MATCH], sessions: [], decks: [], versions: [], archetypes: [], exportedAt: '2026-12-01T00:00:00.000Z' })
+  return JSON.stringify({ ...bundle, aiReviews })
+}
+
+describe('ExportCsv restore of AI reviews', () => {
+  beforeEach(() => {
+    toast.error.mockClear()
+    toast.success.mockClear()
+  })
+
+  it.each([
+    ['a null finding', { ...sampleReview(), output: { ...sampleReview().output, findings: [null] } }],
+    ['a null feedback entry on a review this device has', { ...sampleReview(), feedback: { f1: null } }],
+  ])('a damaged v6 file with %s is refused with a readable message and writes nothing', async (_label, damaged) => {
+    const local = sampleReview({ feedback: {} })
+    await db.aiReviews.put(local)
+    restoreFile(v6With([damaged]))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('This backup has malformed AI reviews and was not restored'))
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(await db.matchLogs.count()).toBe(0)
+    expect(await db.aiReviews.toArray()).toEqual([local])
+  })
+
+  it('a valid v6 file restores its game and its review', async () => {
+    restoreFile(v6With([sampleReview()]))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Restored 2 new and 0 existing records'))
+    expect(await db.aiReviews.toArray()).toEqual([sampleReview()])
+    expect(await db.matchLogs.count()).toBe(1)
+  })
+
+  it('a v5 file still restores and leaves the reviews alone', async () => {
+    await db.aiReviews.put(sampleReview())
+    const v5 = JSON.parse(v6With([])) as Record<string, unknown>
+    delete v5.aiReviews
+    restoreFile(JSON.stringify({ ...v5, version: 5 }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Restored 1 new and 0 existing records'))
+    expect(await db.matchLogs.count()).toBe(1)
+    expect(await db.aiReviews.toArray()).toEqual([sampleReview()])
+  })
+})
+
 describe('ExportCsv AI reviews', () => {
   it('the exported bundle carries the reviews', async () => {
     await db.decks.put({ id: 'd1', name: 'Dragapult Dusknoir', archetype: '', createdAt: '2026-08-01T00:00:00.000Z' })

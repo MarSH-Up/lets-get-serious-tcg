@@ -21,6 +21,8 @@ import type { SeriesStatus } from './series'
 import { OfficialDatasetSchema, type OfficialDatasetV1 } from '../meta/officialImport/schema'
 import { SnapshotShape } from '../meta/snapshotShape'
 import type { AiReview } from '../ai/types'
+import { ReviewOutputSchema } from '../../shared/ai/reviewOutput.ts'
+import { ToolCallRecordSchema } from '../../shared/ai/tools.ts'
 
 export const BUNDLE_FORMAT = 'lets-get-serious-export'
 export const BUNDLE_VERSION = 6
@@ -381,18 +383,41 @@ const OverrideShape = z.looseObject({
   periodId: z.string(),
 })
 
-// Validation only, like plans: the fields restore, the merge rule and the review screen rely on.
-const ReviewShape = z.looseObject({
-  id: z.string(),
-  kind: z.enum(['game', 'series']),
-  seriesId: z.string(),
-  inputHash: z.string(),
-  contentHash: z.string(),
-  output: z.looseObject({ summary: z.string(), findings: z.array(z.unknown()) }),
-  feedback: z.record(z.string(), z.unknown()),
-  createdAt: z.string(),
-  updatedAt: z.string(),
+/** One stored feedback entry: the merge rule reads `at`, the finding tile reads `verdict`. */
+const FeedbackShape = z.looseObject({
+  verdict: z.enum(['agree', 'disagree', 'unsure']),
+  at: z.string(),
 })
+
+/**
+ * Validation only, like plans: the fields restore, the merge rule and the review screen rely on. The output is the
+ * shared review schema (every finding, its id and evidence, the limitations), the tool calls are the shared record
+ * schema, and every feedback entry is checked, so a damaged file is refused before anything is written instead of
+ * failing inside the merge or on the review screen. A game review must name its game.
+ */
+const ReviewShape = z
+  .looseObject({
+    id: z.string(),
+    kind: z.enum(['game', 'series']),
+    gameId: z.string().optional(),
+    seriesId: z.string(),
+    inputHash: z.string(),
+    contentHash: z.string(),
+    parserVersion: z.number(),
+    promptVersion: z.string(),
+    model: z.string(),
+    tier: z.enum(['quick', 'deep']),
+    cardDataVersion: z.string(),
+    output: ReviewOutputSchema,
+    feedback: z.record(z.string(), FeedbackShape),
+    toolCalls: z.array(ToolCallRecordSchema),
+    usage: z.looseObject({ inputTokens: z.number(), outputTokens: z.number(), rounds: z.number() }),
+    droppedFindings: z.number(),
+    clampedFindings: z.number(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  })
+  .refine(row => row.kind !== 'game' || row.gameId !== undefined, { message: 'A game review names its game.', path: ['gameId'] })
 
 /** Validation only, like plans: an absent table is empty, a malformed one refuses the whole file. */
 function parseRows<T>(value: unknown, shape: z.ZodType, what: string): T[] {
