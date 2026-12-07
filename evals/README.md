@@ -56,7 +56,7 @@ Both are fictional and were drafted, with their annotations, by an assistant: bo
 
 ## Manual procedure for a run
 
-1. Open the deployed app (or `AI_DEV_MOCK=1 yarn dev` for a dry run of the screens; the mock review is fixed and proves nothing about quality).
+1. Open the deployed app (or `AI_DEV_MOCK=true yarn dev` for a dry run of the screens; the mock review is fixed and proves nothing about quality).
 2. Set the PTCG Live name in Settings to the fixture's `myUsername` (for example `player-01`).
 3. Import `log.txt` into a sample session (History, import log) so the game exists in the app.
 4. Open the game and run a review (quick or deep; note which, and the model shown in the review).
@@ -64,4 +64,4 @@ Both are fictional and were drafted, with their annotations, by an assistant: bo
 6. Compare by hand: for each `mustFind`, is there a finding at that turn (or, for `null`, anywhere) with the right category that says the right thing, with evidence that exists? For each `mustNotClaim`, does any finding, summary or limitation make that claim? Is `outcomeAssessment` the expected one? Record pass or fail per item, and any unsupported claim not listed.
 7. Delete the sample session afterwards if it should not stay in your data.
 
-`evals/runs/` is **not committed** (it holds model output and may hold personal context); the test skips it.
+`evals/runs/` is **not committed** (`.gitignore` lists it; it holds model output and may hold personal context); the tests skip it. `parse.test.ts` runs every fixture through parser v2 and `buildReviewInput` and checks the result is valid and leak free.

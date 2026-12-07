@@ -117,3 +117,15 @@ Developer: Mario
 - Backups are checked more carefully: a backup with a damaged saved snapshot is refused as a whole, and a damaged snapshot already on the device shows as "This snapshot cannot be read" with a Delete button instead of breaking the Snapshots page
 - Clear all data in Settings now says it also deletes saved meta snapshots, and points to the full export (JSON) as the backup to make first
 - The full export now works for someone who only has saved snapshots, plans or archetype choices; restoring says that saved snapshots are never changed, and warns about any restored snapshot larger than 1 MB
+
+Date: 2026-12-08
+Developer: Mario
+
+- AI review (M6) is wired into the app. In History, a game that has an imported PTCG Live log now shows "Review with AI"; it opens that game's review screen. Games without a log show nothing new
+- Settings has a new "AI review" section that says whether AI review is available and lets Mario turn the consent on or off for this device. There is no place to type a key: the key lives only on the server
+- AI review stays off for real use. It waits for Mario's checklist in AI_REVIEW.md: the sync checks, the OpenAI project with an enforced spending limit, the Vercel settings and, before anything else, the check that a sign-in from another database is refused. Until then only the local practice mode works (start the app with AI_DEV_MOCK=true), which shows a fixed sample review and costs nothing
+- Backups now include AI reviews with Mario's answers to each finding. Restoring keeps the newer answer for each finding, and older backups still restore as before
+- Clear all data also deletes AI reviews, and removing the sample data deletes the reviews of the sample games
+- The consent text changed earlier to say exactly what is sent, so every device will ask for consent again
+- Updated AI_REVIEW.md, ENVIRONMENT.md, DATA_MODEL.md, PLAN.md and the sync checklist (four new AI review sync checks for Mario's test database)
+- App version is now v1.10.0 (not deployed)

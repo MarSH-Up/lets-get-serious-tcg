@@ -2,23 +2,44 @@
 
 Contract for every environment variable in Let's Get Serious. `.env.example` (versioned, no values) is the machine-readable list; this file explains it. The two must always list the same variables.
 
-**Of the contract variables, only `VITE_DEXIE_CLOUD_URL` is used today.** Every other variable in the inventory is reserved for M6 (AI review). Missing M6 variables never break `yarn dev`, `yarn test`, `yarn lint` or `yarn build`.
+`VITE_DEXIE_CLOUD_URL` configures sync in the browser. Every other variable is read only on the server by the AI review functions (M6, v1.10.0), except `AI_DEV_MOCK`, which only the local dev server reads. Missing M6 variables never break `yarn dev`, `yarn test`, `yarn lint` or `yarn build`: AI review then reads as not available and the rest of the app works as before. How the feature works: `AI_REVIEW.md`.
 
 ## Inventory
 
 | Variable | Public / private | Required | Milestone | Vercel class | Purpose |
 |---|---|---|---|---|---|
 | `VITE_DEXIE_CLOUD_URL` | Public (ships in the browser bundle) | Optional. Unset = fully local, no sync | In use today | Config | Dexie Cloud database URL printed by `npx dexie-cloud create`. Turns sync on |
-| `DEXIE_CLOUD_URL` | Private (server only) | Optional until M6 | M6 | Config | Database the AI endpoint validates access tokens against |
-| `OPENAI_API_KEY` | Private (server only) | Optional until M6 | M6 | **Secret** | OpenAI credential for `POST /api/ai/review`. Dedicated OpenAI project with a hard spend limit |
-| `OPENAI_MODEL_QUICK` | Private | Optional until M6 | M6 | Config | Model for the quick review. The client cannot choose models |
-| `OPENAI_MODEL_DEEP` | Private | Optional until M6 | M6 | Config | Model for the deep review |
-| `LGS_AI_ALLOWED_USERS` | Private | Optional until M6 | M6 | Config | Allowlist of Dexie Cloud users who may call the AI endpoint. Empty = nobody |
-| `AI_REVIEW_ENABLED` | Private | Optional, default `false` | M6 | Config | Master switch. AI is off unless this is `true` |
-| `AI_MAX_INPUT_BYTES` | Private | Optional until M6 | M6 | Config | Request body size limit |
-| `AI_MAX_OUTPUT_TOKENS_QUICK` | Private | Optional until M6 | M6 | Config | `max_output_tokens` for quick reviews |
-| `AI_MAX_OUTPUT_TOKENS_DEEP` | Private | Optional until M6 | M6 | Config | `max_output_tokens` for deep reviews |
-| `AI_REQUEST_TIMEOUT_MS` | Private | Optional until M6 | M6 | Config | Timeout for the upstream OpenAI call |
+| `DEXIE_CLOUD_URL` | Private (server only) | Required for AI review | In use (M6) | Config | Database the AI endpoint validates access tokens against (`GET <url>/token/validate`). The same database as `VITE_DEXIE_CLOUD_URL`. Must be `https`, without credentials, query or fragment |
+| `OPENAI_API_KEY` | Private (server only) | Required for AI review | In use (M6) | **Secret** | OpenAI credential for `POST /api/ai/review`. Dedicated OpenAI project with a hard spend limit. Also keys the signature of the review state (see below) |
+| `OPENAI_MODEL_QUICK` | Private | Required for AI review | In use (M6) | Config | Model for the quick review. The client cannot choose models |
+| `OPENAI_MODEL_DEEP` | Private | Optional | In use (M6) | Config | Model for the deep review. Unset = the deep tier is not offered |
+| `LGS_AI_ALLOWED_USERS` | Private | Required for AI review | In use (M6) | Config | Comma separated allowlist of the `sub` claim of Dexie Cloud tokens allowed to call the AI endpoint (trimmed, A to Z lowercased). Empty = nobody |
+| `AI_REVIEW_ENABLED` | Private | Optional, default `false` | In use (M6) | Config | Master switch. AI is off unless this is exactly `true` |
+| `AI_MAX_INPUT_BYTES` | Private | Optional | In use (M6) | Config | Budget for the game plus every tool result of one review (bytes) |
+| `AI_MAX_OUTPUT_TOKENS_QUICK` | Private | Optional | In use (M6) | Config | `max_output_tokens` for quick reviews |
+| `AI_MAX_OUTPUT_TOKENS_DEEP` | Private | Optional | In use (M6) | Config | `max_output_tokens` for deep reviews |
+| `AI_REQUEST_TIMEOUT_MS` | Private | Optional | In use (M6) | Config | Timeout for one upstream OpenAI call |
+| `AI_DEV_MOCK` | Development only, not a secret | Optional | In use (M6) | **Never set on Vercel** | `true` makes `yarn dev` serve `/api/ai/review` and `/api/ai/status` from a scripted mock (no OpenAI, no Dexie Cloud). Any other value, `vite build` and every deployment ignore it |
+
+### AI review: defaults and clamps
+
+Read by `server/ai/env.ts`. A value that is not a whole number falls back to the default; the result is then clamped to the range. The feature counts as configured only when `OPENAI_API_KEY`, `OPENAI_MODEL_QUICK`, a valid `DEXIE_CLOUD_URL` and a non-empty `LGS_AI_ALLOWED_USERS` are all present; the status endpoint never says which one is missing.
+
+| Variable | Default | Accepted range |
+|---|---|---|
+| `AI_MAX_INPUT_BYTES` | 300,000 | 10,000 to 800,000 (above that the review state would outgrow its 3,000,000 byte cap) |
+| `AI_MAX_OUTPUT_TOKENS_QUICK` | 12,000 | 1,000 to 64,000 |
+| `AI_MAX_OUTPUT_TOKENS_DEEP` | 30,000 | 1,000 to 64,000 |
+| `AI_REQUEST_TIMEOUT_MS` | 90,000 | 5,000 to 120,000 |
+
+Leave the four unset unless there is a reason: the defaults are the tested values.
+
+### AI review: functions
+
+- Two Vercel Node functions, `api/ai/review.ts` (`POST /api/ai/review`) and `api/ai/status.ts` (`GET /api/ai/status`). They are separate functions, so each has its own instances, its own in-memory concurrency limiter and its own rate limit for token checks.
+- `vercel.json` gives both `"maxDuration": 300` (the Hobby maximum) and `"includeFiles": "public/cards/**"` (the card knowledge artifact). The review handler plans each model turn inside that 300 s budget; the client gives up on one round after 280 s.
+- **`OPENAI_API_KEY` also keys the review state.** Between rounds the client carries a signed state whose signature key is derived from `OPENAI_API_KEY`. Rotating the key therefore only interrupts the reviews in flight at that moment (they fail with `state_invalid` and can be started again); there is no separate secret to manage.
+- The OpenAI key, the models and the allowlist never reach the browser: the status endpoint returns only the model names, the enabled and configured flags, the caller's access and the limits.
 
 No new variable is needed for Meta Intelligence (M3, v1.7.0). Limitless Play stays keyless, and there is no Limitless serverless proxy in M1, M2 or M3:
 
@@ -90,9 +111,13 @@ Rules:
 4. Verify the feature works, then revoke the old credential at the provider.
 5. If a credential may have leaked (committed, logged, pasted anywhere), revoke it first, then rotate. Rewriting git history does not make a leaked key safe.
 
+## Local AI review without credentials (M6)
+
+`AI_DEV_MOCK=true yarn dev` mounts both AI endpoints in the Vite dev server with a scripted provider and a fixed mock token: no key, no network, no Dexie Cloud account. Settings then shows "Ready (dev mock)". The plugin runs only for `vite` (serve) in development mode, only with the exact value `true`, and never when `VERCEL`, `VERCEL_ENV` or `NODE_ENV=production` is set; `vite build` never loads it. `AI_DEV_MOCK` is not a secret and is **never set on Vercel**.
+
 ## Local functions with `vercel dev` (M6)
 
-From M6, the Vercel Functions in `/api` can run locally with `vercel dev`. Dependencies are installed with **Yarn 1** (`yarn install`), matching `vercel.json` (`installCommand: yarn install`). Put server values in `.env.local` (or pull them with `vercel env pull`, which writes an ignored file). Use development-only keys and keep `AI_REVIEW_ENABLED=false` unless you are deliberately testing the endpoint. Not needed before M6.
+The Vercel Functions in `/api` can also run locally with `vercel dev`. Dependencies are installed with **Yarn 1** (`yarn install`), matching `vercel.json` (`installCommand: yarn install`). Put server values in `.env.local` (or pull them with `vercel env pull`, which writes an ignored file). Use development-only keys and keep `AI_REVIEW_ENABLED=false` unless you are deliberately testing the endpoint.
 
 ## Variable changes require a redeploy
 
@@ -106,7 +131,13 @@ Vercel does not hot-apply variable edits. Change the value, then redeploy (Dashb
 | Sync works locally but not on a Vercel deployment | Variable missing in that environment's scope (Preview vs. Production) | Add it to the correct scope and redeploy |
 | Sync talks to the wrong database | Preview or local build uses the production URL | Use the development URL outside production |
 | Value change has no effect | Not redeployed, or `yarn dev` not restarted | Redeploy or restart |
-| AI shows "Not configured" (M6) | `AI_REVIEW_ENABLED` is not `true`, or `OPENAI_API_KEY` / model variables missing in that environment | Set the missing variables in the right scope and redeploy |
-| AI rejects a signed-in user (M6) | User not in `LGS_AI_ALLOWED_USERS`, or `DEXIE_CLOUD_URL` does not match the database the user signed in to | Fix the allowlist or URL |
+| AI review says "not available" (M6) | `AI_REVIEW_ENABLED` is not exactly `true`, or the status endpoint did not answer JSON. Locally: `yarn dev` without `AI_DEV_MOCK=true` serves no endpoint | Set the variable in the right scope and redeploy; locally use `AI_DEV_MOCK=true yarn dev` |
+| AI shows "Not configured" (M6) | `OPENAI_API_KEY`, `OPENAI_MODEL_QUICK`, an `https` `DEXIE_CLOUD_URL` or a non-empty `LGS_AI_ALLOWED_USERS` is missing in that environment | Set the missing variables in the right scope and redeploy |
+| AI shows "Sign-in verification pending" (M6) | `DATABASE_CLAIM_VERIFIED` is `false` in `server/ai/auth.ts`: every real review is refused (`not_configured`) until the owner's database binding check passes (`AI_REVIEW.md`, checklist step 7). Only the dev mock runs | Run the check; a developer then flips the constant in a commit |
+| AI rejects a signed-in user (M6) | The token's `sub` is not in `LGS_AI_ALLOWED_USERS` (the allowlist holds the `sub`, which may differ from `userId`), or `DEXIE_CLOUD_URL` does not match the database the user signed in to | Fix the allowlist or URL and redeploy |
+| `/api/ai/status` returns HTML (M6) | The function did not deploy or failed to start (for example a module resolution error); the SPA rewrite excludes `/api/`, so a working function never answers HTML | Read the Vercel function log for `api/ai/status.ts`; see `AI_REVIEW.md` checklist step 4 |
+| Review fails with `not_anonymized` (M6) | The server found a player name, an actor token or an e-mail address in what the device sent. Nothing reached OpenAI | Check that the PTCG Live name in Settings matches the log; report the game if it persists |
+| Review fails with `spend_limit` (M6) | The OpenAI project's hard spend limit was reached, or its credit balance is empty (the same code covers both) | Check the project's limit and balance in the OpenAI dashboard; raise the limit only if intended |
+| Review fails with `state_expired` (M6) | More than 15 minutes passed between two rounds of one review (the signed state lives 15 minutes) | Start the review again |
 | `yarn build` fails over missing env | Should not happen: no variable is required to build | Report it as a bug |
 | Key found in bundle or logs | A secret was put in a `VITE_` variable (for example `VITE_POKEWALLET_API_KEY`, see Known legacy exception) or logged | Revoke and rotate immediately, then remove the cause |

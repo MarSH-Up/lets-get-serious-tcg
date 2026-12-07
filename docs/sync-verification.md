@@ -192,6 +192,44 @@ Setup: as above, but both profiles run the M4 build (this branch, v1.8.0), signe
 | Expected handling | Expected by design: S comes back, unchanged, on both devices (a restore adds every snapshot that is missing). Written down so it is not mistaken for a sync bug. |
 | Check | `await db.metaSnapshots.get(S)` equals the exported row on both devices. |
 
+## M6: AI reviews (pending, needs Mario's development database)
+
+Status: **pending manual check**. Not run: the Dexie Cloud development database was not available when M6 was integrated (v1.10.0). Schema v8 adds the synced table `aiReviews` (no upgrade function). Do not roll schema v8 out to the production cloud database before these scenarios pass on the development instance and a full export backup exists. These scenarios need no OpenAI key: run both devices with `AI_DEV_MOCK=true yarn dev --port 5174` and `AI_DEV_MOCK=true yarn dev --port 5175` (the dev mock answers every review with a fixed one), and set the PTCG Live name to `player-01` in Settings on both.
+
+Setup: as above, but both profiles run the M6 build (this branch, v1.10.0), signed in to the development database with the same account. On A, import `evals/fixtures/game-001/log.txt` (Import log) as one game and sync both devices, so both hold the same game. Consent to AI review on each device (consent is per device and never syncs).
+
+### S-AI1. A review made on device A appears on B with its findings
+
+| | |
+|---|---|
+| Steps | 1. On A, History, the game, Review with AI, run the review. 2. Sync A, then B. 3. On B open the same game's review. |
+| Expected handling | B shows the same summary, findings, evidence and "Data the reviewer used" as A, without running anything (no request leaves B). |
+| Check | `await db.aiReviews.toArray()` on both devices: one row, same id, identical content. |
+
+### S-AI2. Feedback on different findings, both devices offline, converges with both kept
+
+| | |
+|---|---|
+| Steps | 1. With S-AI1 done, take both devices offline (DevTools, Network, Offline). 2. On B, answer finding f1 (for example Agree). 3. On A, answer finding f2 (for example Disagree, with a note). 4. Bring both online and sync A, then B, then A again. |
+| Expected handling | Both answers survive on both devices: feedback is written per finding (`feedback.f1`, `feedback.f2`), so the two edits merge instead of one overwriting the other. |
+| Check | `(await db.aiReviews.toArray())[0].feedback` on both devices holds `f1` from B and `f2` from A, each with its own `at`. |
+
+### S-AI3. A game deleted on A removes its review on B after sync
+
+| | |
+|---|---|
+| Steps | 1. With a review stored on both devices, delete the game (or its match) from History on A and do not undo. 2. Sync A, then B. |
+| Expected handling | The review was deleted in the same transaction as the game on A; after sync B has neither the game nor the review. |
+| Check | `await db.aiReviews.count()` is 0 on both devices; `await db.matchLogs.get(<game id>)` is undefined on both. |
+
+### S-AI4. A review created on B for a game deleted on A while B was offline
+
+| | |
+|---|---|
+| Steps | 1. Import a second game on A and sync both. 2. Take B offline. 3. On A, delete that game; sync A. 4. On B (still offline), review that game with the dev mock (needs the local dev server only). 5. Bring B online and sync both. |
+| Expected handling | The game is gone on both devices. B's review syncs as an orphan: it is hidden (History has no game to open it from, and `/history/<game id>/review` explains the game is not on this device); it is not deleted, and nothing crashes. "Clear all data" removes it. |
+| Check | `await db.aiReviews.where('gameId').equals(<game id>).count()` is 1 on both devices; History and the review route render without errors. |
+
 ## Results
 
 Fill one row per scenario per run. Record the build (git SHA or tag) of each device.
@@ -217,5 +255,9 @@ Fill one row per scenario per run. Record the build (git SHA or tag) of each dev
 |  | M4 / M4 | M4-S7 | pending |  |
 |  | v1.7.0 / M4 | M4-S8 | pending |  |
 |  | M4 / M4 | M4-S9 | pending |  |
+|  | M6 / M6 | S-AI1 | pending (dev database not available) |  |
+|  | M6 / M6 | S-AI2 | pending |  |
+|  | M6 / M6 | S-AI3 | pending |  |
+|  | M6 / M6 | S-AI4 | pending |  |
 
 Outcome: all of S1 to S8 and S10 pass (or are explicitly deferred by Mario) AND a full export backup exists, then the schema may be rolled out to the production cloud database.
