@@ -41,13 +41,14 @@ export default function Settings() {
   async function handleClearAll() {
     setClearing(true)
     try {
-      await db.transaction('rw', [db.sessions, db.decks, db.deckVersions, db.matchLogs, db.series, db.metaSnapshots], async () => {
+      await db.transaction('rw', [db.sessions, db.decks, db.deckVersions, db.matchLogs, db.series, db.metaSnapshots, db.aiReviews], async () => {
         await db.matchLogs.clear()
         await db.series.clear()
         await db.sessions.clear()
         await db.deckVersions.clear()
         await db.decks.clear()
         await db.metaSnapshots.clear()
+        await db.aiReviews.clear()
       })
       clearSession()
       clearApiKey()
@@ -452,8 +453,8 @@ export default function Settings() {
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {t(
-                    'Permanently deletes all sessions, matches, decks, versions and saved meta snapshots stored in this browser.',
-                    'Elimina permanentemente todas las sesiones, partidas, mazos, versiones y snapshots del meta guardados en este navegador.',
+                    'Permanently deletes all sessions, matches, decks, versions, saved meta snapshots and AI reviews stored in this browser.',
+                    'Elimina permanentemente todas las sesiones, partidas, mazos, versiones, snapshots del meta guardados y revisiones con IA de este navegador.',
                   )}
                 </p>
               </div>
@@ -491,6 +492,7 @@ export default function Settings() {
                 <li>{t('All logged matches', 'Todas las partidas registradas')}</li>
                 <li>{t('All decks and versions', 'Todos los mazos y versiones')}</li>
                 <li>{t('All saved meta snapshots', 'Todos los snapshots del meta guardados')}</li>
+                <li>{t('All AI reviews and their feedback', 'Todas las revisiones con IA y tus respuestas')}</li>
                 <li>{t('Your PokeWallet API key', 'Tu clave de API de PokeWallet')}</li>
               </ul>
               <Separator />

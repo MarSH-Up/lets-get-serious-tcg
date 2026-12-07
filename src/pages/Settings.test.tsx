@@ -7,6 +7,7 @@ import Settings from './Settings'
 import { db } from '../db/database'
 import { sampleSnapshot } from '../meta/__fixtures__/snapshot'
 import { resetCardKnowledgeCache } from '../cards/load'
+import { sampleReview } from '../ai/reviews/__fixtures__/review'
 import type { MatchLog, SeriesRow } from '../types'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
@@ -28,7 +29,7 @@ const game: MatchLog = {
 }
 
 beforeEach(async () => {
-  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear(), db.metaSnapshots.clear()])
+  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear(), db.metaSnapshots.clear(), db.aiReviews.clear()])
 })
 afterEach(cleanup)
 
@@ -47,7 +48,7 @@ describe('Clear all data', () => {
 
   it('says it deletes saved meta snapshots and points to the full export before continuing', async () => {
     render(<MemoryRouter><Settings /></MemoryRouter>)
-    expect(screen.getByText(/sessions, matches, decks, versions and saved meta snapshots/)).toBeTruthy()
+    expect(screen.getByText(/sessions, matches, decks, versions, saved meta snapshots/)).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear all data' }))
     const dialog = await screen.findByRole('dialog')
@@ -66,6 +67,23 @@ describe('Clear all data', () => {
 
     await waitFor(async () => expect(await db.matchLogs.count()).toBe(0))
     expect(await db.metaSnapshots.count()).toBe(0)
+  })
+})
+
+describe('Clear all data and AI reviews', () => {
+  it('Clear all data also removes AI reviews', async () => {
+    await db.matchLogs.put(game)
+    await db.aiReviews.put(sampleReview({ gameId: 'g1' }))
+    await db.aiReviews.put(sampleReview({ id: 'orphan', gameId: 'gone', inputHash: 'other' }))
+    render(<MemoryRouter><Settings /></MemoryRouter>)
+
+    expect(screen.getByText(/saved meta snapshots and AI reviews/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all data' }))
+    expect(within(await screen.findByRole('dialog')).getByText('All AI reviews and their feedback')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete everything' }))
+
+    await waitFor(async () => expect(await db.matchLogs.count()).toBe(0))
+    expect(await db.aiReviews.count()).toBe(0)
   })
 })
 

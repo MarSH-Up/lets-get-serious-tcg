@@ -299,6 +299,13 @@ export async function removeSampleData(): Promise<SampleDataCounts> {
     db.decks.filter(d => isSampleId(d.id)).toArray(),
   ])
 
+  // Reviews of the removed games and series go with them, so no orphan review keeps syncing.
+  const removedSeries = [...new Set([...seriesRows.map(r => r.id), ...matches.flatMap(m => (m.seriesId ? [m.seriesId] : []))])]
+  const reviews = await Promise.all([
+    db.aiReviews.where('gameId').anyOf(matches.map(m => m.id)).primaryKeys(),
+    db.aiReviews.where('seriesId').anyOf(removedSeries).primaryKeys(),
+  ])
+  await db.aiReviews.bulkDelete([...new Set(reviews.flat())])
   await db.matchLogs.bulkDelete(matches.map(m => m.id))
   await db.series.bulkDelete(seriesRows.map(r => r.id))
   await db.sessions.bulkDelete(sessions.map(s => s.id))
