@@ -54,3 +54,6 @@ dexie-cloud.key
 
 # Interrupted card knowledge artifact writes
 public/cards/*.tmp
+
+# AI review eval runs (local notes, never committed)
+/evals/runs/
