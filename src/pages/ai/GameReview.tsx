@@ -32,7 +32,6 @@ const NO_EVENTS: Map<string, LogEvent> = new Map()
 const SEVERITY_ORDER = { major: 0, moderate: 1, minor: 2 } as const
 const RESULT_TEXT: Record<MatchLog['result'], string> = { win: 'Win', loss: 'Loss', tie: 'Tie' }
 // The paid note is pinned by the copy test next to the consent text.
-// eslint-disable-next-line react-refresh/only-export-components
 export const PAID_NOTE = 'This starts a paid review. It costs money on the provider account. The app never repeats it on its own, but the server may send a failed step again once. A review that is cancelled or fails can still be charged for the steps already made.'
 const LINK_CLASS = 'inline-flex min-h-10 items-center text-sm font-medium underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
 

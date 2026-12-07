@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { LogEvent, ReviewGameInput } from '../../shared/ai/gameInput.ts'
-import { MAX_BODY_BYTES, MAX_TOOL_RESULT_BYTES } from '../../shared/ai/limits.ts'
+import { CONSENT_VERSION, MAX_BODY_BYTES, MAX_STATE_BYTES, MAX_TOOL_RESULT_BYTES } from '../../shared/ai/limits.ts'
 import { ErrorResponseSchema, ReviewResponseSchema } from '../../shared/ai/protocol.ts'
 import type { ReviewResponse } from '../../shared/ai/protocol.ts'
 import type { ReviewOutput } from '../../shared/ai/reviewOutput.ts'
@@ -115,7 +115,7 @@ function defaultEvents(): LogEvent[] {
 }
 
 function startBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return { kind: 'start', tier: 'quick', game: makeGame(), client: { appVersion: 'v1.10.0', consentVersion: 1 }, ...overrides }
+  return { kind: 'start', tier: 'quick', game: makeGame(), client: { appVersion: 'v1.10.0', consentVersion: CONSENT_VERSION }, ...overrides }
 }
 
 function post(body: unknown, opts: { token?: string | null; headers?: Record<string, string>; raw?: string } = {}): Request {
@@ -481,6 +481,15 @@ describe('review endpoint gates, in order', () => {
   it('deep tier without a deep model → 400', async () => {
     const { handler } = setup({ env: { ...BASE_ENV, OPENAI_MODEL_DEEP: undefined } })
     await expectError(handler, post(startBody({ tier: 'deep' })), 400, 'bad_request')
+  })
+
+  it('a start built for another consent version → 400, before the provider', async () => {
+    const { handler, provider } = setup({ script: [messageTurn(review())] })
+    for (const consentVersion of [CONSENT_VERSION - 1, CONSENT_VERSION + 1]) {
+      await expectError(handler, post(startBody({ client: { appVersion: 'v1.10.0', consentVersion } })), 400, 'bad_request')
+    }
+    expect(provider.requests).toHaveLength(0)
+    asCompleted(await expectOk(handler, post(startBody())))
   })
 
   it('start body above maxInputBytes → 413', async () => {
@@ -1327,6 +1336,14 @@ describe('first input and state size', () => {
     const atCap: Call[] = Array.from({ length: MAX_CALLS_PER_TURN }, (_, i) => ['drop_tables', {}, `call_${i}`] as Call)
     const ok = setup({ script: [toolTurn(atCap)] })
     asToolCalls(await expectOk(ok.handler, post(startBody())))
+  })
+
+  it('a paid turn whose output leaves a state above MAX_STATE_BYTES is incomplete, never "did not start"', async () => {
+    const turn = toolTurn([['get_my_matches', MATCHES_ARGS, 'call_1']])
+    const huge: ModelTurn = { ...turn, outputItems: [{ type: 'reasoning', id: 'rs_big', encrypted_content: 'x'.repeat(MAX_STATE_BYTES) }, ...turn.outputItems] }
+    const { handler, provider } = setup({ script: [huge] })
+    await expectError(handler, post(startBody()), 502, 'incomplete')
+    expect(provider.requests).toHaveLength(1)
   })
 
   it('the estimate reserves room for the most tool calls one turn may carry', () => {

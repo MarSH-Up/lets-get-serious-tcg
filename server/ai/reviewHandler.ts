@@ -1,6 +1,7 @@
 import { byteLength, findActorLeaks, findEmailLeaks, startCheckLines } from '../../shared/ai/anonymize.ts'
 import type { ReviewGameInput } from '../../shared/ai/gameInput.ts'
 import {
+  CONSENT_VERSION,
   MAX_BODY_BYTES,
   MAX_MODEL_CALLS,
   MAX_STATE_BYTES,
@@ -524,6 +525,16 @@ async function handleToolCalls(
   return toolCallsResponse(state, config, calls, serverCalls)
 }
 
+/** Seals the state after a paid turn: a state that no longer fits is an incomplete review, not one that "did not start". */
+function sealAfterTurn(state: SealedState, config: AiConfig): string {
+  try {
+    return sealState(state, config.openaiApiKey)
+  } catch (error) {
+    if (error instanceof AiError && error.code === 'state_too_large') throw new AiError('incomplete', 'state above cap after a paid turn')
+    throw error
+  }
+}
+
 function toolCallsResponse(
   state: SealedState,
   config: AiConfig,
@@ -532,7 +543,7 @@ function toolCallsResponse(
 ): ReviewResponse {
   return {
     status: 'tool_calls',
-    state: sealState(state, config.openaiApiKey),
+    state: sealAfterTurn(state, config),
     round: state.round,
     maxRounds: MAX_MODEL_CALLS,
     calls,
@@ -653,6 +664,8 @@ async function handle(request: Request, deps: ReviewDeps, trace: Trace, startedA
   const body = parseRequest(raw)
   if (body.kind === 'start') {
     trace.tier = body.tier
+    // A tab built for another consent text must not start a paid review.
+    if (body.client.consentVersion !== CONSENT_VERSION) throw new AiError('bad_request', 'consent version')
     if (raw.byteLength > config.maxInputBytes) throw new AiError('payload_too_large', 'start body above maxInputBytes')
     if (body.tier === 'deep' && config.modelDeep === null) throw new AiError('bad_request', 'deep tier is not available')
     checkGameAnonymized(body.game, await deps.cards())

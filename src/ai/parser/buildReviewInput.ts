@@ -154,7 +154,7 @@ function fitToBudget(input: ReviewGameInput, maxBytes: number): { input: ReviewG
  * actor. Labels typed by the user are scrubbed of player names (whole token,
  * fragment and glued forms); a final guard re-runs the shared schema and leak
  * checks the server will run. Possessives such as "Tester's Plan" survive only
- * for built-in trainer cards, the deck list or `knownCardNames`.
+ * for built-in trainer cards, the deck list (unless `vouchDeckList` is false) or `knownCardNames`.
  */
 export function buildReviewInput(args: {
   game: MatchLog
@@ -162,21 +162,27 @@ export function buildReviewInput(args: {
   deckVersion: DeckVersion | null
   myArchetypeId: string | null
   username: string
-  /** Card names the caller can vouch for (card data); the deck list is always included. */
+  /** Card names the caller can vouch for (card data). */
   knownCardNames?: readonly string[]
+  /**
+   * Whether the deck list vouches for its possessive card names (default true). Pass false when the server has no
+   * card data: it would refuse what only the deck list vouches for, so those log lines are removed on the device and
+   * such deck list entries are left out.
+   */
+  vouchDeckList?: boolean
   /** Byte budget of the built game (default MAX_GAME_INPUT_BYTES); pass the server's lower cap when it has one. */
   maxBytes?: number
 }): BuildResult {
   const { game, seriesRow, deckVersion, myArchetypeId } = args
+  const vouchDeckList = args.vouchDeckList ?? true
   const username = normalizeText(args.username).trim()
   if (!game.gameLog || game.gameLog.trim() === '') return { ok: false, reason: 'no_log' }
   if (username === '') return { ok: false, reason: 'username_missing' }
   if (conflictsWithLogWords(username)) return { ok: false, reason: 'name_conflicts_with_log_words' }
   if (nameTooShort(username)) return { ok: false, reason: 'name_too_short' }
 
-  const vouched = [
-    ...new Set([...(deckVersion?.deckCards ?? []).map(card => card.name), ...(args.knownCardNames ?? [])]),
-  ]
+  const deckNames = vouchDeckList ? (deckVersion?.deckCards ?? []).map(card => card.name) : []
+  const vouched = [...new Set([...deckNames, ...(args.knownCardNames ?? [])])]
   const { parsed, deviceOnlyNames, detected, foreignActors, nameAsCard } = parseGameLogV2WithNames(
     game.gameLog,
     username,
@@ -233,7 +239,8 @@ export function buildReviewInput(args: {
       testingPlanId: seriesRow?.testingPlanId ?? null,
       recorded: { result: game.result, firstOrSecond: game.firstOrSecond },
     },
-    deckList: deckList(deckVersion),
+    // Without deck list vouching, an entry whose own name reads as a player's possessive is left out.
+    deckList: deckList(deckVersion).filter(card => vouchDeckList || findActorLeaks([card.name], { cardNames: vouched }).length === 0),
     events: parsed.events,
     facts: parsed.facts,
     hiddenInformation: parsed.hiddenInformation,
@@ -246,7 +253,7 @@ export function buildReviewInput(args: {
   if (input.events.length === 0) return { ok: false, reason: 'empty' }
 
   const lines = input.events.flatMap(event => event.text.split('\n'))
-  const cardNames = [...vouched, ...input.deckList.map(card => card.name)]
+  const cardNames = vouchDeckList ? [...vouched, ...input.deckList.map(card => card.name)] : vouched
   if (findActorLeaks(lines, { cardNames }).length > 0 || findEmailLeaks(input).length > 0) {
     return { ok: false, reason: 'leak' }
   }

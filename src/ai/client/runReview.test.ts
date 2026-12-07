@@ -17,6 +17,8 @@ import { createToolContext } from '../tools/context'
 import { contentHash, inputHash } from '../reviews/hash'
 import { saveReview } from '../reviews/reviewRepo'
 import * as reviewRepo from '../reviews/reviewRepo'
+import { byteLength } from '../../../shared/ai/anonymize.ts'
+import { buildReviewInput } from '../parser/buildReviewInput'
 import { AiClientError } from './apiClient'
 import {
   describeRunFailure,
@@ -407,6 +409,22 @@ describe('runGameReview', () => {
     expect(h.post).toHaveBeenCalledTimes(2)
   })
 
+  it('consent withdrawn during a run: no further request, no_consent, and the paid step is reported', async () => {
+    let consent = true
+    const h = harness([toolCalls(['c1']), COMPLETED], {
+      hasConsent: () => consent,
+      executeTool: async () => {
+        consent = false
+        return okResult()
+      },
+    })
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('no_consent')
+    expect(error.earlierTurnsPaid).toBe(true)
+    expect(h.post).toHaveBeenCalledTimes(1)
+    expect(await db.aiReviews.count()).toBe(0)
+  })
+
   it('tool calls run sequentially with one shared context', async () => {
     const log: string[] = []
     const contexts: ToolContext[] = []
@@ -617,7 +635,67 @@ describe('runGameReview', () => {
     const h = harness([COMPLETED])
     await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
     expect(h.loadGame).toHaveBeenCalledWith('g1')
-    expect(h.build).toHaveBeenCalledWith({ game: GAME, seriesRow: null, deckVersion: null, myArchetypeId: null, username: USERNAME })
+    expect(h.build).toHaveBeenCalledWith({
+      game: GAME,
+      seriesRow: null,
+      deckVersion: null,
+      myArchetypeId: null,
+      username: USERNAME,
+      vouchDeckList: true,
+      maxBytes: 200_000,
+    })
+  })
+
+  it('without card data on the server the deck list vouches for nothing, here and in the build', async () => {
+    const none: AiStatus = { ...STATUS, cardDataVersion: 'none' }
+    const h = harness([COMPLETED], { status: none })
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    expect(h.build).toHaveBeenCalledWith(expect.objectContaining({ vouchDeckList: false }))
+    const own = makeInput({
+      deckList: [{ name: "Carol's Othermon", setCode: null, number: null, quantity: 1 }],
+      events: [{ ...event(1, "Player attached Probe Energy to Carol's Othermon."), cards: ["Carol's Othermon"] }],
+    })
+    const refused = harness([COMPLETED], { status: none }, own)
+    expect((await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, refused.deps))).reason).toBe('leak')
+    expect(refused.post).not.toHaveBeenCalled()
+  })
+
+  it("the game's byte budget follows the server's input cap: two thirds of it, never above the default", async () => {
+    const h = harness([COMPLETED], { status: { ...STATUS, limits: { ...STATUS.limits, maxInputBytes: 30_000 } } })
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    expect(h.build).toHaveBeenCalledWith(expect.objectContaining({ maxBytes: 20_000 }))
+  })
+
+  it('a long game is trimmed on the device under the budget of a low server cap', async () => {
+    const filler = Array.from({ length: 600 }, () => 'player-01 drew a card.')
+    const log = [
+      'player-01 drew 7 cards for the opening hand.',
+      'player-02 drew 7 cards for the opening hand.',
+      "player-01's Turn",
+      "player-02's Turn",
+      ...filler,
+    ].join('\n')
+    const longGame = {
+      id: 'g1',
+      sessionDate: '2026-11-29',
+      sessionType: 'league',
+      myDeck: 'Testmon',
+      opponentDeck: 'Other',
+      opponentDeckConfidence: 'unsure',
+      result: 'win',
+      firstOrSecond: 'first',
+      gameLog: log,
+    } as unknown as MatchLog
+    const h = harness([COMPLETED], {
+      status: { ...STATUS, limits: { ...STATUS.limits, maxInputBytes: 30_000 } },
+      build: buildReviewInput,
+      loadGame: async () => ({ game: longGame, seriesRow: null, deckVersion: null, myArchetypeId: null }),
+    })
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    const start = h.post.mock.calls[0][0]
+    if (start.kind !== 'start') throw new Error('expected a start request')
+    expect(byteLength(start.game)).toBeLessThanOrEqual(20_000)
+    expect(start.game.stats.truncated).toBe(true)
   })
 
   it.each<[string, Partial<AiStatus>]>([

@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
+import { CONSENT_VERSION } from '../../shared/ai/limits.ts'
 import { ReviewResponseSchema, StatusResponseSchema } from '../../shared/ai/protocol.ts'
+import { buildReviewInput } from '../../src/ai/parser/buildReviewInput.ts'
+import { CLEAN_GAME, ME } from '../../src/ai/parser/__fixtures__/logs.ts'
+import type { DeckVersion, MatchLog } from '../../src/types/index.ts'
 import { DATABASE_CLAIM_VERIFIED } from '../ai/auth.ts'
+import { EMPTY_CARD_SOURCE } from '../ai/cardKnowledge.ts'
 import { fixtureCardSource } from '../ai/testing/cardFixture.ts'
 import { aiDevMock, createDevMockHandlers, DEV_MOCK_TOKEN, devMockAllowed } from './aiDevPlugin.ts'
 
@@ -97,7 +102,7 @@ describe('dev mock handlers', () => {
     expect(statusBody).toMatchObject({ enabled: true, configured: true, devMock: true, access: 'allowed' })
 
     const first = ReviewResponseSchema.parse(
-      await (await review(post({ kind: 'start', tier: 'quick', game, client: { appVersion: 'dev', consentVersion: 1 } }))).json(),
+      await (await review(post({ kind: 'start', tier: 'quick', game, client: { appVersion: 'dev', consentVersion: CONSENT_VERSION } }))).json(),
     )
     if (first.status !== 'tool_calls') throw new Error('expected tool_calls')
     expect(first.calls.map((c) => c.name)).toEqual(['get_my_matches'])
@@ -126,7 +131,58 @@ describe('dev mock handlers', () => {
 
   it('refuses any token other than the dev mock token', async () => {
     const { review } = createDevMockHandlers({ cards: async () => fixtureCardSource() })
-    const response = await review(post({ kind: 'start', tier: 'quick', game, client: { appVersion: 'dev', consentVersion: 1 } }, 'test-token'))
+    const response = await review(post({ kind: 'start', tier: 'quick', game, client: { appVersion: 'dev', consentVersion: CONSENT_VERSION } }, 'test-token'))
     expect(response.status).toBe(401)
+  })
+})
+
+describe('dev mock without card data', () => {
+  const recorded = {
+    id: 'game-1',
+    seriesId: 'series-1',
+    sessionId: 'session-1',
+    sessionDate: '2026-11-20',
+    sessionType: 'league_cup',
+    location: 'Fictional Game Store',
+    myDeck: 'Testmon ex',
+    myDeckVersion: 'v3',
+    bestOf: 3,
+    opponentDeck: 'Othermon',
+    opponentDeckConfidence: 'likely',
+    result: 'win',
+    firstOrSecond: 'second',
+    setupQuality: 4,
+    brickLevel: 'none',
+    primaryCause: 'none',
+    format: 'standard',
+    gameNumber: 2,
+    gameLog: CLEAN_GAME,
+    createdAt: '2026-11-20T10:00:00.000Z',
+  } as MatchLog
+  const version: DeckVersion = {
+    id: 'version-3',
+    deckId: 'deck-1',
+    versionLabel: 'v3',
+    createdAt: '2026-11-01T10:00:00.000Z',
+    deckCards: [
+      { pokewalletId: 'pw-1', name: 'Testmon', setCode: 'TST', setName: 'Test Set', cardNumber: '12', quantity: 3 },
+      { pokewalletId: 'pw-2', name: "Tester's Plan", setCode: 'TST', setName: 'Test Set', cardNumber: '80', quantity: 4 },
+    ],
+  }
+  const start = async (vouchDeckList: boolean): Promise<Response> => {
+    const built = buildReviewInput({ game: recorded, seriesRow: null, deckVersion: version, myArchetypeId: null, username: ME, vouchDeckList })
+    if (!built.ok) throw new Error(`build failed: ${built.reason}`)
+    const { review } = createDevMockHandlers({ cards: async () => EMPTY_CARD_SOURCE })
+    return review(post({ kind: 'start', tier: 'quick', game: built.input, client: { appVersion: 'dev', consentVersion: CONSENT_VERSION } }))
+  }
+
+  it('a game whose deck lists a possessive card is accepted when the deck list does not vouch', async () => {
+    const response = await start(false)
+    expect(response.status).toBe(200)
+  })
+
+  it('the same game built with deck list vouching is refused by a server without card data', async () => {
+    const response = await start(true)
+    expect(response.status).toBe(422)
   })
 })

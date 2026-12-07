@@ -12,7 +12,7 @@ import {
 import { clampReviewText } from '../../../shared/ai/reviewOutput.ts'
 import { toolResultSchema, type ToolResult } from '../../../shared/ai/tools.ts'
 import { createScrubber, customIdHoldsName, normalizeText } from '../parser/anonymizeLog'
-import type { buildReviewInput } from '../parser/buildReviewInput'
+import { MAX_GAME_INPUT_BYTES, type buildReviewInput } from '../parser/buildReviewInput'
 import { assertHashingAvailable, contentHash, inputHash } from '../reviews/hash'
 import { findByInputHash, saveReview, type NewReview } from '../reviews/reviewRepo'
 import type { ToolContext } from '../tools/context'
@@ -215,11 +215,17 @@ function holdsName(node: unknown, found: (text: string) => boolean): boolean {
 }
 
 /**
- * Card names the actor check may read as cards, not players: only the user's own deck list. Never names taken from
- * the input under check (an event's card group could vouch for its own possessive, for example "Carol's Othermon").
+ * Card names the actor check may read as cards, not players: only the user's own deck list, and only while the server
+ * has card data (without it the server vouches for none of them). Never names taken from the input under check (an
+ * event's card group could vouch for its own possessive, for example "Carol's Othermon").
  */
-function knownCardNames(input: ReviewGameInput): string[] {
-  return [...new Set(input.deckList.map(card => card.name))]
+function knownCardNames(input: ReviewGameInput, vouchDeckList: boolean): string[] {
+  return vouchDeckList ? [...new Set(input.deckList.map(card => card.name))] : []
+}
+
+/** The server without card data ('none') vouches for no deck list name, so the device must not either. */
+function deckListVouches(status: AiStatus): boolean {
+  return status.cardDataVersion !== 'none'
 }
 
 /** The text of a start input a name could hide in: events, facts, the typed labels and the archetype ids (other ids and the public deck list are not scanned). */
@@ -229,12 +235,12 @@ function inputText(input: ReviewGameInput): unknown[] {
 }
 
 /** The shared checks plus the device-only names, run locally before anything leaves the device; the server re-checks. */
-function assertSendable(candidate: ReviewGameInput, found: (text: string) => boolean): ReviewGameInput {
+function assertSendable(candidate: ReviewGameInput, found: (text: string) => boolean, vouchDeckList: boolean): ReviewGameInput {
   const parsed = ReviewGameInputSchema.safeParse(candidate)
   if (!parsed.success) return fail('leak')
   const input = parsed.data
   // The same lines the server's check reads; only the vouched card names differ (here: the deck list).
-  if (findActorLeaks(startCheckLines(input), { cardNames: knownCardNames(input) }).length > 0) return fail('leak')
+  if (findActorLeaks(startCheckLines(input), { cardNames: knownCardNames(input, vouchDeckList) }).length > 0) return fail('leak')
   if (findEmailLeaks(input).length > 0) return fail('leak')
   if (holdsName(inputText(input), found)) return fail('leak')
   return input
@@ -286,17 +292,21 @@ async function prepareInput(args: { gameId: string; tier: ReviewTier; signal: Ab
   if (loaded === null) fail('game_not_found')
 
   const username = deps.username()
+  const vouchDeckList = deckListVouches(status)
   const built = deps.build({
     game: loaded.game,
     seriesRow: loaded.seriesRow,
     deckVersion: loaded.deckVersion,
     myArchetypeId: loaded.myArchetypeId,
     username,
+    vouchDeckList,
+    // Two thirds of the server's input cap, as the default is of the default cap: the game leaves room for tool results.
+    maxBytes: Math.min(MAX_GAME_INPUT_BYTES, Math.floor((status.limits.maxInputBytes * 2) / 3)),
   })
   if (!built.ok) fail(built.reason)
   const scrubNames = [username, ...built.deviceOnlyNames]
   const isName = nameFinder(scrubNames)
-  const input = assertSendable(built.input, isName)
+  const input = assertSendable(built.input, isName, vouchDeckList)
 
   const [inputKey, contentKey] = await Promise.all([
     inputHash({ promptVersion, model, tier: args.tier, cardDataVersion, input }),
@@ -563,6 +573,8 @@ async function executeLocked(
       toolResults.push({ callId: call.callId, result: sendableResult(result, call.name, prepared) })
     }
     throwIfAborted(signal)
+    // Consent withdrawn in Settings during the run: the next step is not sent.
+    if (!deps.hasConsent()) fail('no_consent')
     request = { kind: 'continue', state: response.state, toolResults }
   }
 }
