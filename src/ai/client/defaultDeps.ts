@@ -30,6 +30,24 @@ export const localRunDeps: Pick<RunDeps, 'loadGame' | 'username' | 'build'> = {
   build: buildReviewInput,
 }
 
+/**
+ * A placeholder status for `previewReview` when the real status is not ready (offline, signed out, not consented):
+ * the preview needs one only to build the anonymized input, and its keys and `existing` are meaningless then.
+ * Never used for a run: a run needs the server's own status.
+ */
+export const LOCAL_PREVIEW_STATUS: AiStatus = {
+  protocol: 1,
+  enabled: true,
+  configured: true,
+  devMock: false,
+  access: 'allowed',
+  accessReason: null,
+  promptVersion: 'local-preview',
+  cardDataVersion: 'local-preview',
+  tiers: { quick: 'local-preview', deep: null },
+  limits: { maxInputBytes: 300_000, maxToolRounds: 4, maxToolCalls: 12, maxFindings: 8 },
+}
+
 /** The production wiring of the review runner. */
 export function defaultRunDeps(status: AiStatus): RunDeps {
   return {

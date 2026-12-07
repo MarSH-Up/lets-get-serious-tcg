@@ -28,6 +28,9 @@ export function failureText(reason: RunFailure, earlierTurnsPaid = false): strin
   return describeRunFailure(reason, earlierTurnsPaid)
 }
 
+/** The runner's sentence for a cancel after a paid step (its describeRunFailure has no cost sentence for `cancelled`). */
+export const CANCELLED_AFTER_PAID_TEXT = 'The review was cancelled. Nothing was saved. Earlier steps of this review were already charged.'
+
 /** Failures after which a new, deliberate paid run may help. The server's own `retryable` flag adds to this list. */
 export const RETRY_REASONS: ReadonlySet<RunFailure> = new Set<RunFailure>([
   'busy',
@@ -107,15 +110,29 @@ export const CONFIDENCE_LABEL: Record<ReviewOutput['findings'][number]['confiden
   high: 'High',
 }
 
-/** The informed-consent points, in plain words. Changing the facts here means bumping CONSENT_VERSION. */
+/**
+ * The informed-consent points, in plain words. They describe what the code really does (see buildReviewInput and the
+ * tool context). Changing the facts here means bumping CONSENT_VERSION in shared/ai/limits.ts.
+ */
 export const CONSENT_POINTS: string[] = [
-  'What is sent: the anonymized log of the game you review and your deck list. When the reviewer asks, it also gets your match records, testing plans, deck versions and the meta data you downloaded.',
-  'What is replaced: the two player names of the game become "Player" and "Opponent", tournament players become aliases, and e-mail addresses and links are removed.',
-  'What is sent exactly as you typed it, after those replacements: the names you gave to custom opponent decks and custom archetypes, plan names and hypotheses, deck version labels and hypotheses, and card names from a pasted list.',
-  'The limits of the replacement: web addresses without a prefix and addresses written out in words are not detected. A name inside your own labels is only removed when it is one of the names in this game\'s log.',
-  'What is never sent: your PTCG Live name, your notes, your loss causes and other self-assessment, locations, session details, and raw logs outside this game.',
-  'Who receives it: the model provider configured on the server, through this app\'s own server, which stores nothing.',
+  'What is sent about the game you review: its anonymized log, your deck list, and the game\'s own facts: the date, the format, the type of session, best-of and game number, the recorded result, your deck\'s name and the opponent deck\'s name.',
+  'What is sent when the reviewer asks: your match records, testing plans, deck versions and the meta data you downloaded.',
+  'What is replaced: the two player names of the game become "Player" and "Opponent", and tournament players become aliases.',
+  'E-mail addresses and links are removed from the data the reviewer asks for. In the game itself, a deck or opponent label that contains an e-mail address is removed whole, a log line that contains one stops the review, and links in the game\'s labels are NOT removed.',
+  'A log line the app cannot read is sent only as a placeholder, never its text.',
+  'What is sent exactly as you typed it, after those replacements: your own deck\'s name, a free-text opponent deck name, the names you gave to custom opponent decks and custom archetypes, plan names and hypotheses, deck version labels and hypotheses, and card names from a pasted list.',
+  'The limits of the replacement: web addresses without a prefix and addresses written out in words are not detected, and a name inside your own labels is only removed when it is one of the names in this game\'s log.',
+  'What is never sent: your PTCG Live name, your opponent\'s player name, your notes, your loss causes and other self-assessment, the location, the session\'s goal and notes, and logs of other games.',
+  'Who receives it: this app\'s own server passes it on, keeps no copy and logs only technical metadata. The model provider receives it to produce the review and may keep requests for a limited time for abuse monitoring, under its own policy.',
   'Tournament results are public data, and a placing can identify a player.',
-  'A review costs money on the owner\'s provider account. It is never repeated automatically.',
+  'A review costs money on the owner\'s provider account and is never repeated automatically. A review that is cancelled or fails can still have been charged for the steps already made.',
   'This choice is kept on this device only. You can turn it off any time in Settings.',
 ]
+
+/** One extra plain sentence under some availability texts. */
+export const AVAILABILITY_HELP: Partial<Record<AiAvailability['state'], string>> = {
+  unavailable: 'If you are offline or the server did not answer, the status could not be read. Check your connection and check again.',
+  verification_pending: 'The owner has not yet confirmed the sign-in check for this deployment.',
+}
+
+export const CONSENT_INTRO = 'Read this before you agree. No game data is sent until you start a review.'

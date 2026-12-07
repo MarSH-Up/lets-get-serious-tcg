@@ -28,6 +28,10 @@ vi.mock('@/hooks/useCloudSync', () => ({
   useCloudSync: () => ({ enabled: true, signedIn: cloud.signedIn, phase: 'in-sync', label: 'Up to date' }),
   signIn: vi.fn(async () => undefined),
 }))
+vi.mock('@/ai/client/authToken', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/ai/client/authToken')>()),
+  getAccessToken: async () => 'token',
+}))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 let desktop = false
@@ -228,15 +232,16 @@ function harness(script: Array<ReviewResponse | Error | (() => Promise<ReviewRes
 function renderScreen(options: { status?: AiStatus | null; h?: Harness; fetchImpl?: typeof fetch } = {}) {
   const h = options.h ?? harness()
   const fetchImpl = options.fetchImpl ?? statusFetch(options.status === undefined ? READY : options.status)
-  const view = render(
+  const tree = (
     <MemoryRouter initialEntries={[gameReviewHref('game-1')]}>
       <Routes>
         <Route path="/history/:id/review" element={<GameReview runDeps={h.runDeps} statusDeps={{ fetch: fetchImpl }} />} />
         <Route path="/history" element={<div>History page</div>} />
       </Routes>
-    </MemoryRouter>,
+    </MemoryRouter>
   )
-  return { ...view, h }
+  const view = render(tree)
+  return { ...view, h, tree }
 }
 
 beforeEach(async () => {
@@ -434,6 +439,226 @@ describe('GameReview access and charges', () => {
   })
 })
 
+
+describe('GameReview failures and notices', () => {
+  const COMPLETED_RESPONSE: ReviewResponse = { status: 'completed', review: makeOutput(), meta: META }
+
+  it('after spend_limit the paid button is gone until the message is dismissed', async () => {
+    giveConsent(NOW.toISOString())
+    const h = harness([new AiClientError('spend_limit', false)])
+    renderScreen({ h })
+    fireEvent.click(await reviewButton())
+    expect(await screen.findByText('The review did not start')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /review (this game|again)/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(await reviewButton()).toBeTruthy()
+    expect(h.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('state_expired says the review ended, offers Try again as a new paid run and titles it as not started', async () => {
+    giveConsent(NOW.toISOString())
+    renderScreen({ h: harness([new AiClientError('state_expired', true)]) })
+    fireEvent.click(await reviewButton())
+    expect(await screen.findByText('The review took too long and expired. Start it again.')).toBeTruthy()
+    expect(screen.getByText('The review did not start')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /review this game/i })).toBeNull()
+  })
+
+  it('a failure after a paid turn is titled as not finished', async () => {
+    giveConsent(NOW.toISOString())
+    renderScreen({
+      h: harness([
+        { status: 'tool_calls', state: 's1', round: 1, maxRounds: 4, calls: [{ callId: 'c1', name: 'get_my_matches', arguments: '{}' }], serverCalls: [] },
+        new AiClientError('state_too_large', false),
+      ]),
+    })
+    fireEvent.click(await reviewButton())
+    expect(await screen.findByText('The review did not finish')).toBeTruthy()
+  })
+
+  it('save failed shows the review read-only and Save again stores it without a new request', async () => {
+    giveConsent(NOW.toISOString())
+    const h = harness([COMPLETED_RESPONSE])
+    const add = vi.spyOn(db.aiReviews, 'add').mockRejectedValueOnce(new Error('disk full'))
+    renderScreen({ h })
+    fireEvent.click(await reviewButton())
+    expect(await screen.findByText('The review finished but was not saved')).toBeTruthy()
+    expect(screen.getByText(/Leaving this screen loses this review/)).toBeTruthy()
+    expect(screen.getByText('Decided by play')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Agree' })).toBeNull()
+    expect(await db.aiReviews.count()).toBe(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Save again' }))
+    await waitFor(async () => expect(await db.aiReviews.count()).toBe(1))
+    await waitFor(() => expect(screen.queryByText('The review finished but was not saved')).toBeNull())
+    expect(h.post).toHaveBeenCalledTimes(1)
+    add.mockRestore()
+  })
+
+  it('Save again applies the version mismatch rule: the status is fetched again', async () => {
+    giveConsent(NOW.toISOString())
+    let calls = 0
+    const fetchImpl = (async () => {
+      calls += 1
+      return new Response(JSON.stringify(READY), { status: 200 })
+    }) as unknown as typeof fetch
+    const h = harness([{ status: 'completed', review: makeOutput(), meta: { ...META, model: 'model-x' } }])
+    const add = vi.spyOn(db.aiReviews, 'add').mockRejectedValueOnce(new Error('disk full'))
+    renderScreen({ h, fetchImpl })
+    fireEvent.click(await reviewButton())
+    fireEvent.click(await screen.findByRole('button', { name: 'Save again' }))
+    await waitFor(() => expect(calls).toBe(2))
+    expect(await db.aiReviews.count()).toBe(1)
+    add.mockRestore()
+  })
+
+  it('a Cancel that did not stop the charge is told plainly and survives the status re-check, with the chosen depth', async () => {
+    giveConsent(NOW.toISOString())
+    let resolvePost: (response: ReviewResponse) => void = () => {}
+    const h = harness([() => new Promise<ReviewResponse>(resolve => (resolvePost = resolve))])
+    let calls = 0
+    const fetchImpl = (async () => {
+      calls += 1
+      return new Response(JSON.stringify(READY), { status: 200 })
+    }) as unknown as typeof fetch
+    renderScreen({ h, fetchImpl })
+    fireEvent.click(await screen.findByRole('button', { name: 'Deep' }))
+    fireEvent.click(await reviewButton())
+    const cancel = await screen.findByRole('button', { name: 'Cancel' })
+    await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1))
+    fireEvent.click(cancel)
+    // The paid answer lands in the same instant; the version differs from the status, so the screen re-checks it.
+    resolvePost({ status: 'completed', review: makeOutput(), meta: { ...META, tier: 'deep', model: 'model-x' } })
+    expect(await screen.findByText(/The review had already finished when you cancelled, so it was saved/)).toBeTruthy()
+    expect(screen.getByText(/Steps already made may have been charged/)).toBeTruthy()
+    await waitFor(() => expect(calls).toBe(2))
+    expect(await screen.findByText('Decided by play')).toBeTruthy()
+    expect(screen.getByText(/The review had already finished when you cancelled/)).toBeTruthy()
+    expect(await db.aiReviews.count()).toBe(1)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Deep' }).getAttribute('aria-pressed')).toBe('true'))
+  })
+
+  it('a cancel after a paid step is quiet but says those steps were charged', async () => {
+    giveConsent(NOW.toISOString())
+    const h = harness([
+      { status: 'tool_calls', state: 's1', round: 1, maxRounds: 4, calls: [{ callId: 'c1', name: 'get_my_matches', arguments: '{}' }], serverCalls: [] },
+    ])
+    h.executeTool.mockImplementation(() => new Promise(() => {}))
+    renderScreen({ h })
+    fireEvent.click(await reviewButton())
+    await screen.findByText('Looking at your matches against this archetype')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByText('The review was cancelled. Nothing was saved. Earlier steps of this review were already charged.')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(await db.aiReviews.count()).toBe(0)
+  })
+
+  it('a cancel before any paid step shows no notice at all', async () => {
+    giveConsent(NOW.toISOString())
+    const h = harness([() => new Promise<ReviewResponse>(() => {})])
+    renderScreen({ h })
+    fireEvent.click(await reviewButton())
+    await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull())
+    expect(screen.queryByText(/already charged/)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('a double tap on Review sends one request', async () => {
+    giveConsent(NOW.toISOString())
+    const h = harness([() => new Promise<ReviewResponse>(() => {})])
+    renderScreen({ h })
+    const button = await reviewButton()
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1))
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(h.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('consent withdrawn elsewhere: the tile comes back on a storage event and a tap sends nothing', async () => {
+    giveConsent(NOW.toISOString())
+    const h = harness()
+    renderScreen({ h })
+    await reviewButton()
+    localStorage.removeItem(CONSENT_KEY)
+    fireEvent(window, new Event('storage'))
+    expect(await screen.findByRole('button', { name: /turn on ai review/i })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /review this game/i })).toBeNull()
+    expect(h.post).not.toHaveBeenCalled()
+  })
+
+  it('consent withdrawn between render and tap: nothing is sent and the consent tile returns', async () => {
+    giveConsent(NOW.toISOString())
+    const h = harness()
+    renderScreen({ h })
+    const button = await reviewButton()
+    localStorage.removeItem(CONSENT_KEY)
+    fireEvent.click(button)
+    expect(await screen.findByText(/accept the consent first/)).toBeTruthy()
+    expect(await screen.findByRole('button', { name: /turn on ai review/i })).toBeTruthy()
+    expect(h.post).not.toHaveBeenCalled()
+  })
+
+  it('the running tile and Cancel stay while the availability goes back to loading', async () => {
+    giveConsent(NOW.toISOString())
+    const h = harness([() => new Promise<ReviewResponse>(() => {})])
+    const view = renderScreen({ h })
+    fireEvent.click(await reviewButton())
+    await screen.findByRole('button', { name: 'Cancel' })
+    cloud.signedIn = false
+    view.rerender(view.tree)
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    expect(screen.getByText('Reviewing this game')).toBeTruthy()
+  })
+
+  it('Sign in is a 44 px target and the failure message announces itself', async () => {
+    cloud.signedIn = false
+    giveConsent(NOW.toISOString())
+    renderScreen()
+    const signInButton = await screen.findByRole('button', { name: 'Sign in' })
+    expect(signInButton.className).toMatch(/min-h-11/)
+  })
+
+  it('the finished review is announced and focus moves to its summary heading', async () => {
+    giveConsent(NOW.toISOString())
+    renderScreen({ h: harness([COMPLETED_RESPONSE]) })
+    fireEvent.click(await reviewButton())
+    const heading = await screen.findByRole('heading', { name: 'Summary' })
+    await waitFor(() => expect(document.activeElement).toBe(heading))
+    expect(screen.getByText('The review is ready.')).toBeTruthy()
+  })
+
+  it('older reviews that no longer match the game are marked stale too, and say why their evidence is not shown', async () => {
+    await seedReview({ contentHash: 'old-1' })
+    await seedReview({ contentHash: 'old-2' })
+    renderScreen()
+    fireEvent.click(await screen.findByRole('button', { name: /show older reviews/i }))
+    await waitFor(() => expect(screen.getAllByText('Written for an earlier version of this game')).toHaveLength(2))
+    expect(screen.queryByText('evidence unavailable')).toBeNull()
+  })
+
+  it('no "evidence unavailable" flashes while the game is still being read', async () => {
+    await seedReview()
+    renderScreen()
+    await screen.findByText('Decided by play')
+    expect(screen.queryByText('evidence unavailable')).toBeNull()
+  })
+
+  it('the status check failing offers its own help and Check again', async () => {
+    renderScreen({ status: null })
+    expect(await screen.findByText(/the status could not be read/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy()
+  })
+
+  it('verification pending explains itself in one plain sentence', async () => {
+    renderScreen({ status: { ...READY, configured: false, access: 'denied', accessReason: 'verification_pending' } })
+    expect(await screen.findByText('The owner has not yet confirmed the sign-in check for this deployment.')).toBeTruthy()
+  })
+})
+
 describe('GameReview runner wiring', () => {
   it('cancelling aborts the request: the fetch sees an aborted signal and nothing is saved', async () => {
     giveConsent(NOW.toISOString())
@@ -584,8 +809,10 @@ describe('GameReview saved reviews', () => {
     renderScreen()
     expect(await screen.findByText('This game changed after the review')).toBeTruthy()
     expect(await screen.findByRole('button', { name: /review again/i })).toBeTruthy()
-    // The old review is still shown, but its event ids no longer point at this game's events.
-    expect(screen.getAllByText('evidence unavailable').length).toBeGreaterThan(0)
+    // The old review is still shown, but its event ids no longer point at this game's events: say why, not "unavailable".
+    expect((await screen.findAllByText('The game changed after this review')).length).toBeGreaterThan(0)
+    expect(screen.queryByText('evidence unavailable')).toBeNull()
+    expect(screen.getByText('Written for an earlier version of this game')).toBeTruthy()
   })
 
   it('dropped findings are disclosed', async () => {
@@ -655,12 +882,14 @@ describe('GameReview layout', () => {
     await seedReview()
     const mobile = renderScreen()
     await screen.findByText('Decided by play')
+    await waitFor(() => expect(screen.queryByText('Loading the game')).toBeNull())
     const mobileText = mobile.container.textContent
     mobile.unmount()
     cleanup()
     desktop = true
     const wide = renderScreen()
     await screen.findByText('Decided by play')
+    await waitFor(() => expect(screen.queryByText('Loading the game')).toBeNull())
     expect(wide.container.textContent?.replace(/\s+/g, ' ')).toBe(mobileText?.replace(/\s+/g, ' '))
     expect(wide.container.querySelector('.grid-cols-\\[minmax\\(0\\,2fr\\)_minmax\\(0\\,3fr\\)\\]')).not.toBeNull()
   })

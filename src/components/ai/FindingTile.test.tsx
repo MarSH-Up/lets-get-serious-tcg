@@ -128,4 +128,31 @@ describe('FindingTile', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Disagree' }))
     expect(onFeedback).toHaveBeenLastCalledWith(null)
   })
+
+  it('says why a log event cannot be shown: the game changed, it is loading, or it cannot be read', () => {
+    const f = finding({ evidence: [{ kind: 'log_event', ref: 'e1', quote: 'a quote' }] })
+    const view = (eventsStatus: 'stale' | 'loading' | 'unreadable' | 'ready') =>
+      render(<FindingTile finding={f} events={new Map([['e1', event()]])} toolCalls={[]} feedback={undefined} onFeedback={vi.fn()} eventsStatus={eventsStatus} />)
+    view('stale')
+    expect(screen.getByText('The game changed after this review')).toBeTruthy()
+    expect(screen.queryByText('evidence unavailable')).toBeNull()
+    expect(screen.queryByText(/Player attached/)).toBeNull()
+    cleanup()
+    view('loading')
+    expect(screen.getByText('Loading the game')).toBeTruthy()
+    expect(screen.queryByText('evidence unavailable')).toBeNull()
+    cleanup()
+    view('unreadable')
+    expect(screen.getByText('This game cannot be read right now')).toBeTruthy()
+    cleanup()
+    view('ready')
+    expect(screen.getByText('Turn 3 · Player attached Probe Energy.')).toBeTruthy()
+  })
+
+  it('a tool chip always shows its recorded status and marks a partial result', () => {
+    const bare: ToolCallRecord = { ...CALL, callId: 'c3', coverage: null, truncated: true }
+    renderTile(finding({ evidence: [{ kind: 'tool_result', ref: 'c3', quote: null }] }), [event()], [bare])
+    expect(screen.getByText(/Answered/)).toBeTruthy()
+    expect(screen.getByText('partial')).toBeTruthy()
+  })
 })

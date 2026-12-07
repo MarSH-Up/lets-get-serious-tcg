@@ -18,9 +18,19 @@ const VERDICTS: Array<{ verdict: Verdict; label: string }> = [
 const CHIP = 'inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium'
 const EVIDENCE_ITEM = 'grid min-w-0 gap-0.5 rounded-lg bg-muted px-2.5 py-1.5 text-xs'
 
+/** Why log events may not resolve: the game changed since the review, it is still being read, or it cannot be read now. */
+export type EventsStatus = 'ready' | 'stale' | 'loading' | 'unreadable'
+
+const UNRESOLVED_TEXT: Record<EventsStatus, string> = {
+  ready: 'evidence unavailable',
+  stale: 'The game changed after this review',
+  loading: 'Loading the game',
+  unreadable: 'This game cannot be read right now',
+}
+
 /** Anything the model cited that this device cannot resolve to its own data. Never hidden. */
-function Unavailable(): JSX.Element {
-  return <li className={cn(EVIDENCE_ITEM, 'text-muted-foreground')}>evidence unavailable</li>
+function Unavailable({ status = 'ready' }: { status?: EventsStatus }): JSX.Element {
+  return <li className={cn(EVIDENCE_ITEM, 'text-muted-foreground')}>{UNRESOLVED_TEXT[status]}</li>
 }
 
 /**
@@ -28,9 +38,10 @@ function Unavailable(): JSX.Element {
  * exists but not that the model's quote matches it, so the quote is only ever secondary and labelled as the
  * reviewer's wording.
  */
-function LogEventEvidence({ evidence, events }: { evidence: EvidenceRef; events: Map<string, LogEvent> }): JSX.Element {
-  const event = events.get(evidence.ref)
-  if (event === undefined) return <Unavailable />
+function LogEventEvidence(props: { evidence: EvidenceRef; events: Map<string, LogEvent>; eventsStatus: EventsStatus }): JSX.Element {
+  const { evidence } = props
+  const event = props.eventsStatus === 'ready' ? props.events.get(evidence.ref) : undefined
+  if (event === undefined) return <Unavailable status={props.eventsStatus} />
   return (
     <li className={EVIDENCE_ITEM}>
       <span className="break-words">
@@ -52,12 +63,13 @@ function ToolEvidence({ evidence, toolCalls }: { evidence: EvidenceRef; toolCall
       <span className="break-words font-medium">{toolLabel(call.name)}</span>
       {call.status === 'error' ? (
         <span className="text-muted-foreground">{toolErrorText(call.error)}</span>
-      ) : call.coverage !== null ? (
+      ) : (
         <span className="text-muted-foreground tabular-nums">
-          {coverageText(call.coverage)}
-          {call.coverage.provisional && <span className={cn(CHIP, 'ml-1.5 bg-background')}>Provisional</span>}
+          {call.coverage !== null ? coverageText(call.coverage) : 'Answered'}
+          {call.coverage?.provisional && <span className={cn(CHIP, 'ml-1.5 bg-background')}>Provisional</span>}
+          {call.truncated && <span className={cn(CHIP, 'ml-1.5 bg-background')}>partial</span>}
         </span>
-      ) : null}
+      )}
     </li>
   )
 }
@@ -71,9 +83,9 @@ function CardEvidence({ evidence }: { evidence: EvidenceRef }): JSX.Element {
   )
 }
 
-function EvidenceItem(props: { evidence: EvidenceRef; events: Map<string, LogEvent>; toolCalls: ToolCallRecord[] }): JSX.Element {
+function EvidenceItem(props: { evidence: EvidenceRef; events: Map<string, LogEvent>; eventsStatus: EventsStatus; toolCalls: ToolCallRecord[] }): JSX.Element {
   const { evidence } = props
-  if (evidence.kind === 'log_event') return <LogEventEvidence evidence={evidence} events={props.events} />
+  if (evidence.kind === 'log_event') return <LogEventEvidence evidence={evidence} events={props.events} eventsStatus={props.eventsStatus} />
   if (evidence.kind === 'tool_result') return <ToolEvidence evidence={evidence} toolCalls={props.toolCalls} />
   return <CardEvidence evidence={evidence} />
 }
@@ -86,10 +98,12 @@ interface FindingTileProps {
   onFeedback: (verdict: Verdict | null) => void
   /** An unsaved review has nothing to attach feedback to yet. */
   readOnly?: boolean
+  /** Whether the events can be trusted to match this review. Default: ready. */
+  eventsStatus?: EventsStatus
 }
 
 /** One finding with its evidence and feedback. Every model string is a text node: no markup, links or images. */
-export function FindingTile({ finding, events, toolCalls, feedback, onFeedback, readOnly = false }: FindingTileProps): JSX.Element {
+export function FindingTile({ finding, events, toolCalls, feedback, onFeedback, readOnly = false, eventsStatus = 'ready' }: FindingTileProps): JSX.Element {
   return (
     <BentoTile size="2x2" className="min-h-0 gap-2">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -104,7 +118,7 @@ export function FindingTile({ finding, events, toolCalls, feedback, onFeedback, 
       <p className="text-xs text-muted-foreground">{`Confidence: ${CONFIDENCE_LABEL[finding.confidence]}`}</p>
       <ul aria-label="Evidence" className="grid min-w-0 gap-1.5">
         {finding.evidence.map((evidence, index) => (
-          <EvidenceItem key={index} evidence={evidence} events={events} toolCalls={toolCalls} />
+          <EvidenceItem key={index} evidence={evidence} events={events} eventsStatus={eventsStatus} toolCalls={toolCalls} />
         ))}
       </ul>
       {!readOnly && (

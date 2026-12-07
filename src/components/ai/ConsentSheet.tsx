@@ -1,7 +1,7 @@
 import type { JSX } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { CONSENT_POINTS } from './copy'
+import { CONSENT_INTRO, CONSENT_POINTS } from './copy'
 
 interface ConsentSheetProps {
   open: boolean
@@ -22,7 +22,7 @@ export function ConsentSheet({ open, onAccept, onClose }: ConsentSheetProps): JS
       >
         <DialogHeader>
           <DialogTitle className="text-lg">Turn on AI review</DialogTitle>
-          <DialogDescription>Read this before you agree. Nothing is sent until you start a review yourself.</DialogDescription>
+          <DialogDescription>{CONSENT_INTRO}</DialogDescription>
         </DialogHeader>
         <ul aria-label="What AI review does with your data" className="grid min-h-0 gap-3 overflow-y-auto pr-1 text-sm">
           {CONSENT_POINTS.map(point => (

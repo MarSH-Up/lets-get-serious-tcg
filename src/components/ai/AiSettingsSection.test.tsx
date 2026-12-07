@@ -11,6 +11,11 @@ vi.mock('@/hooks/useCloudSync', () => ({
   useCloudSync: () => ({ enabled: true, signedIn: cloud.signedIn, phase: 'in-sync', label: 'Up to date' }),
 }))
 
+vi.mock('@/ai/client/authToken', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/ai/client/authToken')>()),
+  getAccessToken: async () => 'token',
+}))
+
 const READY: AiStatus = {
   protocol: 1,
   enabled: true,
@@ -108,5 +113,50 @@ describe('AiSettingsSection', () => {
     render(<AiSettingsSection statusDeps={{ fetch: fetchOf({ ...READY, enabled: false }) }} />)
     await screen.findByText(AVAILABILITY_TEXT.disabled)
     expect(screen.queryByText(/model-q/)).toBeNull()
+  })
+
+  it('the status check failing and a pending verification each explain themselves', async () => {
+    const down = render(<AiSettingsSection statusDeps={{ fetch: fetchOf(null) }} />)
+    expect(await screen.findByText(/the status could not be read/)).toBeTruthy()
+    down.unmount()
+    cleanup()
+    render(
+      <AiSettingsSection statusDeps={{ fetch: fetchOf({ ...READY, configured: false, access: 'denied', accessReason: 'verification_pending' }) }} />,
+    )
+    expect(await screen.findByText('The owner has not yet confirmed the sign-in check for this deployment.')).toBeTruthy()
+  })
+
+  it('a consent withdrawn in another tab shows when this tab is used again', async () => {
+    giveConsent('2026-12-01T10:00:00.000Z')
+    render(<AiSettingsSection statusDeps={{ fetch: fetchOf(READY) }} />)
+    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true')
+    localStorage.removeItem(CONSENT_KEY)
+    fireEvent(window, new Event('storage'))
+    await waitFor(() => expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('false'))
+  })
+
+  it('the consent sheet states only what the code does', async () => {
+    render(<AiSettingsSection statusDeps={{ fetch: fetchOf(READY) }} />)
+    fireEvent.click(screen.getByRole('switch'))
+    const dialog = await screen.findByRole('dialog')
+    const text = (dialog.textContent ?? '').replace(/\s+/g, ' ')
+    expect(text).toContain('No game data is sent until you start a review.')
+    // What is sent, including the game's own facts and the typed names.
+    expect(text).toMatch(/the date, the format, the type of session, best-of and game number, the recorded result, your deck's name and the opponent deck's name/)
+    expect(text).toMatch(/your own deck's name, a free-text opponent deck name/)
+    // Replacement: links are NOT removed from the game's labels, an unreadable line is only a placeholder.
+    expect(text).toMatch(/links in the game's labels are NOT removed/)
+    expect(text).toMatch(/placeholder, never its text/)
+    expect(text).toMatch(/a log line that contains one stops the review/)
+    // Never sent: no "session details" (the session type, date and format are sent).
+    expect(text).not.toMatch(/session details/i)
+    expect(text).toMatch(/the session's goal and notes/)
+    expect(text).toMatch(/your opponent's player name/)
+    // Receivers and retention, with no promise about a number of days.
+    expect(text).toMatch(/keeps no copy and logs only technical metadata/)
+    expect(text).toMatch(/may keep requests for a limited time for abuse monitoring, under its own policy/)
+    expect(text).not.toMatch(/stores nothing|30 days|\d+ days/)
+    // Cost.
+    expect(text).toMatch(/can still have been charged for the steps already made/)
   })
 })

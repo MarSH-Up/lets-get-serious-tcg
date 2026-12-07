@@ -1,9 +1,10 @@
-import { useState, type JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
+import { toast } from 'sonner'
 import { getConsent, giveConsent, hasCurrentConsent, withdrawConsent } from '@/ai/client/consent'
 import { useAiStatus } from '@/ai/client/useAiStatus'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { AVAILABILITY_TEXT } from './copy'
+import { AVAILABILITY_HELP, AVAILABILITY_TEXT } from './copy'
 import { ConsentSheet } from './ConsentSheet'
 
 const CARD_SHADOW = { boxShadow: '0 1px 2px rgba(20,18,14,0.04), 0 0 0 1px rgba(20,18,14,0.04)' }
@@ -17,21 +18,30 @@ function dayText(iso: string): string {
  * device's consent. There is no input for a key, a model or a limit: those live on the server.
  */
 export function AiSettingsSection({ statusDeps }: { statusDeps?: { fetch?: typeof fetch } }): JSX.Element {
-  const [epoch, setEpoch] = useState(0)
-  return <AiSettingsBody key={epoch} statusDeps={statusDeps} onCheckAgain={() => setEpoch(value => value + 1)} />
-}
-
-/** The status is read once per mount, so "Check again" remounts the body to ask the server again. */
-function AiSettingsBody({ statusDeps, onCheckAgain }: { statusDeps?: { fetch?: typeof fetch }; onCheckAgain: () => void }): JSX.Element {
-  const availability = useAiStatus(statusDeps)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const onCheckAgain = (): void => setRefreshKey(key => key + 1)
+  const availability = useAiStatus({ fetch: statusDeps?.fetch, refreshKey })
   const [on, setOn] = useState(() => hasCurrentConsent())
   const [sheetOpen, setSheetOpen] = useState(false)
   const since = on ? getConsent()?.acceptedAt : undefined
 
+  // A change made in another tab shows here when this one is used again.
+  useEffect(() => {
+    const reread = (): void => setOn(hasCurrentConsent())
+    window.addEventListener('storage', reread)
+    window.addEventListener('focus', reread)
+    document.addEventListener('visibilitychange', reread)
+    return () => {
+      window.removeEventListener('storage', reread)
+      window.removeEventListener('focus', reread)
+      document.removeEventListener('visibilitychange', reread)
+    }
+  }, [])
+
   function toggle(): void {
     if (on) {
       withdrawConsent()
-      setOn(false)
+      setOn(hasCurrentConsent())
       return
     }
     setSheetOpen(true)
@@ -39,8 +49,10 @@ function AiSettingsBody({ statusDeps, onCheckAgain }: { statusDeps?: { fetch?: t
 
   function accept(): void {
     giveConsent(new Date().toISOString())
-    setOn(hasCurrentConsent())
+    const stored = hasCurrentConsent()
+    setOn(stored)
     setSheetOpen(false)
+    if (!stored) toast.error('Could not save your choice on this device')
   }
 
   return (
@@ -53,7 +65,10 @@ function AiSettingsBody({ statusDeps, onCheckAgain }: { statusDeps?: { fetch?: t
           <p role="status" className="text-sm font-medium text-foreground">
             {AVAILABILITY_TEXT[availability.state]}
           </p>
-          {availability.state === 'access_unchecked' && (
+          {AVAILABILITY_HELP[availability.state] !== undefined && (
+            <p className="text-xs text-muted-foreground">{AVAILABILITY_HELP[availability.state]}</p>
+          )}
+          {(availability.state === 'access_unchecked' || availability.state === 'unavailable') && (
             <Button variant="outline" className="h-auto min-h-10 self-start" onClick={onCheckAgain}>
               Check again
             </Button>
