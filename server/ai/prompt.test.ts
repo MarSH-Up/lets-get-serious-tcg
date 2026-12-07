@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, it, expect } from 'vitest'
 import { MAX_FINDINGS, MAX_TOOL_CALLS_PER_REVIEW } from '../../shared/ai/limits.ts'
 import { TOOL_CALL_CAPS, TOOL_NAMES } from '../../shared/ai/tools.ts'
@@ -175,5 +176,22 @@ describe('review prompt', () => {
     expect(format.schema.type).toBe('object')
     expect(Object.keys(format.schema.properties as Node)).toEqual(['summary', 'outcomeAssessment', 'findings', 'limitations'])
     assertStrict(format.schema)
+  })
+})
+
+/**
+ * Pins what the model is told to PROMPT_VERSION. When this fails, the instructions, the tool list or the output format
+ * changed: bump PROMPT_VERSION in prompt.ts (stored reviews then no longer match a new run) and record the new
+ * version and hash here. m6-1 is kept until a real-model review exists (owner decision D5).
+ */
+const PROMPT_PIN = { version: 'm6-1', sha256: 'a62e10867d72aee690a035d4f6c58c2d2a92341726a643b0cf1bf1a3310edf3d' }
+
+function promptHash(): string {
+  return createHash('sha256').update(REVIEW_INSTRUCTIONS + JSON.stringify(toolDefinitions()) + JSON.stringify(reviewFormat()), 'utf8').digest('hex')
+}
+
+describe('prompt pin', () => {
+  it('the instructions, tool list and output format are the ones pinned to the current PROMPT_VERSION', () => {
+    expect({ version: PROMPT_VERSION, sha256: promptHash() }).toEqual(PROMPT_PIN)
   })
 })
