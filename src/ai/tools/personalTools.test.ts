@@ -13,7 +13,7 @@ import type { ClientToolName, ToolResult } from '../../../shared/ai/tools.ts'
 import { byteLength } from '../../../shared/ai/anonymize.ts'
 import type { Deck, DeckCard, DeckVersion, MatchLog, MatchResult, Session, TestingPlan } from '../../types'
 import { createScrubber } from '../parser/anonymizeLog'
-import { createToolContext } from './context'
+import { createToolContext, label } from './context'
 import type { ToolContext } from './context'
 import { executeToolCall } from './executor'
 import { getDeckList, getMyMatches, getPlanProgress, listDeckVersions } from './personalTools'
@@ -642,12 +642,19 @@ describe('personal data tools', () => {
         conclusions: 'ZZ-CONCL',
         verdictNotes: 'ZZ-VERDICTNOTES',
         revisions: [{ at: '2026-08-02T00:00:00.000Z', field: 'hypothesis', previous: 'ZZ-PREVIOUS-HYPOTHESIS' }],
-        deckName: 'Fictional Deck',
+        deckName: 'ZZ-DECKNAME',
+        origin: {
+          kind: 'meta',
+          snapshotId: 'ZZ-SNAPSHOT',
+          strategy: 'share',
+          params: { budget: 5, topN: null, minShare: 0, minPerTarget: 1, deckArchetypeId: 'ZZ-ORIGINPARAM', allocation: [] },
+          methodology: { statsDefinitions: 'ZZ-METHOD', aggregationRules: 'x', exclusionRules: 'x', allocationAlgorithm: 'x', period: null, mappingSet: 'x' },
+        },
       })
       await seed(V1, ['loss'], diagnosisInput({ testingPlanId: plan.id }))
       await seed(V2, ['loss'], diagnosisInput())
       await noteEverywhere()
-      expectClean(await run('get_plan_progress', { planId: plan.id }), ['ZZ-PNOTES', 'ZZ-CONCL', 'ZZ-VERDICTNOTES', 'ZZ-PREVIOUS', 'assessments', 'lossCauses'])
+      expectClean(await run('get_plan_progress', { planId: plan.id }), ['ZZ-PNOTES', 'ZZ-CONCL', 'ZZ-VERDICTNOTES', 'ZZ-PREVIOUS', 'ZZ-DECKNAME', 'ZZ-ORIGINPARAM', 'ZZ-SNAPSHOT', 'ZZ-METHOD', 'assessments', 'lossCauses'])
     })
 
     it('list_deck_versions with intendedMeta, version notes and diagnosis fields', async () => {
@@ -700,22 +707,78 @@ describe('personal data tools', () => {
       expect(data.tieRate).toBe(0)
     })
 
-    it('a stored value outside a closed list takes its fallback and the result still validates', async () => {
+    it('a stored value outside a closed list is null with a note naming the field, never replaced', async () => {
+      const bogus = (value: string) => value as never
+      const cases: { field: 'status' | 'format' | 'verdict'; note: string; key: 'status' | 'format' | 'verdict' }[] = [
+        { field: 'status', key: 'status', note: 'plan status not recognized' },
+        { field: 'format', key: 'format', note: 'plan format not recognized' },
+        { field: 'verdict', key: 'verdict', note: 'plan verdict not recognized' },
+      ]
+      for (const c of cases) {
+        const plan = await createPlan(planInput())
+        await seed(V1, ['win'], { testingPlanId: plan.id })
+        await db.testingPlans.update(plan.id, { [c.field]: bogus('weird') })
+        const result = okData<{ plan: Record<string, unknown> }>(await run('get_plan_progress', { planId: plan.id }))
+        expect(result.data.plan[c.key]).toBeNull()
+        expect(result.coverage.note).toContain(c.note)
+      }
+      const origin = await createPlan(planInput())
+      await db.testingPlans.update(origin.id, { origin: { kind: bogus('weird') } as never })
+      const result = okData<{ plan: { originKind: string | null } }>(await run('get_plan_progress', { planId: origin.id }))
+      expect(result.data.plan.originKind).toBeNull()
+      expect(result.coverage.note).toContain('plan origin not recognized')
+    })
+
+    it('a series end, version verdict and card role outside the list are null with a note', async () => {
       const bogus = (value: string) => value as never
       const plan = await createPlan(planInput())
       const id = await seed(V1, ['win'], { testingPlanId: plan.id })
-      await db.testingPlans.update(plan.id, { status: bogus('weird'), format: bogus('weird'), verdict: bogus('weird') })
       await db.series.update(id, { end: bogus('weird') })
       await db.deckVersions.update('v1', { hypothesisVerdict: bogus('weird'), deckCards: [card('Alpha', 4, { role: bogus('weird') })] })
 
-      const progress = okData<{ plan: { status: string; format: string; verdict: string | null } }>(await run('get_plan_progress', { planId: plan.id })).data.plan
-      expect(progress).toMatchObject({ status: 'active', format: 'mixed', verdict: null })
-      const mine = okData<{ series: { end: string | null }[] }>(await run('get_my_matches', matchArgs())).data
-      expect(mine.series[0].end).toBeNull()
-      const versions = okData<{ versions: { id: string; hypothesisVerdict: string | null }[] }>(await run('list_deck_versions', { deckId: 'd1' })).data
-      expect(versions.versions.find(v => v.id === 'v1')?.hypothesisVerdict).toBeNull()
-      const list = okData<{ cards: { role: string | null }[] }>(await run('get_deck_list', { deckVersionId: 'v1' })).data
-      expect(list.cards[0].role).toBeNull()
+      const mine = okData<{ series: { end: string | null }[] }>(await run('get_my_matches', matchArgs()))
+      expect(mine.data.series[0].end).toBeNull()
+      expect(mine.coverage.note).toContain('a match end was not recognized')
+      const versions = okData<{ versions: { id: string; hypothesisVerdict: string | null }[] }>(await run('list_deck_versions', { deckId: 'd1' }))
+      expect(versions.data.versions.find(v => v.id === 'v1')?.hypothesisVerdict).toBeNull()
+      expect(versions.coverage.note).toContain('a version verdict was not recognized')
+      const list = okData<{ cards: { role: string | null }[] }>(await run('get_deck_list', { deckVersionId: 'v1' }))
+      expect(list.data.cards[0].role).toBeNull()
+      expect(list.coverage.note).toContain('a card role was not recognized')
+    })
+
+    it('a custom archetype id masked by the scrub is flagged in the coverage note', async () => {
+      await db.archetypes.add({ id: 'custom-zorbo-brew', name: 'Zorbo Brew', icons: [], source: 'custom', updatedAt: '2026-08-01T00:00:00.000Z' })
+      await seed(V1, ['win'], { context: { opponentDeck: 'x', opponentArchetypeId: 'custom-zorbo-brew', opponentDeckConfidence: 'certain', primaryCause: '' }, games: [game('win', { opponentArchetypeId: 'custom-zorbo-brew' })] })
+      const result = okData<MatchesData>(await run('get_my_matches', matchArgs(), ctx({ scrub: createScrubber(['Zorbo']) })))
+      expect(result.coverage.note).toContain('masked name cannot be used as input')
+    })
+  })
+
+  describe('contact redaction through the real scrubber', () => {
+    const ZW = '\u200B'
+    const c = ctx({ scrub: createScrubber(['Zorbo']) })
+    const out = (text: string) => label(c, text, 200)
+
+    it.each([
+      ['an address with a zero-width character after the @', `ask a@${ZW}b.co`, 'ask [removed]'],
+      ['an address with a zero-width character in the local part', `ask jo${ZW}hn@b.co`, 'ask [removed]'],
+      ['a soft hyphen and a bidi mark', 'ask jo\u00ADhn@b\u200E.co', 'ask [removed]'],
+      ['a Unicode local part', 'ask josé@b.co', 'ask [removed]'],
+      ['a decomposed Unicode local part', 'ask jose\u0301@b.co', 'ask [removed]'],
+      ['an address whose domain starts with www', 'ask x@www.foo.com', 'ask [removed]'],
+      ['an address in angle brackets', 'ask <a@b.co>', 'ask <[removed]>'],
+    ])('%s leaves no part of the address', (_name, input, expected) => {
+      expect(out(input)).toBe(expected)
+    })
+
+    it('redaction still sees the text the scrubber will emit, with names scrubbed next to it', () => {
+      expect(out(`Zorbo at a@${ZW}b.co`)).toBe('[name] at [removed]')
+    })
+
+    it('documented limit: bare domains and spelled-out addresses are not detected', () => {
+      expect(out('x.com/path')).toBe('x.com/path')
+      expect(out('name at example dot com')).toBe('name at example dot com')
     })
   })
 })

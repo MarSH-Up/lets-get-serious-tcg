@@ -52,15 +52,26 @@ export function clip(text: string, max: number): string {
 }
 
 const REMOVED = '[removed]'
-const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
+const L = String.raw`\p{L}\p{M}\p{N}`
+const EMAIL_RE = new RegExp(String.raw`[${L}._%+-]+@[${L}-]+(?:\.[${L}-]+)*\.[\p{L}\p{M}]{2,}`, 'gu')
 const URL_RE = /(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.)[^\s<>"')\]]+/gi
 
-/** E-mail addresses and URLs have no place in a review: replaced before anything else sees the text. */
-export function redactContacts(text: string): string {
-  return text.replace(URL_RE, REMOVED).replace(EMAIL_RE, REMOVED)
+/** NFC, with every invisible format character (zero-width, soft hyphen, bidi marks) removed: what the scrubber will emit. */
+export function normalizeInvisible(text: string): string {
+  return text.normalize('NFC').replace(/\p{Cf}/gu, '')
 }
 
-/** Free text from the user: contacts removed, names scrubbed, then bounded. */
+/**
+ * E-mail addresses and URLs have no place in a review. Normalizes first, so an address cannot be
+ * hidden behind an invisible character, and matches e-mails before URLs ("x@www.foo.com").
+ * Known limit: a bare domain ("x.com/path") and spelled-out addresses ("name at example dot com")
+ * are not detected.
+ */
+export function redactContacts(text: string): string {
+  return normalizeInvisible(text).replace(EMAIL_RE, REMOVED).replace(URL_RE, REMOVED)
+}
+
+/** Free text from the user: normalized once, contacts removed, names scrubbed, then bounded. */
 export function label(ctx: ToolContext, text: string, max: number): string {
   return clip(ctx.scrub(redactContacts(text)), max)
 }
