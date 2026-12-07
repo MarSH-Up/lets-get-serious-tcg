@@ -686,10 +686,17 @@ describe('restoreBundle with AI reviews (bundle v6)', () => {
     expect(await db.aiReviews.count()).toBe(2)
   })
 
-  it('a malformed review refuses the whole file and writes nothing', async () => {
+  // Parser only: that nothing is written comes from the Export page parsing before it restores (ExportCsv.test.tsx).
+  it('the parser refuses a file with a malformed review before restoreBundle is reached', () => {
     const bundle = { ...bundleOf({ matches: [GAME] }), aiReviews: [sampleReview(), { ...sampleReview({ id: 'bad' }), output: null }] }
     expect(() => parseExportBundle(JSON.stringify(bundle))).toThrow('This backup has malformed AI reviews and was not restored')
-    expect(await db.matchLogs.count()).toBe(0)
-    expect(await db.aiReviews.count()).toBe(0)
+  })
+
+  it('a review whose game is neither in the file nor on this device is added, and stays hidden from History', async () => {
+    const orphan = sampleReview({ id: 'review-orphan', gameId: 'gone-game', inputHash: 'input-hash-orphan' })
+    const result = await restoreFile({ aiReviews: [orphan] })
+    expect(result).toMatchObject({ added: 1, merged: 0 })
+    expect(await db.aiReviews.get('review-orphan')).toEqual(orphan)
+    expect(await db.matchLogs.get('gone-game')).toBeUndefined()
   })
 })
