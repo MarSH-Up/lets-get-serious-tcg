@@ -18,6 +18,19 @@ import { executeToolCall } from './executor'
 import { MATCHUP_NOTE, getArchetypeResults, getMetaMatchup, getMetaShares } from './metaTools'
 import { TOOL_HANDLERS } from './registry'
 
+/** Tournaments the selection reports as waiting for details on top of the real ones (0 in every test but one). */
+const awaiting = vi.hoisted(() => ({ extra: 0 }))
+vi.mock('./metaQueries', async importOriginal => {
+  const actual = await importOriginal<typeof import('./metaQueries')>()
+  return {
+    ...actual,
+    selectMeta: async (...args: Parameters<typeof actual.selectMeta>) => {
+      const selection = await actual.selectMeta(...args)
+      return { ...selection, awaitingDetails: selection.awaitingDetails + awaiting.extra }
+    },
+  }
+})
+
 const ZETA = 'ext-zeta'
 const GAMMA = 'ext-gamma'
 const ALPHA = 'ext-alpha'
@@ -822,6 +835,20 @@ describe('fix round 1: labeling, cost and contract adoption', () => {
     await seedMeta({ tournaments: [t], standings: tenStandings(t) })
     const body = ok(await run('get_meta_shares', shares())).data as SharesData
     expect(body.filter.periodId).toHaveLength(80)
+  })
+
+  it('the matchup counts tournaments waiting for details in its total, as the meta pages do', async () => {
+    const t = held(tour(3))
+    await seedMeta({ tournaments: [t], standings: pilots(t), pairings: [pair(t, 1, 1, 2, 'player1Win')] })
+    const settled = ok(await run('get_meta_matchup', matchup()))
+    awaiting.extra = 2
+    try {
+      const waiting = ok(await run('get_meta_matchup', matchup()))
+      expect(waiting.coverage.provisional).toBe(true)
+      expect(waiting.coverage.exclusions.tournamentsWithoutData).toBe((settled.coverage.exclusions.tournamentsWithoutData ?? 0) + 2)
+    } finally {
+      awaiting.extra = 0
+    }
   })
 
   it('pins the exclusion key set of each tool and keeps it inside the shared limits', async () => {

@@ -186,6 +186,7 @@ export const getMetaMatchup: ToolHandler = async (input, ctx) => {
     resolve: sel.resolve,
     phase: 'all',
     now: ctx.now,
+    pending: sel.awaitingDetails,
   })
 
   const cells =
