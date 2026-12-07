@@ -1,26 +1,28 @@
 import type { DeckVersion, MatchLog, SeriesRow } from '../../types'
 import { findActorLeaks, findEmailLeaks } from '../../../shared/ai/anonymize.ts'
 import { ReviewGameInputSchema, type ReviewGameInput } from '../../../shared/ai/gameInput.ts'
-import { CONSENT_VERSION } from '../../../shared/ai/limits.ts'
-import { ReviewRequestSchema, type AiStatus, type ReviewRequest, type ReviewResponse } from '../../../shared/ai/protocol.ts'
+import { CONSENT_VERSION, MAX_TOOL_CALLS_PER_REVIEW, MAX_TOOL_ROUNDS } from '../../../shared/ai/limits.ts'
+import {
+  ReviewRequestSchema,
+  ReviewResponseSchema,
+  type AiStatus,
+  type ReviewRequest,
+  type ReviewResponse,
+} from '../../../shared/ai/protocol.ts'
 import { clampReviewText } from '../../../shared/ai/reviewOutput.ts'
 import type { ToolResult } from '../../../shared/ai/tools.ts'
+import { createScrubber, normalizeText } from '../parser/anonymizeLog'
+import type { buildReviewInput } from '../parser/buildReviewInput'
 import { assertHashingAvailable, contentHash, inputHash } from '../reviews/hash'
-import { findByInputHash, saveReview } from '../reviews/reviewRepo'
+import { findByInputHash, saveReview, type NewReview } from '../reviews/reviewRepo'
 import type { ToolContext } from '../tools/context'
 import type { AiReview, ReviewTier } from '../types'
 import { AiClientError, type AiClientErrorCode } from './apiClient'
 
-/** Reasons of the log parser's input builder (Task 5). Declared here so the runner needs no parser import. */
-export type BuildFailure = 'no_log' | 'username_missing' | 'username_not_in_log' | 'empty' | 'leak'
+export type ReviewInputBuilder = typeof buildReviewInput
 
-export type ReviewInputBuilder = (args: {
-  game: MatchLog
-  seriesRow: SeriesRow | null
-  deckVersion: DeckVersion | null
-  myArchetypeId: string | null
-  username: string
-}) => { ok: true; input: ReviewGameInput } | { ok: false; reason: BuildFailure }
+/** Reasons of the log parser's input builder. */
+export type BuildFailure = Extract<ReturnType<ReviewInputBuilder>, { ok: false }>['reason']
 
 export type RunProgress =
   | { phase: 'preparing' }
@@ -39,16 +41,28 @@ export type RunFailure =
   | 'cancelled'
   | 'save_failed'
 
+/**
+ * A completed, paid review that could not be written to this device. Held in memory only, on the error: never
+ * stored, logged or sent. `saveUnsavedReview` writes it without a new request.
+ */
+export interface UnsavedReview {
+  draft: NewReview
+  statusMismatch: boolean
+}
+
 export class ReviewRunError extends Error {
   readonly reason: RunFailure
   /** True when the server or the network says a later attempt may work. The user decides: the runner never retries a paid request. */
   readonly retryable: boolean
+  /** Only with `save_failed`: the review the server delivered, so the UI can offer "Save again" instead of a paid re-run. */
+  readonly unsaved: UnsavedReview | null
 
-  constructor(reason: RunFailure, retryable = false) {
+  constructor(reason: RunFailure, retryable = false, unsaved: UnsavedReview | null = null) {
     super(`AI review failed (${reason})`)
     this.name = 'ReviewRunError'
     this.reason = reason
     this.retryable = retryable
+    this.unsaved = unsaved
   }
 }
 
@@ -74,7 +88,12 @@ export interface RunDeps {
 
 export interface RunOutcome {
   review: AiReview
+  /** True when a stored review answered the request and nothing was sent. */
   reused: boolean
+  /** True when the user pressed cancel but the finished review had already arrived (it is paid for, so it was saved). */
+  savedAfterCancel: boolean
+  /** True when the server's model, tier, prompt or card data version differed from what the status reported; the row holds the server's values. */
+  statusMismatch: boolean
 }
 
 /** Fixed, safe user texts. The server's own message is never shown. */
@@ -90,6 +109,7 @@ const FAILURE_TEXT: Record<RunFailure, string> = {
   leak: 'This log could not be anonymized safely, so nothing was sent.',
   cancelled: 'The review was cancelled. Nothing was saved.',
   save_failed: 'The review finished but could not be saved on this device.',
+  auth_unavailable: 'Sign-in could not be checked right now. Try again later.',
   too_many_rounds: 'The reviewer asked for more steps than allowed, so the review was stopped.',
   network: 'Could not reach the server. Check your connection and try again.',
   unavailable: 'AI review is not available right now. Try again later.',
@@ -142,13 +162,56 @@ function actorLines(input: ReviewGameInput): string[] {
   return input.events.flatMap(event => event.text.split('\n'))
 }
 
-/** The shared checks, run locally before anything leaves the device; the server re-checks. */
-function assertSendable(candidate: ReviewGameInput): ReviewGameInput {
+const ALIAS_WORDS: readonly string[] = ['player', 'opponent']
+
+/**
+ * A whole-token, case-insensitive finder for the real names of this review. The names live in memory for the
+ * duration of the run only: they are never hashed, stored, logged, sent or put in an error.
+ */
+function nameFinder(names: readonly string[]): (text: string) => boolean {
+  const risky = names.filter(name => !ALIAS_WORDS.includes(name.trim().toLowerCase()))
+  const scrub = createScrubber(risky)
+  return text => scrub(text) !== normalizeText(text)
+}
+
+/** True when any string value or object key under `node` holds a name. */
+function holdsName(node: unknown, found: (text: string) => boolean): boolean {
+  if (typeof node === 'string') return found(node)
+  if (Array.isArray(node)) return node.some(item => holdsName(item, found))
+  if (typeof node === 'object' && node !== null) {
+    return Object.entries(node).some(([key, child]) => found(key) || holdsName(child, found))
+  }
+  return false
+}
+
+/** Every string value under `node`, split into lines, as the server's actor check reads them. */
+function stringLines(node: unknown, out: string[] = []): string[] {
+  if (typeof node === 'string') out.push(...node.split('\n'))
+  else if (Array.isArray(node)) node.forEach(item => stringLines(item, out))
+  else if (typeof node === 'object' && node !== null) Object.values(node).forEach(child => stringLines(child, out))
+  return out
+}
+
+/** Card names the actor check must not read as player names: the cards in the game and in the deck list. */
+function knownCardNames(input: ReviewGameInput): string[] {
+  return [...new Set([...input.events.flatMap(event => event.cards), ...input.deckList.map(card => card.name)])]
+}
+
+/** The text of a start input a name could hide in: events, facts and the typed labels (ids and the public deck list are not scanned). */
+function inputText(input: ReviewGameInput): unknown[] {
+  const { myDeck, opponent } = input.context
+  return [input.events, input.facts, myDeck.name, myDeck.versionLabel, opponent.name]
+}
+
+/** The shared checks plus the device-only names, run locally before anything leaves the device; the server re-checks. */
+function assertSendable(candidate: ReviewGameInput, found: (text: string) => boolean): ReviewGameInput {
   const parsed = ReviewGameInputSchema.safeParse(candidate)
   if (!parsed.success) return fail('leak')
-  if (findActorLeaks(actorLines(parsed.data)).length > 0) return fail('leak')
-  if (findEmailLeaks(parsed.data).length > 0) return fail('leak')
-  return parsed.data
+  const input = parsed.data
+  if (findActorLeaks(actorLines(input), { cardNames: knownCardNames(input) }).length > 0) return fail('leak')
+  if (findEmailLeaks(input).length > 0) return fail('leak')
+  if (holdsName(inputText(input), found)) return fail('leak')
+  return input
 }
 
 interface Prepared {
@@ -158,6 +221,10 @@ interface Prepared {
   cardDataVersion: string
   inputKey: string
   contentKey: string
+  /** DEVICE ONLY: real names for scrubbing and checking tool results. Never leave this object. */
+  isName: (text: string) => boolean
+  scrubNames: string[]
+  cardNames: string[]
 }
 
 /** Every local precondition, in order, before the first request: consent, status, hashing, game, anonymization. */
@@ -169,7 +236,9 @@ async function prepare(args: { gameId: string; tier: ReviewTier; signal: AbortSi
   const { status } = deps
   const model = status.tiers[args.tier]
   const { promptVersion, cardDataVersion } = status
-  if (!status.enabled || !status.configured || model === null || promptVersion === null || cardDataVersion === null) fail('not_ready')
+  const pending = status.accessReason === 'verification_pending'
+  if (!status.enabled || !status.configured || status.access === 'denied' || pending) fail('not_ready')
+  if (model === null || promptVersion === null || cardDataVersion === null) fail('not_ready')
 
   try {
     assertHashingAvailable()
@@ -181,73 +250,153 @@ async function prepare(args: { gameId: string; tier: ReviewTier; signal: AbortSi
   throwIfAborted(args.signal)
   if (loaded === null) fail('game_not_found')
 
+  const username = deps.username()
   const built = deps.build({
     game: loaded.game,
     seriesRow: loaded.seriesRow,
     deckVersion: loaded.deckVersion,
     myArchetypeId: loaded.myArchetypeId,
-    username: deps.username(),
+    username,
   })
   if (!built.ok) fail(built.reason)
-  const input = assertSendable(built.input)
+  const scrubNames = [username, ...built.deviceOnlyNames]
+  const isName = nameFinder(scrubNames)
+  const input = assertSendable(built.input, isName)
 
   const [inputKey, contentKey] = await Promise.all([
     inputHash({ promptVersion, model, tier: args.tier, cardDataVersion, input }),
     contentHash(input),
   ])
-  return { input, model, promptVersion, cardDataVersion, inputKey, contentKey }
+  return { input, model, promptVersion, cardDataVersion, inputKey, contentKey, isName, scrubNames, cardNames: knownCardNames(input) }
 }
 
-/** A result that could carry an e-mail address is replaced by a typed error, so the request never fails as not_anonymized. */
-function sendableResult(result: ToolResult, toolName: Extract<ToolResult, { ok: false }>['tool']): ToolResult {
-  if (findEmailLeaks(result).length === 0) return result
+/**
+ * A result that could carry an e-mail address, a real name or a player-like possessive is replaced by a typed
+ * error, so the server never rejects the whole (partly paid) review as not_anonymized.
+ */
+function sendableResult(result: ToolResult, toolName: Extract<ToolResult, { ok: false }>['tool'], prepared: Prepared): ToolResult {
+  const clean =
+    findEmailLeaks(result).length === 0 &&
+    !holdsName(result, prepared.isName) &&
+    findActorLeaks(stringLines(result), { cardNames: prepared.cardNames }).length === 0
+  if (clean) return result
   return { ok: false, tool: toolName, error: 'unavailable', message: 'This data could not be read' }
 }
 
-/** One in-flight run per input hash: a second call (a double tap) joins the first instead of paying again. */
+/** One in-flight run per input hash in this tab: a second call (a double tap) joins the first instead of paying again. */
 const inFlight = new Map<string, Promise<RunOutcome>>()
 
-async function execute(
+/** Shared between the run and its caller: once the paid answer is in hand, Cancel no longer abandons the wait. */
+interface RunGuard {
+  committed: boolean
+}
+
+/**
+ * Across tabs: one review per input hash at a time where the Web Locks API exists. The waiter then finds the saved
+ * review. The work is raced against Cancel inside the lock, so a hung dependency cannot hold the lock (and block
+ * every later tap, in every tab) after the user cancelled.
+ */
+function withReviewLock<T>(key: string, signal: AbortSignal, guard: RunGuard, work: () => Promise<T>): Promise<T> {
+  const bounded = (): Promise<T> => raceAbort(work(), signal, () => guard.committed)
+  const locks = typeof navigator === 'undefined' ? undefined : (navigator as { locks?: LockManager }).locks
+  if (locks === undefined) return bounded()
+  return locks.request(`lgs-ai-review:${key}`, { signal }, bounded)
+}
+
+function newReviewRow(
+  prepared: Prepared,
+  gameId: string,
+  response: Extract<ReviewResponse, { status: 'completed' }>,
+  key: string,
+): NewReview {
+  const { review, meta } = response
+  return {
+    kind: 'game',
+    gameId,
+    seriesId: prepared.input.context.seriesId,
+    inputHash: key,
+    contentHash: prepared.contentKey,
+    parserVersion: prepared.input.parserVersion,
+    promptVersion: meta.promptVersion,
+    model: meta.model,
+    tier: meta.tier,
+    cardDataVersion: meta.cardDataVersion,
+    output: clampReviewText(review),
+    toolCalls: meta.toolCalls,
+    usage: meta.usage,
+    droppedFindings: meta.droppedFindings,
+    clampedFindings: meta.clampedFindings,
+  }
+}
+
+async function persist(unsaved: UnsavedReview): Promise<AiReview> {
+  try {
+    return await saveReview(unsaved.draft)
+  } catch {
+    throw new ReviewRunError('save_failed', false, unsaved)
+  }
+}
+
+/**
+ * Writes a paid review that `runGameReview` could not save (the `unsaved` on its `save_failed` error). Sends no
+ * request. A second call after a success stores nothing more: the repository answers with the existing row.
+ */
+export async function saveUnsavedReview(unsaved: UnsavedReview): Promise<RunOutcome> {
+  const review = await persist(unsaved)
+  return { review, reused: false, savedAfterCancel: false, statusMismatch: unsaved.statusMismatch }
+}
+
+async function executeLocked(
   args: { gameId: string; tier: ReviewTier; signal: AbortSignal; onProgress?: (p: RunProgress) => void },
   prepared: Prepared,
   deps: RunDeps,
+  guard: RunGuard,
 ): Promise<RunOutcome> {
   const { signal, onProgress, tier } = args
   const { status } = deps
+  throwIfAborted(signal)
 
   const existing = await findByInputHash(prepared.inputKey)
-  if (existing !== undefined) return { review: existing, reused: true }
+  if (existing !== undefined) return { review: existing, reused: true, savedAfterCancel: false, statusMismatch: false }
 
   throwIfAborted(signal)
   const firstToken = await deps.getToken(false)
   if (firstToken === null) fail('sign_in_again')
+  throwIfAborted(signal)
   let token: string = firstToken
 
-  const ctx = deps.createContext({ now: deps.now(), scrub: deps.scrubber([deps.username()]) })
+  const ctx = deps.createContext({ now: deps.now(), scrub: deps.scrubber(prepared.scrubNames) })
+
+  const post = async (request: ReviewRequest, withToken: string): Promise<ReviewResponse> => {
+    const response = await deps.post(request, withToken, signal)
+    const checked = ReviewResponseSchema.safeParse(response)
+    return checked.success ? checked.data : fail('protocol')
+  }
 
   const send = async (request: ReviewRequest): Promise<ReviewResponse> => {
     if (!ReviewRequestSchema.safeParse(request).success) fail('protocol')
     throwIfAborted(signal)
     try {
-      return await deps.post(request, token, signal)
+      return await post(request, token)
     } catch (error) {
       const mapped = toRunError(error, signal)
       if (mapped.reason !== 'unauthorized') throw mapped
     }
-    // The token expired or was refused: one refresh, then the same request once more. Never a second retry.
+    // The token was refused: refresh first, and resend only with a token that actually changed. One resend at most.
     const fresh = await deps.getToken(true)
-    if (fresh === null) fail('sign_in_again')
+    if (fresh === null || fresh === token) fail('sign_in_again')
     token = fresh
     throwIfAborted(signal)
     try {
-      return await deps.post(request, fresh, signal)
+      return await post(request, fresh)
     } catch (error) {
       const mapped = toRunError(error, signal)
       throw mapped.reason === 'unauthorized' ? new ReviewRunError('sign_in_again') : mapped
     }
   }
 
-  const { maxToolRounds, maxToolCalls } = status.limits
+  const maxToolRounds = Math.min(status.limits.maxToolRounds, MAX_TOOL_ROUNDS)
+  const maxToolCalls = Math.min(status.limits.maxToolCalls, MAX_TOOL_CALLS_PER_REVIEW)
   let request: ReviewRequest = {
     kind: 'start',
     tier,
@@ -255,41 +404,40 @@ async function execute(
     client: { appVersion: deps.appVersion, consentVersion: CONSENT_VERSION },
   }
   let toolRounds = 0
+  let lastRound = 0
   let relayedCalls = 0
 
   for (;;) {
     onProgress?.({ phase: 'waiting', round: Math.min(toolRounds + 1, maxToolRounds), maxRounds: maxToolRounds })
     const response = await send(request)
     if (response.status === 'completed') {
-      throwIfAborted(signal)
+      // The answer is in hand and paid for: it is saved even when Cancel was pressed just before it arrived.
+      guard.committed = true
       onProgress?.({ phase: 'saving' })
-      const { review, meta } = response
-      try {
-        const saved = await saveReview({
-          kind: 'game',
-          gameId: args.gameId,
-          seriesId: prepared.input.context.seriesId,
-          inputHash: prepared.inputKey,
-          contentHash: prepared.contentKey,
-          parserVersion: prepared.input.parserVersion,
-          promptVersion: meta.promptVersion,
-          model: meta.model,
-          tier,
-          cardDataVersion: meta.cardDataVersion,
-          output: clampReviewText(review),
-          toolCalls: meta.toolCalls,
-          usage: meta.usage,
-          droppedFindings: meta.droppedFindings,
-          clampedFindings: meta.clampedFindings,
-        })
-        return { review: saved, reused: false }
-      } catch {
-        return fail('save_failed')
-      }
+      const { meta } = response
+      const statusMismatch =
+        meta.model !== prepared.model ||
+        meta.tier !== tier ||
+        meta.promptVersion !== prepared.promptVersion ||
+        meta.cardDataVersion !== prepared.cardDataVersion
+      const key = statusMismatch
+        ? await inputHash({
+            promptVersion: meta.promptVersion,
+            model: meta.model,
+            tier: meta.tier,
+            cardDataVersion: meta.cardDataVersion,
+            input: prepared.input,
+          })
+        : prepared.inputKey
+      const unsaved: UnsavedReview = { draft: newReviewRow(prepared, args.gameId, response, key), statusMismatch }
+      const saved = await persist(unsaved)
+      return { review: saved, reused: false, savedAfterCancel: signal.aborted, statusMismatch }
     }
 
     toolRounds += 1
     if (toolRounds > maxToolRounds + 2 || response.round > maxToolRounds) fail('too_many_rounds')
+    if (response.round <= lastRound) fail('protocol')
+    lastRound = response.round
     relayedCalls += response.calls.length
     const ids = new Set(response.calls.map(call => call.callId))
     if (relayedCalls > maxToolCalls || ids.size !== response.calls.length) fail('protocol')
@@ -299,18 +447,27 @@ async function execute(
     for (const call of response.calls) {
       throwIfAborted(signal)
       const result = await deps.executeTool({ name: call.name, arguments: call.arguments }, ctx)
-      toolResults.push({ callId: call.callId, result: sendableResult(result, call.name) })
+      toolResults.push({ callId: call.callId, result: sendableResult(result, call.name, prepared) })
     }
     throwIfAborted(signal)
     request = { kind: 'continue', state: response.state, toolResults }
   }
 }
 
-function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new ReviewRunError('cancelled'))
+/**
+ * Rejects with `cancelled` shortly after the signal aborts, unless `keepWaiting()` says a paid answer is already
+ * being saved (the check runs one macrotask later, so an answer that arrived at the same moment still counts).
+ */
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal, keepWaiting: () => boolean = () => false): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => reject(new ReviewRunError('cancelled'))
-    signal.addEventListener('abort', onAbort, { once: true })
+    const cancelSoon = (): void => {
+      setTimeout(() => {
+        if (!keepWaiting()) reject(new ReviewRunError('cancelled'))
+      }, 0)
+    }
+    const onAbort = (): void => cancelSoon()
+    if (signal.aborted) cancelSoon()
+    else signal.addEventListener('abort', onAbort, { once: true })
     promise.then(
       value => {
         signal.removeEventListener('abort', onAbort)
@@ -327,9 +484,11 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 /**
  * Runs one game review end to end and stores it only when it completed. Money rules: never starts without the
  * stored consent, checks every local precondition before the first request, answers from the store when a review
- * with the same input hash exists, joins a run already in flight for that hash, and never retries a paid request
- * on its own (a 401 is the one exception: the request was refused, so it is sent once more with a fresh token).
- * Any failure or a cancel stores nothing and rejects with a ReviewRunError.
+ * with the same input hash exists, joins a run already in flight for that hash (and, with Web Locks, waits for
+ * another tab's), and never retries a paid request on its own (a 401 is the one exception: the request was
+ * refused, so it is sent once more, and only with a token that changed). A failure or a cancel before the
+ * finished review arrives stores nothing; a finished review is always saved, or handed back on the error
+ * (`save_failed`, `unsaved`) so the UI can save it again without a new request. Cancel always returns control.
  */
 export async function runGameReview(
   args: { gameId: string; tier: ReviewTier; signal?: AbortSignal; onProgress?: (p: RunProgress) => void },
@@ -339,18 +498,27 @@ export async function runGameReview(
   const full = { gameId: args.gameId, tier: args.tier, signal, onProgress: args.onProgress }
   try {
     const prepared = await prepare(full, deps)
+    throwIfAborted(signal)
     const running = inFlight.get(prepared.inputKey)
     if (running !== undefined) return await raceAbort(running, signal)
 
     // No await between the lookup above and the registration below: two taps cannot both start a run.
-    const run = execute(full, prepared, deps).catch((error: unknown) => {
+    const guard: RunGuard = { committed: false }
+    const run = withReviewLock(prepared.inputKey, signal, guard, () => executeLocked(full, prepared, deps, guard)).catch((error: unknown) => {
       throw toRunError(error, signal)
     })
-    const tracked = run.finally(() => {
-      inFlight.delete(prepared.inputKey)
-    })
+    const release = (): void => {
+      if (inFlight.get(prepared.inputKey) === tracked) inFlight.delete(prepared.inputKey)
+    }
+    const tracked: Promise<RunOutcome> = run.finally(release)
     inFlight.set(prepared.inputKey, tracked)
-    return await tracked
+    // A cancelled run leaves the map at once, so the next tap starts fresh instead of joining a hung one.
+    signal.addEventListener('abort', release, { once: true })
+    try {
+      return await raceAbort(tracked, signal, () => guard.committed)
+    } finally {
+      signal.removeEventListener('abort', release)
+    }
   } catch (error) {
     throw toRunError(error, signal)
   }

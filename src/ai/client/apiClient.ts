@@ -41,7 +41,7 @@ export async function fetchStatus(deps: { fetch: typeof fetch; token: string | n
   try {
     const headers: Record<string, string> = { Accept: 'application/json' }
     if (deps.token !== null) Object.assign(headers, bearer(deps.token))
-    const response = await deps.fetch(STATUS_URL, { method: 'GET', headers })
+    const response = await deps.fetch(STATUS_URL, { method: 'GET', headers, redirect: 'error' })
     if (response.status !== 200) return null
     const parsed = StatusResponseSchema.safeParse(await response.json())
     return parsed.success ? parsed.data : null
@@ -82,6 +82,7 @@ export async function postReview(
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...bearer(deps.token) },
         body: JSON.stringify(body),
         signal: controller.signal,
+        redirect: 'error',
       })
     } catch {
       if (deps.signal?.aborted) throw abortError()

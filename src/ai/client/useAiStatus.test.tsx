@@ -8,7 +8,7 @@ vi.mock('../../hooks/useCloudSync', () => ({
   useCloudSync: () => ({ enabled: true, signedIn: cloud.signedIn, phase: 'in-sync', label: 'Up to date' }),
 }))
 
-import { deriveAvailability, useAiStatus } from './useAiStatus'
+import { deriveAvailability, useAiStatus, VERIFICATION_PENDING_TEXT } from './useAiStatus'
 
 const READY: AiStatus = {
   protocol: 1,
@@ -40,6 +40,17 @@ describe('deriveAvailability', () => {
   })
   it('not configured is not_configured', () => {
     expect(deriveAvailability({ ...READY, configured: false }, true)).toEqual({ state: 'not_configured' })
+  })
+  it('verification pending comes before the sign-in check, signed in or not', () => {
+    const pending: AiStatus = { ...READY, access: 'denied', accessReason: 'verification_pending' }
+    expect(deriveAvailability(pending, false)).toEqual({ state: 'verification_pending' })
+    expect(deriveAvailability(pending, true)).toEqual({ state: 'verification_pending' })
+    expect(VERIFICATION_PENDING_TEXT).toBe('Sign-in verification pending')
+  })
+  it('the server reports configured false while verification is pending: still the pending state', () => {
+    const pending: AiStatus = { ...READY, configured: false, access: 'denied', accessReason: 'verification_pending' }
+    expect(deriveAvailability(pending, true)).toEqual({ state: 'verification_pending' })
+    expect(deriveAvailability({ ...pending, enabled: false }, true)).toEqual({ state: 'disabled' })
   })
   it('signed out is sign_in_required', () => {
     expect(deriveAvailability(READY, false)).toEqual({ state: 'sign_in_required' })
@@ -81,6 +92,14 @@ describe('useAiStatus', () => {
 
   it('an endpoint answering index.html is unavailable', async () => {
     const fetchMock = vi.fn(async () => new Response('<!doctype html><html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } }))
+    render(<Probe fetchImpl={fetchMock as unknown as typeof fetch} />)
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('unavailable'))
+  })
+
+  it('a fetch that throws ends in unavailable, never a stuck loading', async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new Error('boom')
+    })
     render(<Probe fetchImpl={fetchMock as unknown as typeof fetch} />)
     await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('unavailable'))
   })

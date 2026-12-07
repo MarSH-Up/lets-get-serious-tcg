@@ -9,18 +9,26 @@ export type AiAvailability =
   | { state: 'unavailable' }
   | { state: 'disabled' }
   | { state: 'not_configured' }
+  | { state: 'verification_pending' }
   | { state: 'sign_in_required' }
   | { state: 'denied'; reason: string }
   | { state: 'ready'; status: AiStatus }
 
+/** Fixed text for the `verification_pending` state. */
+export const VERIFICATION_PENDING_TEXT = 'Sign-in verification pending'
+
 /**
  * Pure mapping from the server's safe metadata. The server stays the authority on access: `unknown`
  * access (it could not check) is ready, and the review request itself is what the server may refuse.
- * The dev mock (DEV builds only) needs no sign-in.
+ * The dev mock (DEV builds only) needs no sign-in. While the server has not confirmed that it binds sign-in
+ * tokens to this app's database (`verification_pending`), that comes before the configured and sign-in
+ * checks: signing in would not help.
  */
 export function deriveAvailability(status: AiStatus | null, signedIn: boolean): AiAvailability {
   if (status === null) return { state: 'unavailable' }
   if (!status.enabled) return { state: 'disabled' }
+  // While verification is pending the server reports configured: false too, so this check comes first.
+  if (status.accessReason === 'verification_pending') return { state: 'verification_pending' }
   if (!status.configured) return { state: 'not_configured' }
   if (status.devMock && import.meta.env.DEV) return { state: 'ready', status }
   if (!signedIn) return { state: 'sign_in_required' }
@@ -37,8 +45,13 @@ export function useAiStatus(deps?: { fetch?: typeof fetch }): AiAvailability {
   useEffect(() => {
     let current = true
     void (async () => {
-      const token = signedIn ? await getAccessToken({ source: cloudTokenSource, now: Date.now }) : null
-      const status = await fetchStatus({ fetch: fetchRef.current ?? globalThis.fetch.bind(globalThis), token })
+      let status: AiStatus | null = null
+      try {
+        const token = signedIn ? await getAccessToken({ source: cloudTokenSource, now: Date.now }) : null
+        status = await fetchStatus({ fetch: fetchRef.current ?? globalThis.fetch.bind(globalThis), token })
+      } catch {
+        // Any failure ends as "unavailable", never a stuck loading state.
+      }
       if (current) setResult({ key: signedIn, status })
     })()
     return () => {

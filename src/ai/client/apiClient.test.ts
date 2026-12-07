@@ -62,6 +62,7 @@ describe('fetchStatus', () => {
     const first = fetchMock.mock.calls[0]
     const second = fetchMock.mock.calls[1]
     expect(first[0]).toBe('/api/ai/status')
+    expect(first[1]?.redirect).toBe('error')
     expect(new Headers(first[1]?.headers).has('Authorization')).toBe(false)
     expect(new Headers(second[1]?.headers).get('Authorization')).toBe('Bearer tok-1')
   })
@@ -75,6 +76,7 @@ describe('postReview', () => {
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe('/api/ai/review')
     expect(init?.method).toBe('POST')
+    expect(init?.redirect).toBe('error')
     const headers = new Headers(init?.headers)
     expect(headers.get('Authorization')).toBe('Bearer tok-2')
     expect(headers.get('Content-Type')).toBe('application/json')
