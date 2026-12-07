@@ -9,12 +9,13 @@ import { useArchetypes } from '@/hooks/useArchetypes'
 import type { MetaDataset } from '@/meta/dataset'
 import { useCompetitivePeriods } from '@/meta/periods'
 import { buildSnapshot, defaultSnapshotName } from '@/meta/snapshotBuild'
+import { LARGE_SNAPSHOT_BYTES, snapshotBytes } from '@/meta/snapshotShape'
 import { basedOn, filterSummary, plural } from './format'
 import { MetaSheet } from './MetaSheet'
 
 const MAX_NAME = 80
 /** A snapshot is one record that syncs whole; above this the user is warned before saving. */
-const LARGE_BYTES = 1024 * 1024
+const LARGE_BYTES = LARGE_SNAPSHOT_BYTES
 const PLACEHOLDER_ID = '00000000-0000-4000-8000-000000000000'
 
 /**
@@ -56,7 +57,7 @@ function SaveForm(props: { dataset: MetaDataset; onClose: () => void; onSaved: (
   const bytes = useMemo(() => {
     if (loading || nothingClassified) return null
     const draft = buildSnapshot({ id: PLACEHOLDER_ID, name: '', createdAt: new Date().toISOString(), dataset, archetypes, periods })
-    return new TextEncoder().encode(JSON.stringify(draft)).length
+    return snapshotBytes(draft)
   }, [loading, nothingClassified, dataset, archetypes, periods])
   const large = bytes !== null && bytes > LARGE_BYTES
   const missing = share.tournaments - share.tournamentsWithData

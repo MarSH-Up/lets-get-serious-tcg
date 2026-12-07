@@ -104,7 +104,7 @@ describe('restoreBundle', () => {
     const payload = parseExportBundle(JSON.stringify(bundleV1))
     const result = await restoreBundle(payload)
 
-    expect(result).toEqual({ added: 3 + 1 + 1 + 2 + 1, merged: 0, danglingPlanRefs: [], officialImports: { added: 0, skipped: 0 } })
+    expect(result).toEqual({ added: 3 + 1 + 1 + 2 + 1, merged: 0, danglingPlanRefs: [], officialImports: { added: 0, skipped: 0 }, largeSnapshots: 0 })
     expect(await db.matchLogs.count()).toBe(3)
     expect(await db.decks.count()).toBe(1)
     expect(await db.deckVersions.count()).toBe(2)
@@ -553,10 +553,23 @@ describe('restoreBundle', () => {
       expect(result).toMatchObject({ added: 1, merged: 0 })
     })
 
-    it('a backup that repeats a snapshot id adds the first copy once', async () => {
+    it('a backup that repeats a snapshot id adds the first copy once and counts the repeat nowhere', async () => {
       const result = await restoreBundle({ ...emptyPayload, metaSnapshots: [SNAPSHOT, { ...SNAPSHOT, name: 'Second copy' }] })
       expect(await db.metaSnapshots.toArray()).toEqual([SNAPSHOT])
-      expect(result).toMatchObject({ added: 1, merged: 1 })
+      expect(result).toMatchObject({ added: 1, merged: 0 })
+
+      const again = await restoreBundle({ ...emptyPayload, metaSnapshots: [SNAPSHOT, SNAPSHOT] })
+      expect(again).toMatchObject({ added: 0, merged: 1 })
+    })
+
+    it('reports how many of the added snapshots are above 1 MB', async () => {
+      const padding = 'x'.repeat(1024 * 1024)
+      const large = sampleSnapshot({ id: 'large', name: padding })
+      const present = sampleSnapshot({ id: 'present', name: padding })
+      await db.metaSnapshots.put(present)
+      const result = await restoreBundle({ ...emptyPayload, metaSnapshots: [large, present, SNAPSHOT] })
+      expect(result).toMatchObject({ added: 2, merged: 1, largeSnapshots: 1 })
+      expect(await db.metaSnapshots.get('large')).toEqual(large)
     })
 
     it('a meta plan whose snapshot is absent restores with its origin', async () => {

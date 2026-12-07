@@ -27,7 +27,10 @@ vi.mock('../utils/exportBundle', async (importOriginal) => {
 const LABEL = /Include imported official datasets/
 
 async function clearAll() {
-  await Promise.all([db.decks.clear(), db.matchLogs.clear(), db.sessions.clear(), db.metaSnapshots.clear(), ...metaDb.tables.map((t) => t.clear())])
+  await Promise.all([
+    db.decks.clear(), db.matchLogs.clear(), db.sessions.clear(), db.metaSnapshots.clear(), db.archetypeMappings.clear(),
+    ...metaDb.tables.map((t) => t.clear()),
+  ])
 }
 
 function renderPage() {
@@ -91,3 +94,46 @@ describe('ExportCsv meta snapshots', () => {
     expect(bundle.decks[0].archetypeId).toBe('dragapult-ex')
   })
 })
+
+describe('ExportCsv with no matches and no decks', () => {
+  it('exports when there are only saved snapshots', async () => {
+    await db.metaSnapshots.put(sampleSnapshot())
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Download full export' }))
+    await waitFor(() => expect(buildExportBundle).toHaveBeenCalledTimes(1))
+    expect(toast.error).not.toHaveBeenCalledWith('Nothing to export yet')
+    expect(vi.mocked(buildExportBundle).mock.results[0].value.metaSnapshots).toHaveLength(1)
+  })
+
+  it('says Nothing to export yet when there is truly nothing of yours', async () => {
+    toast.error.mockClear()
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Download full export' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Nothing to export yet'))
+    expect(buildExportBundle).not.toHaveBeenCalled()
+  })
+
+  it('says that a restore never changes saved snapshots', async () => {
+    renderPage()
+    expect(await screen.findByText(/Saved meta snapshots are never changed by a restore/)).toBeTruthy()
+  })
+
+  it('restore summary names the large snapshots it added', async () => {
+    toast.warning.mockClear()
+    const json = JSON.stringify(buildExportBundle({
+      matches: [], sessions: [], decks: [], versions: [], archetypes: [], exportedAt: '2026-12-01T00:00:00.000Z',
+      metaSnapshots: [sampleSnapshot({ name: 'x'.repeat(1024 * 1024) })],
+    }))
+    const file = new File([json], 'backup.json', { type: 'application/json' })
+    // jsdom's File has no text().
+    Object.defineProperty(file, 'text', { value: async () => json })
+    const { container } = render(<MemoryRouter><ExportCsv /></MemoryRouter>)
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [file] } })
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(
+      '1 restored snapshot is larger than 1 MB. It syncs as one record; delete it from Snapshots if sync struggles.',
+    ))
+    expect(await db.metaSnapshots.count()).toBe(1)
+  })
+})
+

@@ -4,8 +4,9 @@ import { reconcileLegacyLinks } from './reconcile'
 import { findDanglingPlanRefs } from './testingPlanRepo'
 import { importOfficialDataset } from '../meta/officialImport/importer'
 import { OfficialImportError, type OfficialDatasetV1 } from '../meta/officialImport/schema'
+import { LARGE_SNAPSHOT_BYTES, snapshotBytes } from '../meta/snapshotShape'
 import type { RestorePayload } from '../utils/exportBundle'
-import type { ArchetypeMapping, SeriesRow, TestingPlan } from '../types'
+import type { ArchetypeMapping, MetaSnapshot, SeriesRow, TestingPlan } from '../types'
 
 export interface RestoreResult {
   added: number
@@ -14,6 +15,8 @@ export interface RestoreResult {
   danglingPlanRefs: string[]
   /** Official datasets imported again, and those skipped because their tournaments are already on this device. */
   officialImports: { added: number; skipped: number }
+  /** Snapshots added by this restore that are larger than 1 MB (each syncs as one record). */
+  largeSnapshots: number
 }
 
 type RowCounts = Pick<RestoreResult, 'added' | 'merged'>
@@ -83,18 +86,23 @@ async function mergeRows<T extends { id: string }>(
 /**
  * Snapshots are immutable: one already on this device is kept exactly as it is (combine `(local) => local`)
  * and is not even written again, so a restore never produces a sync change for it. Missing ones are added.
+ * An id repeated inside the file counts once: the first copy is the one added or matched.
  */
-async function addMissingRows<T extends { id: string }>(table: Table<T, string>, backup: T[]): Promise<RowCounts> {
-  const local = await table.bulkGet(backup.map(row => row.id))
-  // The first row wins when a hand-edited file repeats an id.
+async function addMissingSnapshots(backup: MetaSnapshot[]): Promise<RowCounts & { large: number }> {
   const seen = new Set<string>()
-  const missing = backup.filter((row, index) => {
-    if (local[index] || seen.has(row.id)) return false
+  const unique = backup.filter(row => {
+    if (seen.has(row.id)) return false
     seen.add(row.id)
     return true
   })
-  await table.bulkAdd(missing)
-  return { added: missing.length, merged: backup.length - missing.length }
+  const local = await db.metaSnapshots.bulkGet(unique.map(row => row.id))
+  const missing = unique.filter((_, index) => !local[index])
+  await db.metaSnapshots.bulkAdd(missing)
+  return {
+    added: missing.length,
+    merged: unique.length - missing.length,
+    large: missing.filter(row => snapshotBytes(row) > LARGE_SNAPSHOT_BYTES).length,
+  }
 }
 
 /**
@@ -132,6 +140,7 @@ export async function restoreBundle(payload: RestorePayload): Promise<RestoreRes
       db.archetypeMappings, db.competitivePeriods, db.tournamentPeriodOverrides, db.metaSnapshots,
     ],
     async () => {
+      const snapshots = await addMissingSnapshots(payload.metaSnapshots)
       const parts = [
         await mergeRows(db.matchLogs, payload.matches),
         await mergeRows(db.series, payload.series, mergeSeries),
@@ -143,11 +152,12 @@ export async function restoreBundle(payload: RestorePayload): Promise<RestoreRes
         await mergeRows(db.archetypeMappings, payload.archetypeMappings, mergeMapping),
         await mergeRows(db.competitivePeriods, payload.competitivePeriods),
         await mergeRows(db.tournamentPeriodOverrides, payload.tournamentPeriodOverrides),
-        await addMissingRows(db.metaSnapshots, payload.metaSnapshots),
+        snapshots,
       ]
       return {
         added: parts.reduce((sum, p) => sum + p.added, 0),
         merged: parts.reduce((sum, p) => sum + p.merged, 0),
+        largeSnapshots: snapshots.large,
       }
     },
   )

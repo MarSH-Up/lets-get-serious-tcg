@@ -78,3 +78,11 @@ export const SnapshotShape = z.looseObject({
 export function isReadableSnapshot(value: unknown): boolean {
   return SnapshotShape.safeParse(value).success
 }
+
+/** A snapshot syncs as one record; above this size the save sheet and a restore say so. */
+export const LARGE_SNAPSHOT_BYTES = 1024 * 1024
+
+/** Size of a snapshot as stored and synced: its JSON in UTF-8 bytes. */
+export function snapshotBytes(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length
+}

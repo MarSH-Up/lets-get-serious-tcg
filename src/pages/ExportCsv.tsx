@@ -85,7 +85,13 @@ export default function ExportCsv() {
       db.metaSnapshots.orderBy('createdAt').toArray(),
       withOfficial ? metaDb.officialImports.orderBy('importedAt').toArray() : Promise.resolve([]),
     ])
-    if (matches.length === 0 && decks.length === 0) { toast.error('Nothing to export yet'); return }
+    // Bundled periods and seed or downloaded archetypes come with the app; anything else is the user's own.
+    const nothingOwn =
+      [matches, seriesRows, testingPlans, sessionRows, decks, versions, archetypeMappings, tournamentPeriodOverrides, metaSnapshots, officialImports]
+        .every((rows) => rows.length === 0) &&
+      !competitivePeriods.some((p) => p.source === 'user') &&
+      !archetypes.some((a) => a.source === 'custom')
+    if (nothingOwn) { toast.error('Nothing to export yet'); return }
 
     const bundle = buildExportBundle({
       matches, seriesRows, testingPlans, sessions: sessionRows, decks, versions, archetypes,
@@ -103,13 +109,18 @@ export default function ExportCsv() {
     setRestoring(true)
     try {
       const payload = parseExportBundle(await file.text())
-      const { added, merged, danglingPlanRefs, officialImports } = await restoreBundle(payload)
+      const { added, merged, danglingPlanRefs, officialImports, largeSnapshots } = await restoreBundle(payload)
       setTotalCount(await db.matchLogs.count())
       setOfficialCount(await metaDb.officialImports.count())
       toast.success(`Restored ${added} new and ${merged} existing records`)
       if (officialImports.added > 0) {
         toast.success(
           `Imported ${officialImports.added} official ${officialImports.added === 1 ? 'dataset' : 'datasets'} again`,
+        )
+      }
+      if (largeSnapshots > 0) {
+        toast.warning(
+          `${largeSnapshots} restored ${largeSnapshots === 1 ? 'snapshot is' : 'snapshots are'} larger than 1 MB. ${largeSnapshots === 1 ? 'It syncs' : 'Each syncs'} as one record; delete ${largeSnapshots === 1 ? 'it' : 'them'} from Snapshots if sync struggles.`,
         )
       }
       if (danglingPlanRefs.length > 0) {
@@ -164,7 +175,8 @@ export default function ExportCsv() {
           <p className="font-semibold">Restore from a full export</p>
           <p className="text-sm text-muted-foreground">
             Merges the file into what you already have, matching on id: values in the backup win, anything the backup
-            does not have is kept, and nothing is deleted. Re-importing the same backup changes nothing.
+            does not have is kept, and nothing is deleted. Saved meta snapshots are never changed by a restore: only the
+            ones missing here are added. Re-importing the same backup changes nothing.
           </p>
           <input
             type="file"
