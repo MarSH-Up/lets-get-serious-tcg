@@ -127,6 +127,11 @@ describe('tools', () => {
     }
   })
 
+  it('get_my_matches says a plan scope with another deck version counts under otherVersion', () => {
+    expect(TOOL_DESCRIPTIONS.get_my_matches).toContain('another version')
+    expect(TOOL_DESCRIPTIONS.get_my_matches).toContain('otherVersion')
+  })
+
   it('caps sum allows at most MAX_TOOL_CALLS_PER_REVIEW through the total cap', () => {
     expect(TOOL_CALL_CAPS.get_card).toBe(8)
     expect(MAX_TOOL_CALLS_PER_REVIEW).toBe(12)

@@ -1,4 +1,5 @@
 import type { UpdateSpec } from 'dexie'
+import { FINDING_ID_RE } from '../../../shared/ai/reviewOutput.ts'
 import { db } from '../../db/database'
 import type { AiReview, FindingFeedback } from '../types'
 
@@ -10,8 +11,8 @@ import type { AiReview, FindingFeedback } from '../types'
 
 export type NewReview = Omit<AiReview, 'id' | 'feedback' | 'createdAt' | 'updatedAt'>
 
-/** Finding ids come from the model; only this charset is safe as a feedback key (same pattern as the shared contract). */
-export const FINDING_ID_RE = /^[A-Za-z0-9_-]{1,40}$/
+/** Finding ids come from the model; only the shared contract's pattern is safe as a feedback key. */
+export { FINDING_ID_RE }
 
 /** The pattern also matches "__proto__", which would be read as a prototype write, so it is refused explicitly. */
 export function isSafeFindingId(id: string): boolean {
@@ -87,7 +88,7 @@ export async function setFindingFeedback(
   feedback: Omit<FindingFeedback, 'at'> | null,
   now: string = new Date().toISOString(),
 ): Promise<void> {
-  if (!isSafeFindingId(findingId)) throw new Error('Unsafe finding id: use letters, digits, "_" or "-" (1 to 40).')
+  if (!isSafeFindingId(findingId)) throw new Error('Unsafe finding id: a letter or digit, then letters, digits, "_" or "-" (1 to 40).')
   await db.transaction('rw', db.aiReviews, async () => {
     const review = await db.aiReviews.get(reviewId)
     if (!review) throw new Error('This review no longer exists.')

@@ -67,6 +67,17 @@ describe('AI review boundaries', () => {
     expect(offenders).toEqual([])
   })
 
+  it('no file under shared/ imports from src/, server/ or api/', () => {
+    const offenders = walk(path.join(ROOT, 'shared')).flatMap((file) =>
+      specifiers(file)
+        .map((spec) => target(file, spec))
+        .filter((t): t is string => t !== null && !rel(t).startsWith('shared/'))
+        .map((t) => `${rel(file)} -> ${rel(t)}`),
+    )
+    expect(walk(path.join(ROOT, 'shared')).length).toBeGreaterThan(0)
+    expect(offenders).toEqual([])
+  })
+
   it('no file under src/ or shared/ mentions OPENAI_API_KEY or process.env', () => {
     const files = [...walk(path.join(ROOT, 'src')), ...walk(path.join(ROOT, 'shared'))]
     const offenders = files.filter((file) => /OPENAI_API_KEY|process\.env/.test(readFileSync(file, 'utf8'))).map(rel)

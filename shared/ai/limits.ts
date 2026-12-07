@@ -17,4 +17,5 @@ export const MAX_BODY_BYTES = 4_000_000
 export const MAX_STATE_BYTES = 3_000_000
 export const STATE_TTL_MS = 900_000
 export const MAX_PRELOADED_CARDS = 40
-export const CONSENT_VERSION = 1
+/** Version of the consent sheet; a bump asks every device again. 2: the text corrected to what the code sends. */
+export const CONSENT_VERSION = 2

@@ -18,7 +18,8 @@ export type AuthResult =
     }
 
 /**
- * False until the owner check passes: Mario's checklist 5 (verify first V4). With a real token minted
+ * False until the owner check passes: AI_REVIEW.md, Mario's checklist step 7, the blocking database binding
+ * check (verify first V4; the five steps are under "Authentication fails closed"). With a real token minted
  * for a SECOND Dexie Cloud database (for example through client credentials with an allowlisted `sub`),
  * call our host's `GET /token/validate` and confirm it is refused (4xx or `valid: false`); record the
  * claim names it returns. The public docs (https://dexie.org/cloud/docs/rest-api) show only

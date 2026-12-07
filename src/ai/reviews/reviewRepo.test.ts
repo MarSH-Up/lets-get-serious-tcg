@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { db } from '../../db/database'
 import type { Deck, DeckVersion, MatchLog, SeriesRow, Session, TestingPlan } from '../../types'
-import type { ReviewOutput } from '../../../shared/ai/reviewOutput.ts'
+import { FINDING_ID_RE as SHARED_FINDING_ID_RE, type ReviewOutput } from '../../../shared/ai/reviewOutput.ts'
 import type { AiReview } from '../types'
 import {
   deleteReview,
+  FINDING_ID_RE,
   feedbackFor,
   findByInputHash,
   isStale,
@@ -259,7 +260,11 @@ describe('feedback', () => {
     expect(await db.aiReviews.get(saved.id)).toEqual(saved)
   })
 
-  it.each(['', '__proto__', 'a.b', 'a b', 'x'.repeat(41), 'é'])('feedback with the unsafe finding id %j throws and writes nothing', async id => {
+  it('uses the shared finding id pattern', () => {
+    expect(FINDING_ID_RE).toBe(SHARED_FINDING_ID_RE)
+  })
+
+  it.each(['', '__proto__', 'a.b', 'a b', 'x'.repeat(41), 'é', '_f1', '-f1'])('feedback with the unsafe finding id %j throws and writes nothing', async id => {
     const saved = await saveReview(newReview(), T1)
     await setFindingFeedback(saved.id, 'f1', { verdict: 'agree' }, T2)
     const before = await db.aiReviews.get(saved.id)

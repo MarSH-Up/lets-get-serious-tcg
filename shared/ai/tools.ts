@@ -35,7 +35,7 @@ export const TOOL_CALL_CAPS: Record<ToolName, number> = {
 
 export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_my_matches:
-    "Returns the player's own finalized matches filtered by deck version, testing plan or opponent archetype (at least one), with the match record, a descriptive Wilson 95% win rate (null when there are no matches) and up to 20 series, newest first.",
+    "Returns the player's own finalized matches filtered by deck version, testing plan or opponent archetype (at least one), with the match record, a descriptive Wilson 95% win rate (null when there are no matches) and up to 20 series, newest first. A plan scope counts only the plan's own deck version: matches of the plan played with another version are left out (n = 0 when all are) and counted under the otherVersion exclusion.",
   get_plan_progress:
     "Returns a testing plan's hypothesis, progress per target archetype and its match statistics against the plan's baseline version, without the player's own loss causes or self assessments.",
   list_deck_versions:
