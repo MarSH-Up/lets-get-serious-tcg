@@ -528,6 +528,20 @@ describe('runGameReview', () => {
     expect(h.getToken).not.toHaveBeenCalled()
   })
 
+  it.each(['opponent_not_found', 'name_too_short', 'name_conflicts_with_log_words', 'invalid_game', 'empty', 'no_log', 'username_missing'] as const)(
+    'builder reason %s stops before any request and is not retryable',
+    async reason => {
+      const h = harness([COMPLETED])
+      h.build.mockReturnValue({ ok: false, reason })
+      const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+      expect(error.reason).toBe(reason)
+      expect(error.retryable).toBe(false)
+      expect(h.post).not.toHaveBeenCalled()
+      expect(h.getToken).not.toHaveBeenCalled()
+      expect(await db.aiReviews.count()).toBe(0)
+    },
+  )
+
   it('a missing game stops before any request', async () => {
     const h = harness([COMPLETED])
     h.loadGame.mockResolvedValue(null)
@@ -886,6 +900,10 @@ describe('describeRunFailure', () => {
     'username_not_in_log',
     'empty',
     'leak',
+    'opponent_not_found',
+    'name_too_short',
+    'name_conflicts_with_log_words',
+    'invalid_game',
     'cancelled',
     'save_failed',
     'auth_unavailable',

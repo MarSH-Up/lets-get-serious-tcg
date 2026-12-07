@@ -107,6 +107,11 @@ const FAILURE_TEXT: Record<RunFailure, string> = {
   username_not_in_log: 'Your username was not found in this log. Check it in Settings.',
   empty: 'No game events could be read from this log.',
   leak: 'This log could not be anonymized safely, so nothing was sent.',
+  opponent_not_found: 'The opponent could not be identified in this log, so the game was not sent. Nothing was charged.',
+  name_too_short: 'A player name in this log is too short to be removed safely, so the game was not sent. Nothing was charged.',
+  name_conflicts_with_log_words:
+    'A player name in this log is also a game word or a card name, so it cannot be removed safely. The game was not sent and nothing was charged.',
+  invalid_game: "This game's data could not be prepared for review. Nothing was sent and nothing was charged.",
   cancelled: 'The review was cancelled. Nothing was saved.',
   save_failed: 'The review finished but could not be saved on this device.',
   auth_unavailable: 'Sign-in could not be checked right now. Try again later.',
