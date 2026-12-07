@@ -105,6 +105,11 @@ describe('parseArgs', () => {
     })
   })
 
+  it('reads --accept-failures', () => {
+    expect(parseArgs(['--accept-failures']).acceptFailures).toBe(true)
+    expect(parseArgs([]).acceptFailures).toBeUndefined()
+  })
+
   it('reads --delay-ms and rejects a bad one', () => {
     expect(parseArgs(['--delay-ms', '500']).delayMs).toBe(500)
     expect(parseArgs([]).delayMs).toBeUndefined()
@@ -282,6 +287,37 @@ describe('buildCardKnowledge', () => {
     expect(after.text).toBe(before.text)
   })
 
+  it('keeps the schema issue path of invalid records and sets for diagnostics, never the body', async () => {
+    const world = baseWorld()
+    world['/cards/me03-003'] = { id: 'me03-003', localId: '003', name: 'Broken', category: 'Bogus', secret: 'do-not-print' }
+    world['/sets/sv08'] = { ...sv08Set, releaseDate: '2024-11-08T00:00:00Z' }
+    const { client } = clientFor(world)
+    const { diagnostics } = await buildCardKnowledge(client, args())
+    expect(diagnostics.invalidCards).toEqual([{ sourceId: 'me03-003', reason: 'invalid', issue: expect.stringContaining('category') }])
+    expect(diagnostics.setFailures).toEqual([{ sourceId: 'sv08', reason: 'invalid', issue: expect.stringContaining('releaseDate') }])
+    expect(JSON.stringify(diagnostics)).not.toContain('do-not-print')
+    expect(diagnostics.failuresByReason).toEqual({ invalid: 2 })
+  })
+
+  it('a malformed entry in a set listing fails that card only', async () => {
+    const world = baseWorld()
+    world['/sets/me03'] = { ...setMe03, cards: [{ id: 'me03-001', localId: '001', name: 'Spinarak' }, 7, { id: '', localId: '9' }] }
+    const { client } = clientFor(world)
+    const { artifact, diagnostics } = await buildCardKnowledge(client, args())
+    expect(artifact.cards.map((c) => c.key).sort()).toEqual(['POR|1', 'SSP|57'])
+    expect(diagnostics.invalidCards.map((d) => d.sourceId)).toEqual(['me03#1', 'me03#2'])
+    expect(diagnostics.setFailures).toEqual([])
+  })
+
+  it('reports a set that was in the previous artifact but is no longer listed by the series', async () => {
+    const world = baseWorld()
+    world['/series/me'] = seriesBody('me', ['mfb'])
+    const { client } = clientFor(world)
+    const { diagnostics, summary } = await buildCardKnowledge(client, args(), { previousSetIds: ['sv08', 'me03', 'mfb'] })
+    expect(diagnostics.missingSets).toEqual(['me03'])
+    expect(summary.missingSets).toBe(1)
+  })
+
   it('second build from the same cache is byte-identical and makes no card requests', async () => {
     const cache = memoryCache()
     const first = clientFor(baseWorld(), args(), cache)
@@ -326,7 +362,7 @@ describe('file cache and CLI (temporary directory, stubbed fetch)', () => {
     await expect(cache.set('/cards/../../x', { retrievedAt: 'x', body: 1 })).rejects.toThrow(/Unsafe cache path/)
   })
 
-  function cliDeps(world: World, extra: { maxBytes?: number } = {}) {
+  function cliDeps(world: World, extra: { maxBytes?: number; progressEvery?: number } = {}) {
     const lines: string[] = []
     const fetchMock = fakeFetch(world)
     const writeText = vi.fn(async (target: string, text: string) => {
@@ -343,6 +379,13 @@ describe('file cache and CLI (temporary directory, stubbed fetch)', () => {
         now: () => NOW,
         sleep: async () => {},
         writeText,
+        readText: async (target: string): Promise<string | null> => {
+          try {
+            return await readFile(target, 'utf8')
+          } catch {
+            return null
+          }
+        },
         log: (line: string) => {
           lines.push(line)
         },
@@ -415,6 +458,114 @@ describe('file cache and CLI (temporary directory, stubbed fetch)', () => {
     const { deps, writeText } = cliDeps(world)
     expect(await runCli(['--out', path.join(dir, 'x.json')], deps)).toBe(0)
     expect(writeText).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses to write when no card was mapped, even with --accept-failures', async () => {
+    const world = baseWorld()
+    for (const key of Object.keys(world)) if (key.startsWith('/cards/')) delete world[key]
+    const { deps, writeText, lines } = cliDeps(world)
+    expect(await runCli(['--out', path.join(dir, 'x.json'), '--accept-failures'], deps)).toBe(1)
+    expect(writeText).not.toHaveBeenCalled()
+    expect(lines.join('\n')).toMatch(/No card was mapped/)
+  })
+
+  it('refuses to write when a set failed, names it, and writes with --accept-failures', async () => {
+    const world = baseWorld()
+    delete world['/sets/sv08']
+    const out = path.join(dir, 'x.json')
+    const refused = cliDeps(world)
+    expect(await runCli(['--out', out], refused.deps)).toBe(1)
+    expect(refused.writeText).not.toHaveBeenCalled()
+    expect(refused.lines).toContain('setFailures: 1')
+    expect(refused.lines.join('\n')).toMatch(/sv08 \(not_found\)/)
+    expect(refused.lines.join('\n')).toMatch(/--accept-failures/)
+
+    const accepted = cliDeps(world)
+    expect(await runCli(['--out', out, '--accept-failures'], accepted.deps)).toBe(0)
+    expect(accepted.writeText).toHaveBeenCalledTimes(1)
+    expect(accepted.lines).toContain('failuresAccepted: 1')
+  })
+
+  it('refuses a set with the wrong shape and prints the first issue path, not the body', async () => {
+    const world = baseWorld()
+    world['/sets/me03'] = { ...setMe03, releaseDate: 'soon', private: 'do-not-print' }
+    const { deps, writeText, lines } = cliDeps(world)
+    expect(await runCli(['--out', path.join(dir, 'x.json')], deps)).toBe(1)
+    expect(writeText).not.toHaveBeenCalled()
+    const text = lines.join('\n')
+    expect(text).toMatch(/me03 \(invalid\) releaseDate/)
+    expect(text).not.toContain('do-not-print')
+  })
+
+  it('refuses a set without a set code', async () => {
+    const world = baseWorld()
+    world['/sets/me03'] = { ...setMe03, abbreviation: undefined }
+    const { deps, writeText, lines } = cliDeps(world)
+    expect(await runCli(['--out', path.join(dir, 'x.json')], deps)).toBe(1)
+    expect(writeText).not.toHaveBeenCalled()
+    expect(lines.join('\n')).toMatch(/me03 \(no_set_code\)/)
+  })
+
+  it('refuses invalid cards, lists at most 10 with their first issue path, and prints failures by reason', async () => {
+    const world = baseWorld()
+    const ids = Array.from({ length: 12 }, (_, i) => `me03-${String(i + 1).padStart(3, '0')}`)
+    world['/sets/me03'] = { ...setMe03, cards: ids.map((id, i) => ({ id, localId: String(i + 1), name: 'x' })) }
+    for (const id of ids) world[`/cards/${id}`] = { id, localId: id.slice(-3), name: 'Broken', category: 'Bogus', note: 'do-not-print' }
+    const { deps, writeText, lines } = cliDeps(world)
+    expect(await runCli(['--out', path.join(dir, 'x.json')], deps)).toBe(1)
+    expect(writeText).not.toHaveBeenCalled()
+    expect(lines).toContain('invalidRecords: 12')
+    expect(lines).toContain('failure invalid: 12')
+    const listed = lines.filter((line) => /^ {2}me03-\d{3}: category/.test(line))
+    expect(listed).toHaveLength(10)
+    expect(lines.join('\n')).toMatch(/first 10 of 12/)
+    expect(lines.join('\n')).not.toContain('do-not-print')
+  })
+
+  it('a card that is not found in a loaded set still writes and is counted by reason', async () => {
+    const world = baseWorld()
+    delete world['/cards/me03-002']
+    const { deps, writeText, lines } = cliDeps(world)
+    expect(await runCli(['--out', path.join(dir, 'x.json')], deps)).toBe(0)
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(lines).toContain('failure not_found: 1')
+    expect(lines).not.toContain('failuresAccepted: 1')
+  })
+
+  it('refuses an artifact that does not load, whatever the flags', async () => {
+    const world = baseWorld()
+    world['/sets/me03'] = { ...setMe03, cards: [{ id: 'me03-001', localId: ' ', name: 'x' }] }
+    world['/cards/me03-001'] = { ...spinarak, localId: ' ' }
+    const { deps, writeText, lines } = cliDeps(world)
+    expect(await runCli(['--out', path.join(dir, 'x.json'), '--accept-failures'], deps)).toBe(1)
+    expect(writeText).not.toHaveBeenCalled()
+    expect(lines.join('\n')).toMatch(/does not load/)
+  })
+
+  it('refuses when a set disappeared from the series since the previous artifact, leaving it untouched', async () => {
+    const out = path.join(dir, 'artifact.json')
+    const first = cliDeps(baseWorld())
+    expect(await runCli(['--out', out], first.deps)).toBe(0)
+    const before = await readFile(out, 'utf8')
+
+    const shrunk = baseWorld()
+    shrunk['/series/me'] = seriesBody('me', ['mfb'])
+    const second = cliDeps(shrunk)
+    expect(await runCli(['--out', out], second.deps)).toBe(1)
+    expect(await readFile(out, 'utf8')).toBe(before)
+    expect(second.lines).toContain('missingSets: 1')
+    expect(second.lines.join('\n')).toMatch(/me03 \(missing from the series list\)/)
+
+    const third = cliDeps(shrunk)
+    expect(await runCli(['--out', out, '--accept-failures'], third.deps)).toBe(0)
+    expect(await readFile(out, 'utf8')).not.toBe(before)
+  })
+
+  it('prints a progress line every progressEvery network requests', async () => {
+    const { deps, lines } = cliDeps(baseWorld(), { progressEvery: 3 })
+    await runCli(['--out', path.join(dir, 'x.json')], deps)
+    expect(lines).toContain('progress: 3 requests, 0 cache hits')
+    expect(lines).toContain('progress: 6 requests, 0 cache hits')
   })
 
   it('--delay-ms sets the spacing between request starts, default 250 ms', async () => {

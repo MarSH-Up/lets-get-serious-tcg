@@ -9,6 +9,8 @@ export const DEFAULT_DELAY_MS = 250
 export const DEFAULT_CONCURRENCY = 2
 export const MAX_ATTEMPTS = 3
 export const DEFAULT_MAX_REQUESTS = 8000
+export const MAX_CONSECUTIVE_FAILURES = 5
+export const DEFAULT_PROGRESS_EVERY = 100
 
 const MAX_RETRY_AFTER_MS = 60_000
 const REQUEST_HEADERS = { Accept: 'application/json', 'User-Agent': 'lgs-card-builder' }
@@ -31,6 +33,9 @@ export interface TcgdexClientOptions {
   delayMs?: number
   concurrency?: number
   maxRequests?: number
+  maxConsecutiveFailures?: number
+  progressEvery?: number
+  onProgress?: (stats: ClientStats) => void
   refresh?: (path: string) => boolean
 }
 
@@ -38,16 +43,29 @@ export type FetchOutcome =
   | { ok: true; retrievedAt: string; body: unknown; fromCache: boolean; afterFailedRefresh?: true }
   | { ok: false; status: number | null; reason: 'not_found' | 'http_error' }
 
+export interface ClientStats {
+  requests: number
+  cacheHits: number
+  servedFromCacheAfterFailedRefresh: number
+}
+
 export interface TcgdexClient {
   get(path: string): Promise<FetchOutcome>
   getMany(paths: string[]): Promise<Map<string, FetchOutcome>>
-  stats(): { requests: number; cacheHits: number; servedFromCacheAfterFailedRefresh: number }
+  stats(): ClientStats
 }
 
 export class TcgdexRateLimitError extends Error {
   constructor(path: string) {
     super(`TCGdex answered HTTP 429 (rate limited) for ${path} after ${MAX_ATTEMPTS} attempts. Stopping the run. Wait a while, then run the same command again with a larger --delay-ms (for example --delay-ms 1000); cached responses are kept, so the rerun resumes.`)
     this.name = 'TcgdexRateLimitError'
+  }
+}
+
+export class TcgdexConsecutiveFailureError extends Error {
+  constructor(count: number) {
+    super(`${count} requests in a row failed after their retries. TCGdex looks unavailable, so the run was stopped instead of continuing to send requests. Nothing was lost: a rerun resumes from the cache once the service is back. If it keeps failing, try a larger --delay-ms.`)
+    this.name = 'TcgdexConsecutiveFailureError'
   }
 }
 
@@ -77,9 +95,16 @@ export function createTcgdexClient(opts: TcgdexClientOptions): TcgdexClient {
   let requests = 0
   let cacheHits = 0
   let staleServed = 0
+  let consecutiveFailures = 0
+  const maxConsecutiveFailures = opts.maxConsecutiveFailures ?? MAX_CONSECUTIVE_FAILURES
+  const progressEvery = opts.progressEvery ?? DEFAULT_PROGRESS_EVERY
   let started = false
   let gate: Promise<void> = Promise.resolve()
   let fatal: Error | null = null
+
+  function currentStats(): ClientStats {
+    return { requests, cacheHits, servedFromCacheAfterFailedRefresh: staleServed }
+  }
 
   async function waitForTurn(): Promise<void> {
     const previous = gate
@@ -101,6 +126,7 @@ export function createTcgdexClient(opts: TcgdexClientOptions): TcgdexClient {
       throw fatal
     }
     requests += 1
+    if (opts.onProgress && requests % progressEvery === 0) opts.onProgress(currentStats())
     let res: Response
     try {
       res = await opts.fetch(url, { headers: REQUEST_HEADERS })
@@ -126,6 +152,7 @@ export function createTcgdexClient(opts: TcgdexClientOptions): TcgdexClient {
       if (last.kind !== 'retry') break
       if (n < MAX_ATTEMPTS) await opts.sleep(Math.max(last.retryAfterMs, delayMs * 2 ** n))
     }
+    if (last.kind === 'ok' || last.kind === 'not_found') consecutiveFailures = 0
     if (last.kind === 'ok') {
       const retrievedAt = opts.now().toISOString()
       await opts.cache.set(path, { retrievedAt, body: last.body })
@@ -134,6 +161,11 @@ export function createTcgdexClient(opts: TcgdexClientOptions): TcgdexClient {
     if (last.kind === 'not_found') return { ok: false, status: 404, reason: 'not_found' }
     if (last.kind === 'retry' && last.status === 429) {
       fatal = new TcgdexRateLimitError(path)
+      throw fatal
+    }
+    consecutiveFailures += 1
+    if (consecutiveFailures >= maxConsecutiveFailures) {
+      fatal = new TcgdexConsecutiveFailureError(consecutiveFailures)
       throw fatal
     }
     return { ok: false, status: last.kind === 'final' || last.kind === 'retry' ? last.status : null, reason: 'http_error' }
@@ -176,5 +208,5 @@ export function createTcgdexClient(opts: TcgdexClientOptions): TcgdexClient {
     return new Map(unique.map((path) => [path, results.get(path) as FetchOutcome]))
   }
 
-  return { get, getMany, stats: () => ({ requests, cacheHits, servedFromCacheAfterFailedRefresh: staleServed }) }
+  return { get, getMany, stats: currentStats }
 }

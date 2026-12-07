@@ -16,22 +16,26 @@ export const TCGDEX_ENERGY_SPECIAL = 'Special'
 // record that makes the whole artifact unloadable.
 const nonEmpty = z.string().min(1)
 const count = z.number().int().nonnegative()
-const cardCount = z.looseObject({ total: count, official: count })
+const cardCount = z.looseObject({ total: count })
 
+// Only fields the builder reads are required: an unread field must never abort a
+// build or drop a set.
 export const TcgdexSeries = z.looseObject({
-  id: nonEmpty,
-  name: z.string(),
-  sets: z.array(z.looseObject({ id: nonEmpty, name: nonEmpty, cardCount })),
+  sets: z.array(z.looseObject({ id: nonEmpty })),
 })
+
+// Entries of `cards` are validated one by one by the builder (TcgdexCardBrief), so
+// one malformed entry fails that card only, not the whole set.
+export const TcgdexCardBrief = z.looseObject({ id: nonEmpty, localId: nonEmpty })
 
 export const TcgdexSet = z.looseObject({
   id: nonEmpty,
   name: nonEmpty,
   releaseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  serie: z.looseObject({ id: z.string(), name: z.string() }),
+  serie: z.looseObject({ name: z.string() }),
   abbreviation: z.looseObject({ official: z.string().optional() }).optional(),
   cardCount,
-  cards: z.array(z.looseObject({ id: nonEmpty, localId: nonEmpty, name: z.string() })),
+  cards: z.array(z.unknown()),
 })
 
 const attack = z.looseObject({

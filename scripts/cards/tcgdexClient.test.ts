@@ -5,6 +5,8 @@ import {
   DEFAULT_DELAY_MS,
   MAX_ATTEMPTS,
   TCGDEX_API_BASE,
+  MAX_CONSECUTIVE_FAILURES,
+  TcgdexConsecutiveFailureError,
   TcgdexRateLimitError,
   TcgdexRequestCapError,
 } from './tcgdexClient.ts'
@@ -174,6 +176,41 @@ describe('createTcgdexClient', () => {
     await client.get('/b')
     await expect(client.get('/c')).rejects.toBeInstanceOf(TcgdexRequestCapError)
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops the run after MAX_CONSECUTIVE_FAILURES failed paths in a row', async () => {
+    const { client, fetchMock } = setup(async () => new Response('', { status: 503 }))
+    for (let i = 1; i < MAX_CONSECUTIVE_FAILURES; i += 1) {
+      expect(await client.get(`/cards/${i}`)).toMatchObject({ ok: false, reason: 'http_error' })
+    }
+    await expect(client.get('/cards/last')).rejects.toBeInstanceOf(TcgdexConsecutiveFailureError)
+    await expect(client.get('/cards/after')).rejects.toThrow(/rerun resumes from the cache/)
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_CONSECUTIVE_FAILURES * MAX_ATTEMPTS)
+  })
+
+  it('a success or a 404 resets the consecutive failure count', async () => {
+    let mode: 'fail' | 'ok' | 'missing' = 'fail'
+    const { client } = setup(async () => {
+      if (mode === 'ok') return json({})
+      return new Response('', { status: mode === 'missing' ? 404 : 503 })
+    })
+    for (let round = 0; round < 3; round += 1) {
+      mode = 'fail'
+      for (let i = 0; i < MAX_CONSECUTIVE_FAILURES - 1; i += 1) await client.get(`/f/${round}/${i}`)
+      mode = round % 2 === 0 ? 'ok' : 'missing'
+      await client.get(`/r/${round}`)
+    }
+    expect(client.stats().requests).toBeGreaterThan(0)
+  })
+
+  it('reports progress every progressEvery network requests', async () => {
+    const seen: number[] = []
+    const { client } = setup(async () => json({}), {
+      progressEvery: 2,
+      onProgress: (stats) => seen.push(stats.requests),
+    })
+    for (const p of ['/a', '/b', '/c', '/d', '/e']) await client.get(p)
+    expect(seen).toEqual([2, 4])
   })
 
   it('pauses delayMs between request starts but not before the first', async () => {

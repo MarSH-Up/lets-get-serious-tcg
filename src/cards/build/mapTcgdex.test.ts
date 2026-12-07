@@ -189,7 +189,6 @@ describe('TcgdexSet and TcgdexCard reject records the artifact would reject', ()
   const setCases: [string, Record<string, unknown>][] = [
     ['releaseDate 2026-03', { releaseDate: '2026-03' }],
     ['cardCount.total 12.5', { cardCount: { total: 12.5, official: 10 } }],
-    ['cardCount.official -1', { cardCount: { total: 12, official: -1 } }],
     ['empty name', { name: '' }],
   ]
   it.each(setCases)('set with %s is invalid', (_label, patch) => {
