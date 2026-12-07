@@ -147,6 +147,7 @@ describe('Archetype detail on a phone', () => {
     const tile = await waitFor(() => headingTile('Win rate (valid pairing record)'))
     await waitFor(() => expect(tile.textContent).toContain('67%'))
     expect(tile.textContent).toContain('2 mirror matches not counted')
+    expect(tile.textContent).toContain('2-1-0 · n = 3')
 
     const matchups = headingTile('Matchups')
     const mirror = within(matchups).getByText(/Mirror/).closest('li') as HTMLElement

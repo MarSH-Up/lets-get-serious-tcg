@@ -43,6 +43,7 @@ describe('overallLine', () => {
     expect(line).toEqual({
       record: '4-1-1 non-mirror · n = 10',
       note: 'Includes 4 mirror matches; the interval uses non-mirror matches only',
+      n: 10,
     })
   })
 
@@ -50,12 +51,13 @@ describe('overallLine', () => {
     expect(overallLine({ nonMirror, mirror: { n: 4 }, includeMirrors: false })).toEqual({
       record: '4-1-1 · n = 6',
       note: '4 mirror matches not counted',
+      n: 6,
     })
   })
 
   it('no mirror cell: no note, whatever the switch says', () => {
     for (const includeMirrors of [true, false]) {
-      expect(overallLine({ nonMirror, mirror: null, includeMirrors })).toEqual({ record: '4-1-1 · n = 6', note: null })
+      expect(overallLine({ nonMirror, mirror: null, includeMirrors })).toEqual({ record: '4-1-1 · n = 6', note: null, n: 6 })
     }
   })
 

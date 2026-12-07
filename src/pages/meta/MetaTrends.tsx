@@ -96,16 +96,13 @@ interface RateCell {
  */
 function rateCell(point: WinRateTrendPoint, awaiting: number): RateCell {
   const { overall } = point
-  const { mirror, nonMirror } = overall
-  const mirrorCounted = overall.includeMirrors && mirror !== null
-  const n = nonMirror.n + (mirrorCounted ? mirror.n : 0)
   const line = overallLine(overall)
   const hasRate = overall.rate !== null
   return {
     value: rateText(overall.rate),
     detail: hasRate ? line.record : null,
     notes: [
-      hasRate && winRate(nonMirror.W, n).small ? 'Small sample' : null,
+      hasRate && winRate(overall.nonMirror.W, line.n).small ? 'Small sample' : null,
       line.note,
       awaiting > 0 ? `${awaiting} awaiting details` : null,
       point.provisional || awaiting > 0 ? 'Provisional' : null,

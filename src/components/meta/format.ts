@@ -118,15 +118,14 @@ export interface OverallLineInput {
 /**
  * The record line and the mirror note under an overall rate, one wording for every page. The record is the
  * non-mirror W-L-T; with mirrors on, n adds the mirror cell's match count (each mirror match once). The
- * mirror cell's own W-L-T are player observations, two per match, and are never printed.
+ * mirror cell's own W-L-T are player observations, two per match, and are never printed. `n` is the sample
+ * the line shows, for the "Small sample" label next to it.
  */
-export function overallLine({ nonMirror, mirror, includeMirrors }: OverallLineInput): { record: string; note: string | null } {
+export function overallLine({ nonMirror, mirror, includeMirrors }: OverallLineInput): { record: string; note: string | null; n: number } {
   const record = recordText({ wins: nonMirror.W, losses: nonMirror.L, ties: nonMirror.T })
-  if (mirror === null) return { record: `${record} · n = ${nonMirror.n}`, note: null }
+  if (mirror === null) return { record: `${record} · n = ${nonMirror.n}`, note: null, n: nonMirror.n }
   const matches = plural(mirror.n, 'mirror match', 'mirror matches')
-  if (!includeMirrors) return { record: `${record} · n = ${nonMirror.n}`, note: `${matches} not counted` }
-  return {
-    record: `${record} non-mirror · n = ${nonMirror.n + mirror.n}`,
-    note: `Includes ${matches}; the interval uses non-mirror matches only`,
-  }
+  if (!includeMirrors) return { record: `${record} · n = ${nonMirror.n}`, note: `${matches} not counted`, n: nonMirror.n }
+  const n = nonMirror.n + mirror.n
+  return { record: `${record} non-mirror · n = ${n}`, note: `Includes ${matches}; the interval uses non-mirror matches only`, n }
 }

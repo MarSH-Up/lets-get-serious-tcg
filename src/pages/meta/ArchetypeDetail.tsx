@@ -89,18 +89,15 @@ function RateBody(props: { data: MetaDataset; archetypeId: string; includeMirror
   const { data, archetypeId, includeMirrors, onToggle } = props
   const { matrix } = data
   const overall = archetypeOverall(matrix.cells, archetypeId, includeMirrors)
-  const { nonMirror, mirror, interval } = overall
-  // The sample is matches: the non-mirror matches plus, when mirrors are on, the mirror cell's match count.
-  // The mirror cell's own W-L-T are player observations (two per match) and never form a record or a sample.
-  const mirrorCounted = includeMirrors && mirror !== null
-  const n = nonMirror.n + (mirrorCounted ? mirror.n : 0)
+  const { nonMirror, interval } = overall
+  // The sample is matches, as the line shows it; the mirror cell's own W-L-T never form a record or a sample.
   const line = overallLine(overall)
   const hasRate = overall.rate !== null
   return (
     <>
       <span className="font-mono text-[26px] leading-none font-semibold tracking-tight tabular-nums">{rateText(overall.rate)}</span>
       {hasRate && <span className="mt-1.5 text-xs text-muted-foreground tabular-nums">{line.record}</span>}
-      {hasRate && winRate(nonMirror.W, n).small && <span className="text-xs font-medium text-muted-foreground">Small sample</span>}
+      {hasRate && winRate(nonMirror.W, line.n).small && <span className="text-xs font-medium text-muted-foreground">Small sample</span>}
       {interval && (
         <span className="text-xs text-muted-foreground tabular-nums">
           {`95% Wilson interval ${formatPct(interval.low)} to ${formatPct(interval.high)}, descriptive, assumes independent matches`}

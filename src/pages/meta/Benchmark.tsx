@@ -29,8 +29,6 @@ interface Label {
   notInSnapshot?: boolean
 }
 
-/** Where the live meta is browsed, filtered and downloaded (M3 pages). */
-
 /** What the field side of the comparison reads from: the live matrix or one frozen snapshot. */
 interface Source {
   title: string
