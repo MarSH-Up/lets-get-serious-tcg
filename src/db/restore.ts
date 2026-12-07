@@ -1,6 +1,7 @@
 import type { Table } from 'dexie'
 import { db } from './database'
 import { reconcileLegacyLinks } from './reconcile'
+import { deepEqual } from './seriesRepo'
 import { findDanglingPlanRefs } from './testingPlanRepo'
 import { importOfficialDataset } from '../meta/officialImport/importer'
 import { OfficialImportError, type OfficialDatasetV1 } from '../meta/officialImport/schema'
@@ -71,14 +72,17 @@ async function mergeRows<T extends { id: string }>(
   backup: T[],
   combine: (local: T, backup: T) => T = (local, row) => ({ ...local, ...withoutUndefined(row) }),
   added: (backup: T) => T = row => row,
+  options: { skipUnchanged?: boolean } = {},
 ): Promise<RowCounts> {
   const local = await table.bulkGet(backup.map(row => row.id))
   let merged = 0
-  const rows = backup.map((row, index) => {
+  const rows = backup.flatMap((row, index) => {
     const existing = local[index]
-    if (!existing) return added(row)
+    if (!existing) return [added(row)]
     merged += 1
-    return combine(existing, row)
+    const next = combine(existing, row)
+    // Not written again when nothing changed: under sync, a full-row put could override another device's newer edit.
+    return options.skipUnchanged === true && deepEqual(next, existing) ? [] : [next]
   })
   await table.bulkPut(rows)
   return { added: backup.length - merged, merged }
@@ -130,8 +134,9 @@ async function restoreOfficialImports(datasets: OfficialDatasetV1[]): Promise<Re
  * Merges a backup into the database per row: `{ ...local, ...backup }`, so
  * backup fields win and fields it lacks (a newer version id, say) are kept.
  * Missing rows are added and nothing is deleted; an existing meta snapshot is never changed. An AI review on both
- * sides goes through mergeReview (backup fields win, feedback merged per finding by the later `at`); a review the
- * device lacks is added, like any other row (there are no deletion records). Links are reconciled after,
+ * sides goes through mergeReview (backup fields win, feedback merged per finding by the later `at`) and is not written
+ * again when the merge changes nothing; a review the device lacks is added, like any other row (there are no deletion
+ * records), even when its game is not on the device (it stays hidden, reachable only by its URL). Links are reconciled after,
  * and series whose plan is missing are kept and reported. Official datasets
  * go to the separate lgs-meta database after the personal transaction.
  */
@@ -155,7 +160,7 @@ export async function restoreBundle(payload: RestorePayload): Promise<RestoreRes
         await mergeRows(db.archetypeMappings, payload.archetypeMappings, mergeMapping),
         await mergeRows(db.competitivePeriods, payload.competitivePeriods),
         await mergeRows(db.tournamentPeriodOverrides, payload.tournamentPeriodOverrides),
-        await mergeRows(db.aiReviews, payload.aiReviews, mergeReview),
+        await mergeRows(db.aiReviews, payload.aiReviews, mergeReview, undefined, { skipUnchanged: true }),
         snapshots,
       ]
       return {

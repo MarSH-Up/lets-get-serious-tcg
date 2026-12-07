@@ -128,7 +128,7 @@ function definedKeys(value: object): string[] {
 }
 
 /** Structural equality where a missing key and an undefined value are the same. */
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
   if (Array.isArray(a) !== Array.isArray(b)) return false

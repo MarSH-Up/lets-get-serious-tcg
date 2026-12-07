@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { db } from './database'
 import { restoreBundle } from './restore'
@@ -652,6 +652,20 @@ describe('restoreBundle with AI reviews (bundle v6)', () => {
       f1: sampleReview().feedback.f1,
       f2: { verdict: 'unsure', at: '2026-11-29T10:00:00.000Z' },
     })
+  })
+
+  it('a review the restore leaves unchanged is not written again (no sync change), a changed one is', async () => {
+    const same = sampleReview()
+    const changed = sampleReview({ id: 'review-2', inputHash: 'input-hash-2', feedback: {} })
+    await db.aiReviews.bulkPut([same, changed])
+    const put = vi.spyOn(db.aiReviews, 'bulkPut')
+
+    const result = await restoreFile({ aiReviews: [sampleReview(), sampleReview({ id: 'review-2', inputHash: 'input-hash-2' })] })
+
+    expect(put.mock.calls.flatMap(([rows]) => rows.map(row => row.id))).toEqual(['review-2'])
+    expect(result).toMatchObject({ added: 0, merged: 2 })
+    expect((await db.aiReviews.get('review-2'))?.feedback).toEqual(sampleReview().feedback)
+    put.mockRestore()
   })
 
   it('restoring a v5 bundle leaves existing reviews untouched', async () => {
