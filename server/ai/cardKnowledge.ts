@@ -3,13 +3,16 @@ import path from 'node:path'
 import { MAX_PRELOADED_CARDS } from '../../shared/ai/limits.ts'
 import type { CardBrief, ToolResult } from '../../shared/ai/tools.ts'
 import type { ReviewGameInput } from '../../shared/ai/gameInput.ts'
+import { AiError } from './errors.ts'
 import {
   CARD_KNOWLEDGE_FILE,
+  cardKey,
   coverageFor,
   createCardIndex,
   describeLimitation,
   lookupByKey,
   lookupByName,
+  normalizeCardName,
   parseCardKnowledgeText,
 } from '../../src/cards/index.ts'
 import type { CardIndex, CardRecord, KeyLookup, NameLookup } from '../../src/cards/index.ts'
@@ -96,8 +99,8 @@ function bounded(answer: CardAnswer, query: CardAnswer['query'], limitation: str
 export function answerCard(source: CardKnowledgeSource, query: CardAnswer['query']): CardAnswer {
   if (hasKey(query)) {
     const byKey = source.byKey(query.setCode, query.number)
-    const askedName = normalizeName(query.name)
-    if (byKey.status === 'found' && askedName !== '' && byKey.cards.some((c) => normalizeName(c.name) !== askedName)) {
+    const askedName = normalizeCardName(query.name)
+    if (byKey.status === 'found' && askedName !== '' && byKey.cards.some((c) => normalizeCardName(c.name) !== askedName)) {
       const found = byKey.cards[0]
       const note = `The card at ${keyText(query)} is named ${found.name} in the card data, not ${query.name}.`
       return bounded({ ...byKey, status: 'ambiguous' }, query, joinLimitations([note, byKey.limitation]))
@@ -115,34 +118,25 @@ export function answerCard(source: CardKnowledgeSource, query: CardAnswer['query
 }
 
 function keyText(query: { setCode: string; number: string }): string {
-  return `${query.setCode.trim().toUpperCase()} ${query.number.trim().toUpperCase()}`
+  return cardKey(query.setCode, query.number)
 }
 
-function normalizeName(name: string): string {
-  return name
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[‘’`]/g, "'")
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim()
-}
 
 /** True when the card data knows this name (found or ambiguous). Only such names may whitelist a possessive. */
 export function isKnownCardName(source: CardKnowledgeSource, name: string): boolean {
-  return normalizeName(name) !== '' && source.byName(name).status !== 'missing'
+  return normalizeCardName(name) !== '' && source.byName(name).status !== 'missing'
 }
 
 /** True when the card at this key is found and carries this name. */
 export function isKnownCardAt(source: CardKnowledgeSource, name: string, setCode: string, number: string): boolean {
   if (setCode.trim() === '' || number.trim() === '') return false
   const answer = source.byKey(setCode, number)
-  return answer.status === 'found' && answer.cards.some((card) => normalizeName(card.name) === normalizeName(name))
+  return answer.status === 'found' && answer.cards.some((card) => normalizeCardName(card.name) === normalizeCardName(name))
 }
 
 function deckKey(entry: { setCode: string | null; number: string | null }): string | null {
   if (entry.setCode === null || entry.number === null || entry.setCode.trim() === '' || entry.number.trim() === '') return null
-  return `${entry.setCode.trim().toUpperCase()}|${entry.number.trim().toUpperCase().replace(/^0+(?=\d)/, '')}`
+  return cardKey(entry.setCode, entry.number)
 }
 
 /**
@@ -160,7 +154,7 @@ export function preloadCards(source: CardKnowledgeSource, game: ReviewGameInput)
 
   for (const entry of game.deckList) {
     if (answers.length >= MAX_PRELOADED_CARDS) return answers
-    const name = normalizeName(entry.name)
+    const name = normalizeCardName(entry.name)
     const key = deckKey(entry)
     if (key !== null) {
       const prints = keyedPrints.get(name) ?? new Set<string>()
@@ -178,7 +172,7 @@ export function preloadCards(source: CardKnowledgeSource, game: ReviewGameInput)
 
   for (const cardName of game.events.flatMap((event) => event.cards)) {
     if (answers.length >= MAX_PRELOADED_CARDS) break
-    const name = normalizeName(cardName)
+    const name = normalizeCardName(cardName)
     if (name === '' || seenNames.has(name)) continue
     seenNames.add(name)
     if (keyedPrints.get(name)?.size === 1) continue
@@ -342,25 +336,26 @@ function isAbsent(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && ABSENT_CODES.has(String(error.code))
 }
 
-/** `cache` is false only for a read error that may be transient, so the next call reads again. */
-async function readSource(readFile: ReadText, file: string): Promise<{ source: CardKnowledgeSource; cache: boolean }> {
+/** `source` is null only for a read error that may be transient: not cached, the next call reads again. */
+async function readSource(readFile: ReadText, file: string): Promise<{ source: CardKnowledgeSource | null }> {
   let text: string
   try {
     text = await readFile(file)
   } catch (error) {
-    return { source: EMPTY_CARD_SOURCE, cache: isAbsent(error) }
+    return { source: isAbsent(error) ? EMPTY_CARD_SOURCE : null }
   }
   try {
-    return { source: createM5aCardSource(createCardIndex(parseCardKnowledgeText(text))), cache: true }
+    return { source: createM5aCardSource(createCardIndex(parseCardKnowledgeText(text))) }
   } catch {
     // Invalid JSON or another schema version: review without card data, stated as a limitation.
-    return { source: EMPTY_CARD_SOURCE, cache: true }
+    return { source: EMPTY_CARD_SOURCE }
   }
 }
 
 /**
- * Reads CARD_KNOWLEDGE_FILE under cwd; never throws (falls back to EMPTY_CARD_SOURCE).
- * A successful load, a missing file or a bad file is kept for the instance; a transient read error is not.
+ * Reads CARD_KNOWLEDGE_FILE under cwd. A missing or bad file gives EMPTY_CARD_SOURCE (the review states the
+ * limitation); that and a successful load are kept for the instance. A read error that may be transient rejects
+ * with the retryable AiError('upstream_unavailable') and is not kept, so the next call reads again.
  */
 export function loadCardSource(deps?: { readFile?: ReadText; cwd?: string }): Promise<CardKnowledgeSource> {
   const readFile = deps?.readFile ?? readUtf8
@@ -373,9 +368,10 @@ export function loadCardSource(deps?: { readFile?: ReadText; cwd?: string }): Pr
   const cached = byPath.get(file)
   if (cached !== undefined) return cached
   const cache = byPath
-  const pending = readSource(readFile, file).then(({ source, cache: keep }) => {
-    if (!keep) cache.delete(file)
-    return source
+  const pending = readSource(readFile, file).then(({ source }) => {
+    if (source !== null) return source
+    cache.delete(file)
+    throw new AiError('upstream_unavailable', 'card data could not be read')
   })
   byPath.set(file, pending)
   return pending

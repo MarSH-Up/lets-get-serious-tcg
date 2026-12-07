@@ -82,7 +82,10 @@ describe('readAiEnv', () => {
       AI_MAX_OUTPUT_TOKENS_DEEP: '100000',
       AI_REQUEST_TIMEOUT_MS: '999999',
     }).config
-    expect(high?.maxInputBytes).toBe(2_000_000)
+    // At most 800 000: above it a review's later rounds no longer fit the sealed state (refused before payment).
+    expect(high?.maxInputBytes).toBe(800_000)
+    expect(readAiEnv({ ...FULL, AI_MAX_INPUT_BYTES: '2000000' }).config?.maxInputBytes).toBe(800_000)
+    expect(readAiEnv({ ...FULL, AI_MAX_INPUT_BYTES: '800000' }).config?.maxInputBytes).toBe(800_000)
     expect(high?.maxOutputTokens).toEqual({ quick: 64_000, deep: 64_000 })
     expect(high?.requestTimeoutMs).toBe(120_000)
 

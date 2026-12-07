@@ -13,7 +13,14 @@ import { AiError } from './errors.ts'
 import { logReview } from './log.ts'
 import { REVIEW_INSTRUCTIONS } from './prompt.ts'
 import type { ModelItem, ModelTurn, ModelTurnRequest, ReviewProvider } from './provider.ts'
-import { attemptTimeoutMs, createReviewHandler, DEADLINE_MARGIN_MS, FUNCTION_MAX_DURATION_MS } from './reviewHandler.ts'
+import {
+  attemptTimeoutMs,
+  createReviewHandler,
+  DEADLINE_MARGIN_MS,
+  FUNCTION_MAX_DURATION_MS,
+  MAX_CALLS_PER_TURN,
+  projectedSealedBytes,
+} from './reviewHandler.ts'
 import { UpstreamError } from './openaiProvider.ts'
 import { DATABASE_CLAIM_VERIFIED } from './auth.ts'
 import { productionDeps } from './compose.ts'
@@ -282,6 +289,7 @@ interface Setup {
   limiter?: ReturnType<typeof createLimiter>
   signInVerified?: boolean
   cards?: CardKnowledgeSource
+  loadCards?: () => Promise<CardKnowledgeSource>
 }
 
 function setup(opts: Setup = {}) {
@@ -293,7 +301,7 @@ function setup(opts: Setup = {}) {
     env: readAiEnv(opts.env ?? BASE_ENV),
     validator: opts.validator ?? mockTokenValidator(TOKENS),
     provider,
-    cards: async () => opts.cards ?? fixtureCardSource(),
+    cards: opts.loadCards ?? (async () => opts.cards ?? fixtureCardSource()),
     limiter: opts.limiter ?? createLimiter(2),
     now: () => clock.now,
     newId: () => `review-${++ids}`,
@@ -333,6 +341,29 @@ function asToolCalls(response: ReviewResponse) {
 function asCompleted(response: ReviewResponse) {
   if (response.status !== 'completed') throw new Error('expected completed')
   return response
+}
+
+function peekLikeState(): SealedState {
+  return {
+    v: 1,
+    sub: 'user-a',
+    reviewId: 'r',
+    tier: 'quick',
+    model: 'quick-model',
+    promptVersion: 'm6-1',
+    cardDataVersion: 'fixture-1',
+    issuedAt: T0,
+    expiresAt: T0 + 1,
+    round: 0,
+    finalize: false,
+    bytesUsed: 0,
+    usage: { inputTokens: 0, outputTokens: 0 },
+    input: [],
+    pending: [],
+    toolCalls: [],
+    events: {},
+    cardRefs: [],
+  }
 }
 
 function peekState(sealed: string): Record<string, unknown> {
@@ -508,6 +539,32 @@ describe('anonymization re-check', () => {
     await expectError(fixture.handler, post(startBody({ game: planLine('Player') })), 422, 'not_anonymized')
     const empty = setup({ cards: EMPTY_CARD_SOURCE })
     await expectError(empty.handler, post(startBody({ game: planLine('Player') })), 422, 'not_anonymized')
+  })
+
+  it('card data that could not be read for a transient reason is a retryable error, not not_anonymized', async () => {
+    const { handler, provider } = setup({
+      loadCards: () => Promise.reject(new AiError('upstream_unavailable', 'card data could not be read')),
+      script: [messageTurn(review())],
+    })
+    const error = await expectError(handler, post(startBody({ game: planLine('Player') })), 502, 'upstream_unavailable')
+    expect(error.error.retryable).toBe(true)
+    expect(provider.requests).toHaveLength(0)
+  })
+
+  it('a transient card data failure after a paid turn answers get_card as missing instead of losing the turn', async () => {
+    let calls = 0
+    const { handler } = setup({
+      loadCards: async () => {
+        calls += 1
+        if (calls > 2) throw new AiError('upstream_unavailable', 'card data could not be read')
+        return fixtureCardSource()
+      },
+      script: [toolTurn([['get_card', CARD_ARGS, 'call_c']])],
+    })
+    const first = asToolCalls(await expectOk(handler, post(startBody())))
+    expect(first.serverCalls).toEqual([{ name: 'get_card', status: 'ok' }])
+    const record = (peekState(first.state).toolCalls as { coverage: { numerator: number } }[])[0]
+    expect(record.coverage.numerator).toBe(0)
   })
 
   it('a keyed deck entry vouches for its name when the card at that key has the same name', async () => {
@@ -1263,14 +1320,39 @@ describe('first input and state size', () => {
     expect(provider.requests).toHaveLength(0)
   })
 
-  it('a turn whose state could not be sealed afterwards is refused before the provider is paid', async () => {
-    const { handler, provider } = setup({
-      env: { ...BASE_ENV, AI_MAX_INPUT_BYTES: '2000000', AI_MAX_OUTPUT_TOKENS_DEEP: '64000' },
-      script: [messageTurn(review())],
-    })
+  it('more tool calls in one turn than MAX_CALLS_PER_TURN is incomplete, before anything is sealed', async () => {
+    const calls: Call[] = Array.from({ length: MAX_CALLS_PER_TURN + 1 }, (_, i) => ['get_card', CARD_ARGS, `call_${i}`] as Call)
+    const { handler } = setup({ script: [toolTurn(calls)] })
+    await expectError(handler, post(startBody()), 502, 'incomplete')
+    const atCap: Call[] = Array.from({ length: MAX_CALLS_PER_TURN }, (_, i) => ['drop_tables', {}, `call_${i}`] as Call)
+    const ok = setup({ script: [toolTurn(atCap)] })
+    asToolCalls(await expectOk(ok.handler, post(startBody())))
+  })
+
+  it('the estimate reserves room for the most tool calls one turn may carry', () => {
+    const base = peekLikeState()
+    const projected = projectedSealedBytes(base, 0, 0)
+    expect(projected).toBeGreaterThanOrEqual(Math.ceil((byteLength(base) + MAX_CALLS_PER_TURN * 700) / 3) * 4)
+  })
+
+  it('a final turn on a large state is not blocked by the estimate; a tool turn on it is', async () => {
+    const { handler, provider } = setup({ script: [toolTurn([['get_card', CARD_ARGS, 'call_1']]), messageTurn(review())] })
+    const first = asToolCalls(await expectOk(handler, post(startBody())))
+    const state = peekState(first.state) as unknown as SealedState
+    const filler = { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'x'.repeat(2_000_000) }] }
+    const big = { ...state, input: [...state.input, filler] }
+    const toolTurnState = sealState({ ...big, round: 3 }, 'test-key')
+    await expectError(handler, post(continueBody(toolTurnState, [])), 413, 'state_too_large')
+    expect(provider.requests).toHaveLength(1)
+    const finalTurnState = sealState({ ...big, round: 4 }, 'test-key')
+    asCompleted(await expectOk(handler, post(continueBody(finalTurnState, []))))
+    expect(provider.requests[1].allowTools).toBe(false)
+  })
+
+  it('a game above the clamped AI_MAX_INPUT_BYTES maximum is 413 before any turn', async () => {
+    const { handler, provider } = setup({ env: { ...BASE_ENV, AI_MAX_INPUT_BYTES: '2000000' }, script: [messageTurn(review())] })
     const events = Array.from({ length: 1500 }, (_, i) => event(i + 1, { text: `Player did ${'€'.repeat(300)}` }))
-    const error = await expectError(handler, post(startBody({ tier: 'deep', game: makeGame(events) })), 413, 'state_too_large')
-    expect(error.error.retryable).toBe(false)
+    await expectError(handler, post(startBody({ tier: 'deep', game: makeGame(events) })), 413, 'payload_too_large')
     expect(provider.requests).toHaveLength(0)
   })
 })

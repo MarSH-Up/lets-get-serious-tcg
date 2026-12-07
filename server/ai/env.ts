@@ -1,5 +1,11 @@
 import { DEFAULT_MAX_INPUT_BYTES } from '../../shared/ai/limits.ts'
 
+/**
+ * Highest accepted AI_MAX_INPUT_BYTES. A review's state carries its whole input; above this,
+ * later rounds would no longer fit MAX_STATE_BYTES and would be refused (before payment).
+ */
+export const MAX_INPUT_BYTES_CAP = 800_000
+
 /** Server-only AI review configuration. Present only when every required variable is valid. */
 export interface AiConfig {
   openaiApiKey: string
@@ -82,7 +88,7 @@ export function readAiEnv(env: Env): AiEnv {
       modelDeep: text(env.OPENAI_MODEL_DEEP),
       dexieCloudUrl,
       allowedUsers,
-      maxInputBytes: boundedInt(env.AI_MAX_INPUT_BYTES, DEFAULT_MAX_INPUT_BYTES, 10_000, 2_000_000),
+      maxInputBytes: boundedInt(env.AI_MAX_INPUT_BYTES, DEFAULT_MAX_INPUT_BYTES, 10_000, MAX_INPUT_BYTES_CAP),
       maxOutputTokens: {
         quick: boundedInt(env.AI_MAX_OUTPUT_TOKENS_QUICK, 12_000, 1_000, 64_000),
         deep: boundedInt(env.AI_MAX_OUTPUT_TOKENS_DEEP, 30_000, 1_000, 64_000),

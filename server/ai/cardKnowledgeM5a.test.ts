@@ -12,6 +12,7 @@ import {
   isKnownCardAt,
   isKnownCardName,
   loadCardSource,
+  preloadCards,
 } from './cardKnowledge.ts'
 
 const NOW = '2026-11-29T10:00:00.000Z'
@@ -64,6 +65,37 @@ describe('createM5aCardSource', () => {
     for (const answer of [found, unique, ambiguous, collision]) {
       for (const card of answer.cards) expect(CardBriefSchema.safeParse(card).success).toBe(true)
     }
+  })
+
+  it('a basic Energy written as decklists write it resolves at its key to the Basic Energy card as found', () => {
+    const cards = source()
+    const answer = answerCard(cards, { name: 'Probe Energy', setCode: 'TST', number: '3' })
+    expect(answer.status).toBe('found')
+    expect(answer.cards.map((c) => c.name)).toEqual(['Basic Probe Energy'])
+    expect(isKnownCardAt(cards, 'Probe Energy', 'TST', '3')).toBe(true)
+    expect(isKnownCardName(cards, 'Probe Energy')).toBe(true)
+  })
+
+  it('a lowercase set code and a zero-padded number resolve to the same key', () => {
+    const cards = source()
+    const answer = answerCard(cards, { name: 'Probe Ball', setCode: 'tst', number: '002' })
+    expect(answer.status).toBe('found')
+    expect(answer.cards.map((c) => c.key)).toEqual(['TST|2'])
+    expect(isKnownCardAt(cards, 'Probe Ball', ' tst ', '02')).toBe(true)
+  })
+
+  it('preload dedupes deck lines by the library key and event names by the library name', () => {
+    const cards = source()
+    const game = {
+      deckList: [
+        { name: 'Probe Energy', setCode: 'TST', number: '3', quantity: 4 },
+        { name: 'Basic Probe Energy', setCode: 'tst', number: '003', quantity: 2 },
+      ],
+      events: [{ cards: ['basic probe energy', 'Probe Energy'] }],
+    } as unknown as Parameters<typeof preloadCards>[1]
+    const answers = preloadCards(cards, game)
+    expect(answers).toHaveLength(1)
+    expect(answers[0].status).toBe('found')
   })
 
   it('dataVersion and artifact notes come from the artifact', () => {
@@ -150,7 +182,8 @@ describe('loadCardSource', () => {
       if (calls === 1) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
       return JSON.stringify(smallArtifact)
     })
-    expect(await loadCardSource({ readFile: flaky, cwd: '/fixture-f' })).toBe(EMPTY_CARD_SOURCE)
+    // A transient failure is a retryable service error, never an empty source that would read as "no card data".
+    await expect(loadCardSource({ readFile: flaky, cwd: '/fixture-f' })).rejects.toMatchObject({ code: 'upstream_unavailable' })
     expect((await loadCardSource({ readFile: flaky, cwd: '/fixture-f' })).dataVersion).toBe('tcgdex-0123456789abcdef')
     await loadCardSource({ readFile: flaky, cwd: '/fixture-f' })
     expect(flaky).toHaveBeenCalledTimes(2)

@@ -23,7 +23,7 @@ import {
 import type { ClientToolName, ToolCallRecord, ToolErrorCode, ToolName, ToolResult } from '../../shared/ai/tools.ts'
 import { authenticate } from './auth.ts'
 import type { TokenValidator } from './auth.ts'
-import { answerCard, cardToolResult, isKnownCardAt, isKnownCardName, preloadCards } from './cardKnowledge.ts'
+import { answerCard, cardToolResult, EMPTY_CARD_SOURCE, isKnownCardAt, isKnownCardName, preloadCards } from './cardKnowledge.ts'
 import type { CardAnswer, CardKnowledgeSource } from './cardKnowledge.ts'
 import type { createLimiter } from './concurrency.ts'
 import type { AiConfig, AiEnv } from './env.ts'
@@ -78,14 +78,23 @@ export function attemptTimeoutMs(configuredMs: number, elapsedMs: number): numbe
 const STATE_BYTES_PER_OUTPUT_TOKEN = 16
 /** JSON escaping of text stored inside the state's JSON. */
 const JSON_ESCAPE_FACTOR = 1.2
+/** Tool calls processed in one turn; more is a misbehaving model and the turn is incomplete. */
+export const MAX_CALLS_PER_TURN = 3 * MAX_TOOL_CALLS_PER_REVIEW
+/** State bytes one minimal tool call adds (its call item, record and server answer), above its output tokens. */
+const STATE_BYTES_PER_CALL = 700
 
 /**
  * Upper estimate of the sealed state after one more turn: the state now, plus
- * the turn's output, plus get_card results the server may add, in base64.
+ * the turn's output, plus room for the most tool calls one turn may carry,
+ * plus get_card results the server may add, in base64.
  */
 export function projectedSealedBytes(state: SealedState, maxOutputTokens: number, maxInputBytes: number): number {
   const cardRoom = Math.min(Math.max(0, maxInputBytes - state.bytesUsed), TOOL_CALL_CAPS.get_card * MAX_TOOL_RESULT_BYTES)
-  const json = byteLength(state) + maxOutputTokens * STATE_BYTES_PER_OUTPUT_TOKEN + cardRoom * JSON_ESCAPE_FACTOR
+  const json =
+    byteLength(state) +
+    maxOutputTokens * STATE_BYTES_PER_OUTPUT_TOKEN +
+    MAX_CALLS_PER_TURN * STATE_BYTES_PER_CALL +
+    cardRoom * JSON_ESCAPE_FACTOR
   return Math.ceil(json / 3) * 4 + 65
 }
 
@@ -459,6 +468,7 @@ async function handleToolCalls(
     serverCalls.push({ name: name.slice(0, MAX_RECORD_NAME_CHARS), status: 'error' })
   }
 
+  if (turn.calls.length > MAX_CALLS_PER_TURN) throw new AiError('incomplete', 'too many tool calls in one turn')
   for (const call of turn.calls) {
     if (call.callId === '' || call.callId.length > MAX_CALL_ID_CHARS || seen.has(call.callId)) {
       throw new AiError('upstream_unavailable', 'malformed call id')
@@ -493,7 +503,8 @@ async function handleToolCalls(
     }
 
     if (name === 'get_card') {
-      cards ??= await deps.cards()
+      // The turn is already paid: card data that cannot be read now answers get_card as missing.
+      cards ??= await deps.cards().catch(() => EMPTY_CARD_SOURCE)
       const query = valid.value as CardAnswer['query']
       const found = answerCard(cards, query)
       const result = cardToolResult(found, cards, new Date(deps.now()).toISOString())
