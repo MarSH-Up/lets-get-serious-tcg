@@ -9,7 +9,7 @@ import { ensurePeriodSeed } from '@/meta/periods'
 import { NOW, held, pairing, playTournament, seedArchetypeMappings, tenStandings } from '@/meta/__fixtures__/metaRows'
 import { sampleSnapshot } from '@/meta/__fixtures__/snapshot'
 import { DEFAULT_FILTERS, FILTERS_STORAGE_KEY } from '@/meta/filters'
-import type { Deck, DeckVersion, MatchLog, MatchResult, SeriesRow } from '@/types'
+import type { Deck, DeckVersion, MatchLog, MatchResult, MetaSnapshot, SeriesRow } from '@/types'
 import { Benchmark } from './Benchmark'
 
 let desktop = false
@@ -121,6 +121,11 @@ function Where() {
 }
 
 const ZETA = '/meta/benchmark?archetype=ext-zeta'
+
+const DAMAGED: Array<[string, Record<string, unknown>]> = [
+  ['only id, name and createdAt', { id: 'bad', name: 'Bad', createdAt: '2026-11-28T12:00:00.000Z' }],
+  ['a cell without W', { ...sampleSnapshot({ id: 'bad', name: 'Bad' }), matchupCells: [{ a: 'dragapult-ex', b: 'charizard-ex', L: 4, T: 0, n: 8 }] }],
+]
 
 function renderBenchmark(path = '/meta/benchmark') {
   return render(
@@ -270,6 +275,15 @@ describe('Benchmark (mobile)', () => {
     fireEvent.click(within(source).getByRole('button', { name: 'Current meta' }))
     expect(screen.getByTestId('where').textContent).toBe('/meta/benchmark')
     expect(await screen.findByRole('heading', { name: /^Current meta · / })).toBeTruthy()
+  })
+
+  it.each(DAMAGED)('a stored snapshot that cannot be read (%s) shows the unreadable tile and links to it', async (_label, row) => {
+    await db.metaSnapshots.put(row as unknown as MetaSnapshot)
+    renderBenchmark('/meta/benchmark?snapshot=bad')
+    const heading = await screen.findByRole('heading', { name: 'This snapshot cannot be read' })
+    const tile = heading.closest('[data-size]') as HTMLElement
+    expect(within(tile).getByRole('link', { name: 'Open the snapshot' }).getAttribute('href')).toBe('/meta/snapshots/bad')
+    expect(screen.queryByText(/NaN/)).toBeNull()
   })
 
   it('an unknown snapshot says so', async () => {

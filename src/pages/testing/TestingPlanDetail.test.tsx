@@ -10,7 +10,7 @@ import { createPlan, updatePlan, type PlanInput, type PlanOriginDraft } from '..
 import { createSeries, type NewSeriesInput } from '../../db/seriesRepo'
 import { useActiveSession } from '../../store/useActiveSession'
 import { sampleSnapshot } from '../../meta/__fixtures__/snapshot'
-import type { Archetype, Deck, DeckVersion, Session, TestingPlan } from '../../types'
+import type { Archetype, Deck, DeckVersion, MetaSnapshot, Session, TestingPlan } from '../../types'
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
 
@@ -424,6 +424,15 @@ describe('plan origin card', () => {
     expect(screen.getByText('By meta share · budget 8 matches')).toBeTruthy()
     expect(screen.getByText(sampleSnapshot().methodology.mappingSet)).toBeTruthy()
     expect((await db.testingPlans.get(plan.id))?.origin.kind).toBe('meta')
+  })
+
+  it('a plan whose stored snapshot cannot be read treats it as missing', async () => {
+    const plan = await metaPlan()
+    await db.metaSnapshots.put({ id: 'snap-1', name: 'Damaged', createdAt: '2026-11-29T12:00:00.000Z' } as unknown as MetaSnapshot)
+    renderDetail(plan)
+    expect(await screen.findByText('Snapshot missing (deleted, or not synced to this device yet)', {}, SLOW)).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /From snapshot/ })).toBeNull()
+    expect(screen.getByText('By meta share · budget 8 matches')).toBeTruthy()
   })
 
   it('reads the same after the snapshot is renamed or its data changes elsewhere', async () => {

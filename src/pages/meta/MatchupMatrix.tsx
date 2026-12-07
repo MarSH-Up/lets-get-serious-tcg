@@ -22,6 +22,8 @@ import { useCompetitivePeriods } from '@/meta/periods'
 import { META_PATHS, archetypeHref } from '@/meta/paths'
 import { matrixExclusionsFromSnapshot } from '@/meta/snapshotExclusions'
 import { useMetaSnapshot } from '@/meta/snapshotQueries'
+import { isReadableSnapshot } from '@/meta/snapshotShape'
+import { UnreadableSnapshotLink } from '@/components/meta/UnreadableSnapshot'
 import { readIncludeMirrors, writeIncludeMirrors } from '@/meta/mirrorsPreference'
 import { organizerOptions } from '@/meta/organizers'
 import type { MatchupCell } from '@/types'
@@ -479,7 +481,9 @@ function LiveMatchups(): JSX.Element {
 /* ---------- a saved snapshot ---------- */
 
 function SnapshotMatchups({ id }: { id: string }): JSX.Element {
-  const snapshot = useMetaSnapshot(id)
+  const stored = useMetaSnapshot(id)
+  const readable = stored ? isReadableSnapshot(stored) : false
+  const snapshot = stored && !readable ? null : stored
   const view = useMemo<MatrixView | null>(() => {
     if (!snapshot) return null
     const labels = new Map<string, MatrixLabel>(
@@ -502,6 +506,14 @@ function SnapshotMatchups({ id }: { id: string }): JSX.Element {
   }, [snapshot])
 
   if (snapshot === undefined) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>
+  if (stored && !readable) {
+    return (
+      <div className="grid gap-3 px-4 pt-5 pb-6 md:p-8">
+        <PageHeader sub="Snapshot" />
+        <UnreadableSnapshotLink id={id} />
+      </div>
+    )
+  }
   if (snapshot === null || !view) {
     return (
       <div className="grid gap-3 px-4 pt-5 pb-6 md:p-8">

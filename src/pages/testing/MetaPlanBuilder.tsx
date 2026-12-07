@@ -8,6 +8,7 @@ import { formatShare, rateText } from '@/components/meta/format'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { META_PATHS } from '@/meta/paths'
 import { useMetaSnapshot, useMetaSnapshots } from '@/meta/snapshotQueries'
+import { isReadableSnapshot } from '@/meta/snapshotShape'
 import { STRATEGY_DEFAULTS, metaTargets, originParams, type Candidate, type CandidateStatus, type MetaPlanStrategy } from '@/stats/metaPlan'
 import { winRate } from '@/utils/wilson'
 import { cn } from '@/lib/utils'
@@ -322,10 +323,13 @@ function Screen({ children }: { children: React.ReactNode }) {
 /** Route `/testing/from-meta?snapshot=<id>`: drafts plan targets from a saved snapshot, then continues in the new-plan form. */
 export function MetaPlanBuilder() {
   const [params, setParams] = useSearchParams()
-  const snapshots = useMetaSnapshots()
+  const stored = useMetaSnapshots()
   const requested = params.get('snapshot') ?? undefined
-  const requestedSnapshot = useMetaSnapshot(requested)
+  const storedRequest = useMetaSnapshot(requested)
   const location = useLocation()
+  // Damaged rows are never offered nor opened: a requested one reads as not found.
+  const snapshots = useMemo(() => stored?.filter(isReadableSnapshot), [stored])
+  const requestedSnapshot = storedRequest && !isReadableSnapshot(storedRequest) ? null : storedRequest
   const newest = snapshots?.[0]
   const staleLink = requested !== undefined && requestedSnapshot === null && newest !== undefined
 
@@ -339,12 +343,15 @@ export function MetaPlanBuilder() {
   }
 
   if (snapshots.length === 0) {
+    const damaged = (stored?.length ?? 0) > 0
     return (
       <Screen>
         <main className="flex flex-1 flex-col gap-3 px-4 py-4">
           <BentoGrid>
-            <BentoTile size="2x2" icon={<BarChart3 />} title="No snapshots yet">
-              <p className="mt-1 text-sm text-muted-foreground">No snapshots yet. Save one from the meta first.</p>
+            <BentoTile size="2x2" icon={<BarChart3 />} title={damaged ? 'No readable snapshot' : 'No snapshots yet'}>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {damaged ? 'No snapshot here can be read. Open the snapshots to delete the damaged ones.' : 'No snapshots yet. Save one from the meta first.'}
+              </p>
               <Link
                 to={META_PATHS.snapshots}
                 className="mt-3 inline-flex h-11 items-center self-start rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground no-underline"

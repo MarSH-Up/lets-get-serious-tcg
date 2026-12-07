@@ -9,6 +9,7 @@ import { ensurePeriodSeed } from '@/meta/periods'
 import { NOW, held, pairing, playTournament, seedArchetypeMappings, tenStandings } from '@/meta/__fixtures__/metaRows'
 import { sampleSnapshot } from '@/meta/__fixtures__/snapshot'
 import type { MetaTournament } from '@/meta/types'
+import type { MetaSnapshot } from '@/types'
 import { MATRIX_MIRRORS_KEY, MATRIX_TOPN_KEY, MatchupMatrix } from './MatchupMatrix'
 
 let desktop = false
@@ -63,6 +64,11 @@ async function seedMatrix(extra: MetaTournament[] = []): Promise<void> {
     pairing(T2, 2, 3, 2, 'player2Win'),
   ])
 }
+
+const DAMAGED: Array<[string, Record<string, unknown>]> = [
+  ['only id, name and createdAt', { id: 'bad', name: 'Bad', createdAt: '2026-11-28T12:00:00.000Z' }],
+  ['a cell without W', { ...sampleSnapshot({ id: 'bad', name: 'Bad' }), matchupCells: [{ a: 'dragapult-ex', b: 'charizard-ex', L: 4, T: 0, n: 8 }] }],
+]
 
 function renderMatrix(path = '/meta/matchups') {
   return render(
@@ -484,6 +490,15 @@ describe('MatchupMatrix (mobile)', () => {
       renderMatrix('/meta/matchups?snapshot=snap-1')
       await findGrid()
       expect(screen.getByRole('button', { name: 'Valid pairing record' }).textContent).not.toContain('aggregate matches')
+    })
+
+    it.each(DAMAGED)('a stored snapshot that cannot be read (%s) shows the unreadable tile and links to it', async (_label, row) => {
+      await db.metaSnapshots.put(row as unknown as MetaSnapshot)
+      renderMatrix('/meta/matchups?snapshot=bad')
+      const heading = await screen.findByRole('heading', { name: 'This snapshot cannot be read' })
+      const tile = heading.closest('[data-size]') as HTMLElement
+      expect(within(tile).getByRole('link', { name: 'Open the snapshot' }).getAttribute('href')).toBe('/meta/snapshots/bad')
+      expect(screen.queryByText(/NaN/)).toBeNull()
     })
 
     it('an unknown snapshot id says so', async () => {

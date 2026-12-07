@@ -7,7 +7,7 @@ import { MetaPlanBuilder } from './MetaPlanBuilder'
 import TestingPlanForm from './TestingPlanForm'
 import { db } from '../../db/database'
 import { sampleSnapshot } from '../../meta/__fixtures__/snapshot'
-import type { Deck, DeckVersion } from '../../types'
+import type { Deck, DeckVersion, MetaSnapshot } from '../../types'
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
 
@@ -269,6 +269,37 @@ describe('Meta plan builder (mobile)', () => {
     expect(plan.origin).toEqual({ kind: 'manual' })
     expect(plan.targets[0].targetMatches).toBe(7)
     expect(plan.targets).toHaveLength(4)
+  })
+
+  it('a damaged newest snapshot is skipped: the newest readable one opens and only readable ones are listed', async () => {
+    await db.metaSnapshots.bulkAdd([
+      sampleSnapshot({ id: 'snap-old', name: 'Older meta', createdAt: '2026-11-01T12:00:00.000Z' }),
+      { id: 'snap-bad', name: 'Damaged meta', createdAt: '2026-11-25T12:00:00.000Z' } as unknown as MetaSnapshot,
+      { ...sampleSnapshot({ id: 'snap-bad-cell', name: 'Bad cell', createdAt: '2026-11-26T12:00:00.000Z' }), matchupCells: [{ a: 'x', b: 'y', L: 1, T: 0, n: 1 }] } as unknown as MetaSnapshot,
+    ])
+    renderAt('/testing/from-meta')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+    const select = screen.getByLabelText('Snapshot') as HTMLSelectElement
+    expect(select.value).toBe('snap-old')
+    expect([...select.options].map(o => o.value)).toEqual(['snap-old'])
+  })
+
+  it('a link to a damaged snapshot reads as not found and opens the newest readable one', async () => {
+    await db.metaSnapshots.bulkAdd([
+      sampleSnapshot({ id: 'snap-old', name: 'Older meta', createdAt: '2026-11-01T12:00:00.000Z' }),
+      { id: 'snap-bad', name: 'Damaged meta', createdAt: '2026-11-25T12:00:00.000Z' } as unknown as MetaSnapshot,
+    ])
+    renderAt('/testing/from-meta?snapshot=snap-bad')
+    await screen.findByRole('list', { name: 'Candidates' }, SLOW)
+    expect((screen.getByLabelText('Snapshot') as HTMLSelectElement).value).toBe('snap-old')
+    expect(screen.getByRole('status').textContent).toBe('Snapshot not found, showing the newest one')
+  })
+
+  it('only damaged snapshots: no blank page, it says none can be read and links to the snapshots', async () => {
+    await db.metaSnapshots.add({ id: 'snap-bad', name: 'Damaged meta', createdAt: '2026-11-25T12:00:00.000Z' } as unknown as MetaSnapshot)
+    renderAt('/testing/from-meta')
+    expect(await screen.findByText('No snapshot here can be read. Open the snapshots to delete the damaged ones.', {}, SLOW)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Open snapshots' }).getAttribute('href')).toBe('/meta/snapshots')
   })
 
   it('a provisional snapshot carries a warning, and the query parameter picks the snapshot', async () => {

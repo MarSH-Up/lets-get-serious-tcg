@@ -15,6 +15,8 @@ import { DEFAULT_FILTERS, useMetaFilters, type MetaFilters } from '@/meta/filter
 import { snapshotCellContext } from '@/meta/matrix'
 import { META_PATHS, archetypeHref } from '@/meta/paths'
 import { useMetaSnapshot, useMetaSnapshots } from '@/meta/snapshotQueries'
+import { isReadableSnapshot } from '@/meta/snapshotShape'
+import { UnreadableSnapshotLink } from '@/components/meta/UnreadableSnapshot'
 import { benchmark, effectiveArchetypeId, playedCounts, type Benchmark, type BenchmarkRow } from '@/stats/benchmark'
 import { needsAttentionText } from '@/stats/matchStats'
 import type { MatchupCell } from '@/types'
@@ -257,7 +259,7 @@ function BenchmarkBody({ source, snapshotId }: { source: Source; snapshotId: str
   const { decks, versions, loading: decksLoading } = useDecks()
   const { matches } = useMatches()
   const seriesRows = useSeriesRows()
-  const snapshots = useMetaSnapshots() ?? []
+  const snapshots = (useMetaSnapshots() ?? []).filter(isReadableSnapshot)
   const loading = decksLoading || seriesRows === undefined
 
   const series = useMemo(() => groupIntoSeries(matches, seriesRows ?? []), [matches, seriesRows])
@@ -511,7 +513,9 @@ function LiveBenchmark(): JSX.Element {
 }
 
 function SnapshotBenchmark({ id }: { id: string }): JSX.Element {
-  const snapshot = useMetaSnapshot(id)
+  const stored = useMetaSnapshot(id)
+  const readable = stored ? isReadableSnapshot(stored) : false
+  const snapshot = stored && !readable ? null : stored
   const { getArchetype } = useArchetypes()
   const source = useMemo<Source | null>(() => {
     if (!snapshot) return null
@@ -536,6 +540,14 @@ function SnapshotBenchmark({ id }: { id: string }): JSX.Element {
   }, [snapshot, getArchetype])
 
   if (snapshot === undefined) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>
+  if (stored && !readable) {
+    return (
+      <div className="grid gap-3 px-4 pt-5 pb-6 md:p-8">
+        <PageHeader sub="Snapshot" />
+        <UnreadableSnapshotLink id={id} />
+      </div>
+    )
+  }
   if (snapshot === null || !source) {
     return (
       <div className="grid gap-3 px-4 pt-5 pb-6 md:p-8">

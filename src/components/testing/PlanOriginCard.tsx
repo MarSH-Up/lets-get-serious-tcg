@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { BentoTile } from '@/components/bento'
 import { useMetaSnapshot } from '@/meta/snapshotQueries'
 import { snapshotHref } from '@/meta/paths'
+import { isReadableSnapshot } from '@/meta/snapshotShape'
 import type { MetaPlanStrategyKind, MethodologyVersion, TestingPlan } from '@/types'
 
 const STRATEGY_LABEL: Record<MetaPlanStrategyKind, string> = {
@@ -31,7 +32,9 @@ function targetsEdited(plan: TestingPlan, allocation: Array<{ archetypeId: strin
 /** Where a plan's targets came from; nothing for a manual plan. Everything shown but the snapshot's name and date is stored on the plan. */
 export function PlanOriginCard({ plan }: { plan: TestingPlan }) {
   const { origin } = plan
-  const snapshot = useMetaSnapshot(origin.kind === 'meta' ? origin.snapshotId : undefined)
+  const stored = useMetaSnapshot(origin.kind === 'meta' ? origin.snapshotId : undefined)
+  // A stored row that cannot be read is shown as missing: nothing on it can be trusted.
+  const snapshot = stored && !isReadableSnapshot(stored) ? null : stored
   if (origin.kind !== 'meta') return null
 
   const { params, methodology } = origin
