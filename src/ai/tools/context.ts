@@ -56,24 +56,32 @@ const L = String.raw`\p{L}\p{M}\p{N}`
 const EMAIL_RE = new RegExp(String.raw`[${L}._%+-]+@[${L}-]+(?:\.[${L}-]+)*\.[\p{L}\p{M}]{2,}`, 'gu')
 const URL_RE = /(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.)[^\s<>"')\]]+/gi
 
-/** NFC, with every invisible format character (zero-width, soft hyphen, bidi marks) removed: what the scrubber will emit. */
+/** Every Unicode format character (zero-width, direction marks, soft hyphen...) removed, on an NFC copy. */
 export function normalizeInvisible(text: string): string {
   return text.normalize('NFC').replace(/\p{Cf}/gu, '')
 }
 
 /**
- * E-mail addresses and URLs have no place in a review. Normalizes first, so an address cannot be
- * hidden behind an invisible character, and matches e-mails before URLs ("x@www.foo.com").
- * Known limit: a bare domain ("x.com/path") and spelled-out addresses ("name at example dot com")
- * are not detected.
+ * Replaces each e-mail address and URL that is visible in `text`, e-mails before URLs
+ * ("x@www.foo.com"). Known limit: a bare domain ("x.com/path") and spelled-out addresses
+ * ("name at example dot com") are not detected.
  */
 export function redactContacts(text: string): string {
-  return normalizeInvisible(text).replace(EMAIL_RE, REMOVED).replace(URL_RE, REMOVED)
+  return text.replace(EMAIL_RE, REMOVED).replace(URL_RE, REMOVED)
 }
 
-/** Free text from the user: normalized once, contacts removed, names scrubbed, then bounded. */
+/**
+ * Free text from the user, then bounded. Two views of the same text, for two different jobs:
+ * contacts are looked for with the format marks deleted, so a mark cannot hide an address; if that
+ * reveals one that was not visible, the whole label is replaced (no splicing). Names are scrubbed on
+ * the original text, which the scrubber reads with the marks turned into spaces, so deleting a mark
+ * can never glue a name to its neighbor.
+ */
 export function label(ctx: ToolContext, text: string, max: number): string {
-  return clip(ctx.scrub(redactContacts(text)), max)
+  const visible = redactContacts(text.normalize('NFC'))
+  // Same redaction with the marks deleted first: any difference means a contact was hidden behind a mark.
+  if (normalizeInvisible(visible) !== redactContacts(normalizeInvisible(text))) return REMOVED
+  return clip(ctx.scrub(visible), max)
 }
 
 /** Wilson 95% on `wins` of `n` (the one implementation in utils/wilson); null when n = 0, never 0 or 0.5. */

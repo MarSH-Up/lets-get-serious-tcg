@@ -768,25 +768,48 @@ describe('personal data tools', () => {
     })
   })
 
-  describe('contact redaction through the real scrubber', () => {
+  describe('contact redaction and format marks through the real scrubber', () => {
     const ZW = '\u200B'
-    const c = ctx({ scrub: createScrubber(['Zorbo']) })
+    const LRM = '\u200E'
+    const LRE = '\u202A'
+    const c = ctx({ scrub: createScrubber(['Zorbo', 'Rivalcat']) })
     const out = (text: string) => label(c, text, 200)
 
     it.each([
-      ['an address with a zero-width character after the @', `ask a@${ZW}b.co`, 'ask [removed]'],
-      ['an address with a zero-width character in the local part', `ask jo${ZW}hn@b.co`, 'ask [removed]'],
-      ['a soft hyphen and a bidi mark', 'ask jo\u00ADhn@b\u200E.co', 'ask [removed]'],
+      ['a zero-width character after the @', `ask a@${ZW}b.co`],
+      ['a zero-width character in the local part', `ask jo${ZW}hn@b.co`],
+      ['a soft hyphen and a direction mark', `ask jo\u00ADhn@b${LRM}.co`],
+      ['a scheme split by a mark', `see ht${ZW}tps://x.test`],
+      ['a hidden address and a name next to a mark', `deck${LRM}Rivalcat a@${ZW}b.co`],
+      ['a hidden address next to a visible one', `a@b.co and jo${ZW}hn@c.co`],
+    ])('%s: the whole label becomes [removed]', (_name, input) => {
+      expect(out(input)).toBe('[removed]')
+    })
+
+    it.each([
       ['a Unicode local part', 'ask josé@b.co', 'ask [removed]'],
       ['a decomposed Unicode local part', 'ask jose\u0301@b.co', 'ask [removed]'],
       ['an address whose domain starts with www', 'ask x@www.foo.com', 'ask [removed]'],
       ['an address in angle brackets', 'ask <a@b.co>', 'ask <[removed]>'],
-    ])('%s leaves no part of the address', (_name, input, expected) => {
+      ['a visible URL', 'see https://example.test/a?b=1 now', 'see [removed] now'],
+      ['a URL with a zero-width space inside', `see https://exa${ZW}mple.test/a`, 'see [removed]'],
+    ])('a visible contact is replaced in place: %s', (_name, input, expected) => {
       expect(out(input)).toBe(expected)
     })
 
-    it('redaction still sees the text the scrubber will emit, with names scrubbed next to it', () => {
-      expect(out(`Zorbo at a@${ZW}b.co`)).toBe('[name] at [removed]')
+    it.each([
+      ['a mark between a word and the name', `deck${LRM}Rivalcat`],
+      ['a mark between the name and a word', `Rivalcat${LRM}brew`],
+      ['an embedding mark before the name', `foo${LRE}Rivalcat`],
+      ['a zero-width space around the name', `x${ZW}Rivalcat${ZW}y`],
+    ])('%s leaves no part of the name', (_name, input) => {
+      const result = out(input)
+      expect(result).not.toMatch(/rivalcat/i)
+      expect(result).toContain('[name]')
+    })
+
+    it('a plain label is unchanged', () => {
+      expect(out('Gardevoir ex, v2 list (testing)')).toBe('Gardevoir ex, v2 list (testing)')
     })
 
     it('documented limit: bare domains and spelled-out addresses are not detected', () => {
