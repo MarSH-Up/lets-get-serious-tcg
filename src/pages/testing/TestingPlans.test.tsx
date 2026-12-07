@@ -189,6 +189,15 @@ describe('Plan list (mobile)', () => {
     expect(within(card).queryByText('No data')).toBeNull()
   })
 
+  it('target names follow the live catalog, as on the plan detail', async () => {
+    await createPlan(PLAN)
+    await db.archetypes.put({ ...GARDEVOIR, name: 'Gardevoir ex (renamed)' })
+    renderAt('/testing')
+    const card = await screen.findByRole('link', { name: /Gardevoir test/ })
+    await waitFor(() => expect(within(card).getByText('Gardevoir ex (renamed)')).toBeTruthy())
+    expect(within(card).getByRole('img', { name: 'Gardevoir ex (renamed): 0 of 5 matches' })).toBeTruthy()
+  })
+
   it('lays plans out as bento tiles, the first active plan largest, with the new-plan link in reach', async () => {
     await createPlan(PLAN)
     await createPlan({ ...PLAN, name: 'Second plan' })

@@ -39,11 +39,13 @@ function Figure({ label, children }: { label: string; children: React.ReactNode 
 function TargetRow({ progress, getArchetype }: { progress: PlanProgress['targets'][number]; getArchetype: GetArchetype }) {
   const { target, record, counted, completed } = progress
   const archetype = getArchetype(target.archetypeId)
+  // The live catalog name, as on the plan detail; the stored name only when the archetype is gone.
+  const name = archetype?.name ?? target.archetypeName
   return (
     <span className="flex flex-col gap-1">
       <span className="flex items-center gap-2 text-xs">
-        <ArchetypeSprite icons={archetype?.icons ?? []} name={target.archetypeName} size={18} />
-        <span className="min-w-0 flex-1 truncate">{target.archetypeName}</span>
+        <ArchetypeSprite icons={archetype?.icons ?? []} name={name} size={18} />
+        <span className="min-w-0 flex-1 truncate">{name}</span>
         <span className="font-mono tabular-nums text-muted-foreground">{counted} of {target.targetMatches}</span>
       </span>
       <SegmentedResultBar
@@ -51,7 +53,7 @@ function TargetRow({ progress, getArchetype }: { progress: PlanProgress['targets
         losses={record.losses}
         ties={record.ties}
         total={target.targetMatches}
-        label={`${target.archetypeName}: ${completed} of ${target.targetMatches} matches`}
+        label={`${name}: ${completed} of ${target.targetMatches} matches`}
       />
     </span>
   )
