@@ -134,7 +134,7 @@ Setup: as above, but both profiles run the M4 build (this branch, v1.8.0), signe
 |---|---|
 | Steps | 1. On B, from the snapshot of M4-S1, tap "Plan from this snapshot" (strategy "share"), continue, save. 2. Sync B, then A. |
 | Expected handling | A shows the plan with its targets and its origin card naming the snapshot. |
-| Check | The plan row has `origin.kind === 'meta'` and `origin.snapshotId` equal to the snapshot id on both devices. Deleting that snapshot on A is refused ("Used by: ...") while the plan exists. |
+| Check | The plan row has `origin.kind === 'meta'` and `origin.snapshotId` equal to the snapshot id on both devices. On A, the snapshot page's "Delete snapshot" is refused before any confirm step: it reads "Cannot delete this snapshot: plans were made from it. Delete or change them first." and links the plan. |
 
 ### M4-S3. Snapshot deleted on A while B is offline and has a plan from it
 
@@ -160,6 +160,38 @@ Setup: as above, but both profiles run the M4 build (this branch, v1.8.0), signe
 | Expected handling | No snapshot changes or disappears on either device; the restore only adds or merges the backup's rows. |
 | Check | `await db.metaSnapshots.toArray()` identical before and after on both devices. |
 
+### M4-S6. A snapshot over 1 MB syncs intact
+
+| | |
+|---|---|
+| Steps | 1. On A, set the Meta filters wide (90 days, All sources, phase all) until the save sheet shows "Large snapshot" and the button reads "Save anyway"; save. 2. Sync A, then B. 3. On B, restore a full export that holds the same snapshot. |
+| Expected handling | B receives the snapshot byte for byte; the restore on B adds nothing (the snapshot exists) and changes nothing. Note how long the sync took and whether Dexie Cloud reported any error. |
+| Check | `JSON.stringify(await db.metaSnapshots.get(id)).length` equal on both devices. If Dexie Cloud refuses or truncates the row, record the size: it decides whether a hard size cap is needed. |
+
+### M4-S7. Clear all data on one device
+
+| | |
+|---|---|
+| Steps | 1. Both devices hold the same snapshots and a meta plan from one of them. 2. On A, Settings, Clear all data. 3. Sync both. |
+| Expected handling | To be observed: whether `metaSnapshots.clear()` on A also removes B's snapshots. B never crashes: a meta plan whose snapshot is gone keeps its targets and reads "Snapshot missing". |
+| Check | `await db.metaSnapshots.count()` on B after the sync. **Follow-up for the owner:** if B's snapshots are removed, the Clear all data dialog must say that it deletes them on every synced device. |
+
+### M4-S8. One device still on v1.7.0
+
+| | |
+|---|---|
+| Steps | 1. B runs v1.7.0 (schema v6, no `metaSnapshots` table); A runs v1.8.0 or later. 2. On A, save a snapshot, set a deck's competitive archetype and a version override, and save a plan from the snapshot. 3. Sync both. 4. On B, edit that deck (rename it) and that plan (change its hypothesis); sync both. |
+| Expected handling | B does not crash and ignores what it does not know. Its edits keep the fields it did not show: after the sync A still has the deck's `archetypeId`, the version's override and the plan's `origin` (kind meta, snapshot id, methodology). |
+| Check | On A, `await db.decks.get(deckId)`, `await db.deckVersions.get(versionId)` and `await db.testingPlans.get(planId)` keep those fields after B's edits. |
+
+### M4-S9. A restore brings back a snapshot deleted elsewhere
+
+| | |
+|---|---|
+| Steps | 1. On A, export a full backup that holds snapshot S. 2. Delete S on A (no plan uses it); sync both, so S is gone on B too. 3. On B, restore the backup; sync both. |
+| Expected handling | Expected by design: S comes back, unchanged, on both devices (a restore adds every snapshot that is missing). Written down so it is not mistaken for a sync bug. |
+| Check | `await db.metaSnapshots.get(S)` equals the exported row on both devices. |
+
 ## Results
 
 Fill one row per scenario per run. Record the build (git SHA or tag) of each device.
@@ -181,5 +213,9 @@ Fill one row per scenario per run. Record the build (git SHA or tag) of each dev
 |  | M4 / M4 | M4-S3 | pending |  |
 |  | M4 / M4 | M4-S4 | pending |  |
 |  | M4 / M4 | M4-S5 | pending |  |
+|  | M4 / M4 | M4-S6 | pending |  |
+|  | M4 / M4 | M4-S7 | pending |  |
+|  | v1.7.0 / M4 | M4-S8 | pending |  |
+|  | M4 / M4 | M4-S9 | pending |  |
 
 Outcome: all of S1 to S8 and S10 pass (or are explicitly deferred by Mario) AND a full export backup exists, then the schema may be rolled out to the production cloud database.
