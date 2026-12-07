@@ -1,3 +1,5 @@
+import type { ReviewGameInput } from './gameInput.ts'
+
 /**
  * Leak checks run on the server before anything reaches the model (and by the
  * client parser as a last sweep). The client aliases actors; these functions
@@ -18,15 +20,17 @@ export const ACTOR_ALIASES = ['Player', 'Opponent'] as const
 
 /**
  * Verb phrases whose subject is a player in PTCG Live logs. Multi-word phrases
- * come first so that "will take" or "was unable" is matched as a whole.
+ * come first so that "will take" or "was unable to play" is matched as a whole.
+ * Only the full phrase "unable to play" names a player: a Pokemon "is unable to
+ * retreat" or "was unable to attack".
  */
 const PLAYER_VERB_PHRASES = [
   'will take',
   'had to take',
   'has to take',
   'have to take',
-  'was unable',
-  'is unable',
+  'was unable to play',
+  'is unable to play',
   'drew',
   'played',
   'attached',
@@ -300,7 +304,11 @@ function patternsLeak(sentence: string): boolean {
   })
 }
 
+/** Fixed log sentences that name no player although a player verb is in them. The whole sentence must match. */
+const NEUTRAL_SENTENCES: readonly RegExp[] = [/^Cards revealed from Mulligan \d+[.:]?$/]
+
 function sentenceLeaks(sentence: string, index: CardIndex | null): boolean {
+  if (NEUTRAL_SENTENCES.some(shape => shape.test(sentence))) return false
   return turnHeaderLeaks(sentence) || patternsLeak(sentence) || verbSubjectsLeak(sentence) || possessivesLeak(sentence, index)
 }
 
@@ -312,6 +320,42 @@ export function findActorLeaks(lines: readonly string[], options: ActorLeakOptio
     if (sentencesOf(line).some(sentence => sentenceLeaks(sentence, index))) leaks.push(i)
   })
   return leaks
+}
+
+/**
+ * Every text of a start input that the actor check reads, on the server and on
+ * the client alike: each event text whole and line by line, every card name the
+ * input carries (deck list, event cards, opening hand), the ids, the typed
+ * labels and the fact rules. Each side passes its own vouched card names.
+ */
+export function startCheckLines(game: ReviewGameInput): string[] {
+  const { context, facts } = game
+  const eventLines = game.events.flatMap(event => {
+    const parts = event.text.split('\n')
+    return parts.length > 1 ? [event.text, ...parts] : [event.text]
+  })
+  const cardNames = [
+    ...new Set([
+      ...game.deckList.map(entry => entry.name),
+      ...game.events.flatMap(event => event.cards),
+      ...(facts.openingHand.value ?? []),
+    ]),
+  ]
+  return [
+    ...eventLines,
+    ...cardNames,
+    context.gameId,
+    context.seriesId,
+    context.myDeck.deckId,
+    context.myDeck.deckVersionId,
+    context.myDeck.archetypeId,
+    context.myDeck.name,
+    context.myDeck.versionLabel,
+    context.opponent.archetypeId,
+    context.opponent.name,
+    context.testingPlanId,
+    ...Object.values(facts).map(fact => fact.rule),
+  ].filter((line): line is string => line !== null)
 }
 
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/

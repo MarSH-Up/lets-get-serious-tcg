@@ -164,6 +164,27 @@ export function hasNameFragment(text: string, names: LogNames): boolean {
   })
 }
 
+const ALIAS_KEYS: ReadonlySet<string> = new Set(['player', 'opponent'])
+/** What a slug turns into a separator: every run of characters that is not a letter, digit or mark. */
+const SLUG_SEPARATORS = /[^\p{L}\p{N}\p{M}]+/gu
+
+/**
+ * True when an archetype id (a `custom-<slug>` built from typed text) holds a
+ * name. Its separators are read as spaces, and so are the names' own, so a
+ * hyphen-joined "two-words" slug is matched whole (scrubber) and by fragment.
+ * The fixed `custom-` prefix is not typed text and is not read. Missing names
+ * and the aliases are ignored.
+ */
+export function customIdHoldsName(id: string, names: readonly (string | null)[]): boolean {
+  const usable = names.filter((name): name is string => name !== null && !ALIAS_KEYS.has(nameKey(name)) && nameKey(name) !== '')
+  if (usable.length === 0) return false
+  const spaced = (text: string): string => normalizeText(text).replace(SLUG_SEPARATORS, ' ').trim()
+  const words = spaced(id.replace(/^custom-/, ''))
+  const forms = [...usable, ...usable.map(spaced)].filter(name => !ALIAS_KEYS.has(nameKey(name)))
+  if (createScrubber(forms)(words) !== normalizeText(words)) return true
+  return usable.some(name => hasNameFragment(words, { me: name, opponent: null }))
+}
+
 /**
  * Aliases both players and removes the whole line when a fragment of a name
  * survives (a mangled name the whole-token pass could not see).

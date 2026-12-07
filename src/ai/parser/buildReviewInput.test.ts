@@ -212,6 +212,31 @@ describe('buildReviewInput', () => {
     expect(ok(buildReviewInput(base({ myArchetypeId: null }))).context.myDeck.archetypeId).toBeNull()
   })
 
+  it('a custom archetype id built from a player name becomes null', () => {
+    const game = makeGame({ opponentArchetypeId: 'custom-player-02-lugia' })
+    const input = ok(buildReviewInput(base({ game, myArchetypeId: 'custom-player-01-testmon' })))
+    expect(input.context.opponent.archetypeId).toBeNull()
+    expect(input.context.myDeck.archetypeId).toBeNull()
+    const json = JSON.stringify(input).toLowerCase()
+    expect(json).not.toContain('player-02')
+    expect(json).not.toContain('player-01')
+  })
+
+  it('a custom archetype id holding a two-word name joined by hyphens becomes null', () => {
+    const log = withNames(CLEAN_TEMPLATE_TEXT, ME, 'Rival Seven')
+    const game = makeGame({ gameLog: log, opponentArchetypeId: 'custom-rival-seven-lugia' })
+    const input = ok(buildReviewInput(base({ game })))
+    expect(input.context.opponent.archetypeId).toBeNull()
+    expect(JSON.stringify(input).toLowerCase()).not.toContain('rival')
+  })
+
+  it('a custom archetype id without a name and a catalog id are kept', () => {
+    const game = makeGame({ opponentArchetypeId: 'custom-lugia-box' })
+    const input = ok(buildReviewInput(base({ game })))
+    expect(input.context.opponent.archetypeId).toBe('custom-lugia-box')
+    expect(input.context.myDeck.archetypeId).toBe('testmon-ex')
+  })
+
   it('a log in the hostile-name format still builds and leaks nothing', () => {
     const log = withNames(CLEAN_TEMPLATE_TEXT, "Zedd O'Neil", 'Ünal Çelik')
     const game = makeGame({ gameLog: log, opponentDeck: "Ünal Çelik's Othermon" })

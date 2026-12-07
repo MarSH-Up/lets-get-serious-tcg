@@ -522,8 +522,17 @@ describe('personal data tools', () => {
       const result = await run('get_my_matches', matchArgs(), ctx({ scrub: standIn(['Zorbo']) }))
       const row = okData<{ series: { opponentName: string; opponentArchetypeId: string }[] }>(result).data.series[0]
       expect(row.opponentName).toBe('[name] Brew')
-      expect(row.opponentArchetypeId).toBe('custom-[name]-brew')
+      expect(row.opponentArchetypeId).toBe('[removed]')
       expect(JSON.stringify(result)).not.toMatch(/zorbo/i)
+    })
+
+    it('a custom archetype id holding a two-word name joined by hyphens is removed', async () => {
+      await seed(V1, ['win'], typed('anything', 'custom-rival-seven-lugia'))
+      const result = await run('get_my_matches', matchArgs(), ctx({ scrub: standIn(['Rival Seven']) }))
+      const row = okData<{ series: { opponentArchetypeId: string }[] }>(result).data.series[0]
+      expect(row.opponentArchetypeId).toBe('[removed]')
+      expect(JSON.stringify(result)).not.toMatch(/rival-seven/i)
+      expect(okData<MatchesData>(result).coverage.note).toContain('masked name cannot be used as input')
     })
 
     it('label() redacts e-mail addresses and URLs before clipping', async () => {
@@ -544,7 +553,7 @@ describe('personal data tools', () => {
       const result = await run('get_plan_progress', { planId: plan.id }, ctx({ scrub: standIn(['Zorbo']) }))
       const targets = okData<{ progress: { targets: { archetypeId: string; archetypeName: string }[] } }>(result).data.progress.targets
       expect(targets.map(t => t.archetypeName)).toEqual(['Gardevoir ex', '[name] Brew'])
-      expect(targets.map(t => t.archetypeId)).toEqual(['a1', 'custom-[name]-brew'])
+      expect(targets.map(t => t.archetypeId)).toEqual(['a1', '[removed]'])
       expect(JSON.stringify(result)).not.toMatch(/zorbo/i)
     })
 

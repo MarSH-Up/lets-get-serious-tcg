@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { anonymizeLine, createScrubber, hasNameFragment, aliasNames } from './anonymizeLog'
+import { anonymizeLine, createScrubber, customIdHoldsName, hasNameFragment, aliasNames } from './anonymizeLog'
 
 const NAMES = { me: 'player-01', opponent: 'player-02' }
 
@@ -160,5 +160,19 @@ describe('createScrubber', () => {
   it('returns text unchanged when there are no usable names', () => {
     expect(createScrubber([])('Anything')).toBe('Anything')
     expect(createScrubber(['ab'])('ab')).toBe('ab')
+  })
+})
+
+describe('customIdHoldsName', () => {
+  it('finds a name in a custom id whatever joins its words', () => {
+    expect(customIdHoldsName('custom-player-02-lugia', ['player-02'])).toBe(true)
+    expect(customIdHoldsName('custom-rival-seven-lugia', ['Rival Seven'])).toBe(true)
+    expect(customIdHoldsName('custom-player-02-lugia', ['Player_02'])).toBe(true)
+    expect(customIdHoldsName('custom-xrivalsevenx', ['Rival Seven'])).toBe(true)
+  })
+
+  it('leaves an id without a name, and ignores missing names and the aliases', () => {
+    expect(customIdHoldsName('custom-lugia-box', ['player-02', 'Rival Seven'])).toBe(false)
+    expect(customIdHoldsName('custom-player-lugia', [null, 'Player', 'opponent'])).toBe(false)
   })
 })

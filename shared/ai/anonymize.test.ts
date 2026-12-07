@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { BUILT_IN_CARD_OWNERS, byteLength, findActorLeaks, findEmailLeaks } from './anonymize.ts'
+import { BUILT_IN_CARD_OWNERS, byteLength, findActorLeaks, findEmailLeaks, startCheckLines } from './anonymize.ts'
+import type { ReviewGameInput } from './gameInput.ts'
 import { fillSampleLog, MANGLED_NAME_LINES } from './__fixtures__/sampleLog.ts'
 
 const REMOVED = '[line removed]'
@@ -194,6 +195,22 @@ describe('findActorLeaks, fix round 4', () => {
     expect(findActorLeaks(shapes('Opponent'))).toEqual([])
   })
 
+  it('a Pokemon that is unable to retreat or attack is not a player; only the full phrase unable to play names one', () => {
+    expect(
+      findActorLeaks([
+        "Player's Testmon is unable to retreat.",
+        "Opponent's Othermon was unable to attack.",
+        'Testmon is unable to use that Ability.',
+      ]),
+    ).toEqual([])
+    expect(findActorLeaks(['xXAshXx was unable to play a Basic Pokemon.', 'xXAshXx is unable to play any Basic Pokemon.'])).toEqual([0, 1])
+  })
+
+  it('the mulligan reveal line names no player, and a name revealing cards still leaks', () => {
+    expect(findActorLeaks(['Cards revealed from Mulligan 1', '- Cards revealed from Mulligan 2', '   • Cards revealed from Mulligan 3'])).toEqual([])
+    expect(findActorLeaks(['xXAshXx revealed from Mulligan 1', 'Cards revealed from Mulligan 1 by xXAshXx drew'])).toEqual([0, 1])
+  })
+
   it('passive counts before a verb are not subjects', () => {
     expect(
       findActorLeaks([
@@ -269,5 +286,86 @@ describe('byteLength', () => {
   it('counts UTF-8 bytes of the JSON text', () => {
     expect(byteLength({ a: 'é' })).toBe(new TextEncoder().encode('{"a":"é"}').length)
     expect(byteLength('Pokémon')).toBe(10)
+  })
+})
+
+describe('startCheckLines', () => {
+  const fact = (rule: string | null) => ({ value: null, certainty: 'unknown' as const, rule })
+  const game = {
+    parserVersion: 2,
+    context: {
+      gameId: 'g1',
+      seriesId: 's1',
+      gameNumber: 1,
+      bestOf: 3,
+      sessionType: 'league',
+      date: '2026-11-29',
+      format: 'standard',
+      myDeck: { deckId: 'd1', deckVersionId: 'v1', archetypeId: 'arch-mine', name: 'My Label', versionLabel: 'Version Label' },
+      opponent: { archetypeId: 'arch-theirs', name: 'Their Label', confidence: 'unsure' },
+      testingPlanId: 'plan-1',
+      recorded: { result: 'win', firstOrSecond: 'first' },
+    },
+    deckList: [{ name: 'Deck Card', setCode: null, number: null, quantity: 1 }],
+    events: [
+      {
+        id: 'e1',
+        parentId: null,
+        turn: 1,
+        turnPlayer: 'me',
+        actor: 'me',
+        type: 'other',
+        cards: ['Event Card'],
+        count: null,
+        text: 'Player drew a card.\nOpponent drew a card.',
+        certainty: 'observed',
+        inferredFrom: null,
+      },
+    ],
+    facts: {
+      firstOrSecond: fact('rule-one'),
+      result: fact(null),
+      endReason: fact(null),
+      turnCount: fact(null),
+      prizesTakenMe: fact(null),
+      prizesTakenOpponent: fact(null),
+      openingHand: { value: ['Hand Card'], certainty: 'observed' as const, rule: null },
+      mulligansMe: fact(null),
+      mulligansOpponent: fact(null),
+    },
+    hiddenInformation: [],
+    stats: { lines: 2, observed: 1, inferred: 0, unknown: 0, removed: 0, truncated: false },
+  } as ReviewGameInput
+
+  it('reads every event text (whole and per line), card name, id, typed label and fact rule', () => {
+    const lines = startCheckLines(game)
+    for (const value of [
+      'Player drew a card.\nOpponent drew a card.',
+      'Player drew a card.',
+      'Opponent drew a card.',
+      'Deck Card',
+      'Event Card',
+      'Hand Card',
+      'g1',
+      's1',
+      'd1',
+      'v1',
+      'arch-mine',
+      'arch-theirs',
+      'My Label',
+      'Version Label',
+      'Their Label',
+      'plan-1',
+      'rule-one',
+    ]) {
+      expect(lines).toContain(value)
+    }
+    expect(lines.every(line => typeof line === 'string')).toBe(true)
+  })
+
+  it('a label with a possessive name is caught by the actor check over these lines', () => {
+    const labelled = { ...game, context: { ...game.context, opponent: { ...game.context.opponent, name: "Zorbo's Zekrom" } } }
+    expect(findActorLeaks(startCheckLines(game))).toEqual([])
+    expect(findActorLeaks(startCheckLines(labelled)).length).toBeGreaterThan(0)
   })
 })

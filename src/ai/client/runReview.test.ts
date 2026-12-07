@@ -819,6 +819,14 @@ describe('runGameReview: device-only names', () => {
     expect(h.post).not.toHaveBeenCalled()
   })
 
+  it('a typed label with a possessive name is refused locally with leak, as the server would refuse it', async () => {
+    const context = makeInput().context
+    const h = harness([COMPLETED], {}, makeInput({ context: { ...context, opponent: { ...context.opponent, name: "Zorbo's Zekrom" } } }))
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('leak')
+    expect(h.post).not.toHaveBeenCalled()
+  })
+
   it('a deck list card name may vouch for its possessive', async () => {
     const own = makeInput({
       deckList: [{ name: "Carol's Othermon", setCode: null, number: null, quantity: 1 }],
@@ -832,6 +840,34 @@ describe('runGameReview: device-only names', () => {
     const h = harness([COMPLETED])
     h.build.mockReturnValue({ ok: true, input: makeInput(), deviceOnlyNames: ['Player', 'Opponent'] })
     await expect(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)).resolves.toMatchObject({ reused: false })
+  })
+
+  it('a start input whose only name is inside a custom archetype id stops with leak before any request', async () => {
+    const context = makeInput().context
+    const h = harness([COMPLETED])
+    h.build.mockReturnValue({
+      ok: true,
+      input: makeInput({ context: { ...context, opponent: { ...context.opponent, archetypeId: 'custom-rival-seven-lugia' } } }),
+      deviceOnlyNames: ['Rival Seven'],
+    })
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('leak')
+    expect(h.post).not.toHaveBeenCalled()
+  })
+
+  it('a tool result holding a name inside a custom archetype id is replaced by an unavailable error', async () => {
+    const results = [okResult('custom-rival-seven-lugia'), okResult()]
+    const h = harness([toolCalls(['c1', 'c2']), COMPLETED], { executeTool: async () => results.shift() as ToolResult })
+    h.build.mockReturnValue({ ok: true, input: makeInput(), deviceOnlyNames: ['Rival Seven'] })
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    const sent = h.post.mock.calls[1][0]
+    expect(JSON.stringify(sent).toLowerCase()).not.toContain('rival')
+    expect(sent).toMatchObject({
+      toolResults: [
+        { callId: 'c1', result: { ok: false, error: 'unavailable' } },
+        { callId: 'c2', result: { ok: true } },
+      ],
+    })
   })
 })
 

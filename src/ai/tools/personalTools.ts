@@ -119,12 +119,19 @@ function summaryOut(summary: { record: MatchRecord; winRate: WinRateEstimate | n
   return { record: recordOut(summary.record), winRate: rateOut(summary.winRate) }
 }
 
-/** Catalog ids pass as they are; `custom-<slug of a typed name>` can carry the name, so it is scrubbed like any text. */
+const ID_REMOVED = '[removed]'
+
+/**
+ * Catalog ids pass as they are; `custom-<slug of a typed name>` can carry the name. It is scrubbed
+ * as text and with its separators read as spaces (a hyphen-joined two-word name); any change
+ * removes the whole id.
+ */
 function archetypeId(ctx: ToolContext, value: string, notes: Notes): string {
   if (!value.startsWith('custom-')) return id(value)
-  const out = label(ctx, value, MAX_ID)
-  if (out !== value) notes.add('an archetype id with a masked name cannot be used as input')
-  return out
+  const spaced = value.replace(/[-_]+/g, ' ')
+  if (label(ctx, value, MAX_ID) === value && ctx.scrub(spaced) === spaced) return value
+  notes.add('an archetype id with a masked name cannot be used as input')
+  return ID_REMOVED
 }
 
 /**

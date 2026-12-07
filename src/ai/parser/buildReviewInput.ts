@@ -1,7 +1,7 @@
 import { byteLength, findActorLeaks, findEmailLeaks } from '../../../shared/ai/anonymize.ts'
 import { ReviewGameInputSchema, type ReviewGameInput } from '../../../shared/ai/gameInput.ts'
 import type { DeckVersion, MatchLog, SeriesRow } from '../../types'
-import { createScrubber, hasNameFragment, nameKey, normalizeText } from './anonymizeLog'
+import { createScrubber, customIdHoldsName, hasNameFragment, nameKey, normalizeText } from './anonymizeLog'
 import { parseGameLogV2WithNames } from './parseGameLogV2'
 import { conflictsWithLogWords } from './reservedNames'
 
@@ -72,7 +72,7 @@ function deckList(version: DeckVersion | null): ReviewGameInput['deckList'] {
     }))
 }
 
-/** Text a name could hide in: events, facts and the typed labels. Ids and the public deck list are not scanned. */
+/** Text a name could hide in: events, facts, the typed labels and the archetype ids. Other ids and the public deck list are not scanned. */
 function textValues(input: ReviewGameInput): string[] {
   const out: string[] = []
   const visit = (node: unknown): void => {
@@ -81,7 +81,7 @@ function textValues(input: ReviewGameInput): string[] {
     else if (typeof node === 'object' && node !== null) Object.values(node).forEach(visit)
   }
   const { myDeck, opponent } = input.context
-  visit([input.events, input.facts, myDeck.name, myDeck.versionLabel, opponent.name])
+  visit([input.events, input.facts, myDeck.name, myDeck.versionLabel, opponent.name, myDeck.archetypeId, opponent.archetypeId])
   return out
 }
 
@@ -90,7 +90,9 @@ function holdsName(input: ReviewGameInput, names: readonly string[]): boolean {
   const risky = names.filter(name => !ALIASES.includes(name.trim().toLowerCase()))
   if (risky.length === 0) return false
   const scrub = createScrubber(risky)
-  return textValues(input).some(value => scrub(value) !== normalizeText(value))
+  const { myDeck, opponent } = input.context
+  const ids = [myDeck.archetypeId, opponent.archetypeId].filter((id): id is string => id !== null && id.startsWith('custom-'))
+  return textValues(input).some(value => scrub(value) !== normalizeText(value)) || ids.some(id => customIdHoldsName(id, risky))
 }
 
 const MAX_RULE_CHARS = 40
@@ -201,6 +203,9 @@ export function buildReviewInput(args: {
       hasNameFragment(scrubbed, { me: username, opponent: null })
     return fragment || findEmailLeaks(label).length > 0 ? LABEL_REMOVED : scrubbed
   }
+  /** A `custom-` id is a slug of typed text: one that holds a name is sent as no archetype at all. */
+  const archetypeId = (id: string | null): string | null =>
+    id !== null && id.startsWith('custom-') && customIdHoldsName(id, people) ? null : id
   const context = seriesRow?.context
 
   const candidate: ReviewGameInput = {
@@ -216,12 +221,12 @@ export function buildReviewInput(args: {
       myDeck: {
         deckId: game.myDeckId ?? seriesRow?.myDeckId ?? deckVersion?.deckId ?? null,
         deckVersionId: game.myDeckVersionId ?? seriesRow?.myDeckVersionId ?? deckVersion?.id ?? null,
-        archetypeId: myArchetypeId,
+        archetypeId: archetypeId(myArchetypeId),
         name: clip(scrubLabel(game.myDeck || context?.myDeck || ''), 80),
         versionLabel: clip(scrubLabel(game.myDeckVersion || deckVersion?.versionLabel || ''), 40),
       },
       opponent: {
-        archetypeId: game.opponentArchetypeId ?? context?.opponentArchetypeId ?? null,
+        archetypeId: archetypeId(game.opponentArchetypeId ?? context?.opponentArchetypeId ?? null),
         name: clip(scrubLabel(game.opponentDeck || context?.opponentDeck || ''), 80),
         confidence: game.opponentDeckConfidence,
       },

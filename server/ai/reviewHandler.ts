@@ -1,4 +1,4 @@
-import { byteLength, findActorLeaks, findEmailLeaks } from '../../shared/ai/anonymize.ts'
+import { byteLength, findActorLeaks, findEmailLeaks, startCheckLines } from '../../shared/ai/anonymize.ts'
 import type { ReviewGameInput } from '../../shared/ai/gameInput.ts'
 import {
   MAX_BODY_BYTES,
@@ -220,23 +220,7 @@ function checkGameAnonymized(game: ReviewGameInput, cards: CardKnowledgeSource):
   const cardNames = [
     ...new Set([...candidates.filter((name) => isKnownCardName(cards, name)), ...keyed.map((entry) => entry.name)]),
   ]
-  const { context, facts } = game
-  const lines = [
-    ...game.events.map((event) => event.text),
-    ...candidates,
-    context.gameId,
-    context.seriesId,
-    context.myDeck.deckId,
-    context.myDeck.deckVersionId,
-    context.myDeck.archetypeId,
-    context.myDeck.name,
-    context.myDeck.versionLabel,
-    context.opponent.archetypeId,
-    context.opponent.name,
-    context.testingPlanId,
-    ...Object.values(facts).map((fact) => fact.rule),
-  ].filter((line): line is string => line !== null)
-  if (findActorLeaks(lines, { cardNames }).length > 0) throw new AiError('not_anonymized', 'actor')
+  if (findActorLeaks(startCheckLines(game), { cardNames }).length > 0) throw new AiError('not_anonymized', 'actor')
   if (findEmailLeaks(game).length > 0) throw new AiError('not_anonymized', 'email')
 }
 

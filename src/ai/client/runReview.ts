@@ -1,5 +1,5 @@
 import type { DeckVersion, MatchLog, SeriesRow } from '../../types'
-import { findActorLeaks, findEmailLeaks } from '../../../shared/ai/anonymize.ts'
+import { findActorLeaks, findEmailLeaks, startCheckLines } from '../../../shared/ai/anonymize.ts'
 import { ReviewGameInputSchema, type ReviewGameInput } from '../../../shared/ai/gameInput.ts'
 import { CONSENT_VERSION, MAX_TOOL_CALLS_PER_REVIEW, MAX_TOOL_ROUNDS } from '../../../shared/ai/limits.ts'
 import {
@@ -11,7 +11,7 @@ import {
 } from '../../../shared/ai/protocol.ts'
 import { clampReviewText } from '../../../shared/ai/reviewOutput.ts'
 import { toolResultSchema, type ToolResult } from '../../../shared/ai/tools.ts'
-import { createScrubber, normalizeText } from '../parser/anonymizeLog'
+import { createScrubber, customIdHoldsName, normalizeText } from '../parser/anonymizeLog'
 import type { buildReviewInput } from '../parser/buildReviewInput'
 import { assertHashingAvailable, contentHash, inputHash } from '../reviews/hash'
 import { findByInputHash, saveReview, type NewReview } from '../reviews/reviewRepo'
@@ -176,17 +176,13 @@ function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) fail('cancelled')
 }
 
-/** Lines the server's actor check reads: every event text, split on the bullet-joined newlines. */
-function actorLines(input: ReviewGameInput): string[] {
-  return input.events.flatMap(event => event.text.split('\n'))
-}
-
 const ALIAS_WORDS: readonly string[] = ['player', 'opponent']
 /** The parser's scrubber ignores names shorter than this. */
 const MIN_NAME_CHARS = 3
 
 /**
- * A whole-token, case-insensitive finder for the real names of this review. The names live in memory for the
+ * A whole-token, case-insensitive finder for the real names of this review. Text holding a `custom-` archetype id
+ * is also read with its separators as spaces, so a hyphen-joined name is found. The names live in memory for the
  * duration of the run only: they are never hashed, stored, logged, sent or put in an error.
  */
 function nameFinder(names: readonly string[]): (text: string) => boolean {
@@ -196,7 +192,7 @@ function nameFinder(names: readonly string[]): (text: string) => boolean {
   // No usable name: nothing to find (the scrubber would otherwise flag any text that merely needs normalizing).
   if (risky.length === 0) return () => false
   const scrub = createScrubber(risky)
-  return text => scrub(text) !== normalizeText(text)
+  return text => scrub(text) !== normalizeText(text) || (text.includes('custom-') && customIdHoldsName(text, risky))
 }
 
 /** True when any string value or object key under `node` holds a name. */
@@ -217,10 +213,10 @@ function knownCardNames(input: ReviewGameInput): string[] {
   return [...new Set(input.deckList.map(card => card.name))]
 }
 
-/** The text of a start input a name could hide in: events, facts and the typed labels (ids and the public deck list are not scanned). */
+/** The text of a start input a name could hide in: events, facts, the typed labels and the archetype ids (other ids and the public deck list are not scanned). */
 function inputText(input: ReviewGameInput): unknown[] {
   const { myDeck, opponent } = input.context
-  return [input.events, input.facts, myDeck.name, myDeck.versionLabel, opponent.name]
+  return [input.events, input.facts, myDeck.name, myDeck.versionLabel, opponent.name, myDeck.archetypeId, opponent.archetypeId]
 }
 
 /** The shared checks plus the device-only names, run locally before anything leaves the device; the server re-checks. */
@@ -228,7 +224,8 @@ function assertSendable(candidate: ReviewGameInput, found: (text: string) => boo
   const parsed = ReviewGameInputSchema.safeParse(candidate)
   if (!parsed.success) return fail('leak')
   const input = parsed.data
-  if (findActorLeaks(actorLines(input), { cardNames: knownCardNames(input) }).length > 0) return fail('leak')
+  // The same lines the server's check reads; only the vouched card names differ (here: the deck list).
+  if (findActorLeaks(startCheckLines(input), { cardNames: knownCardNames(input) }).length > 0) return fail('leak')
   if (findEmailLeaks(input).length > 0) return fail('leak')
   if (holdsName(inputText(input), found)) return fail('leak')
   return input
