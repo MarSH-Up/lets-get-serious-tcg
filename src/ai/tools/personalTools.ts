@@ -250,7 +250,7 @@ export const getPlanProgress: ToolHandler = async (input, ctx) => {
       format: oneOf(PLAN_FORMATS, plan.format, notes, 'plan format not recognized'),
       status: oneOf(PLAN_STATUSES, plan.status, notes, 'plan status not recognized'),
       verdict: oneOf(HYPOTHESIS_VERDICTS, plan.verdict, notes, 'plan verdict not recognized'),
-      originKind: oneOf(PLAN_ORIGIN_KINDS, plan.origin?.kind, notes, 'plan origin not recognized'),
+      originKind: oneOf(PLAN_ORIGIN_KINDS, plan.origin?.kind ?? 'missing', notes, 'plan origin not recognized'),
       deckVersionId: id(plan.deckVersionId),
       versionLabel: label(ctx, plan.versionLabel, LABEL_MAX),
       baselineVersionLabel: plan.baselineVersionLabel === undefined ? null : label(ctx, plan.baselineVersionLabel, LABEL_MAX),

@@ -729,6 +729,19 @@ describe('personal data tools', () => {
       expect(result.coverage.note).toContain('plan origin not recognized')
     })
 
+    it('a plan row with no origin object is read: originKind null with the note, in every tool that reads plans', async () => {
+      const plan = await createPlan(planInput())
+      await seed(V1, ['win'], { testingPlanId: plan.id })
+      await db.testingPlans.toCollection().modify(p => { delete (p as { origin?: unknown }).origin })
+
+      const progress = okData<{ plan: { originKind: string | null } }>(await run('get_plan_progress', { planId: plan.id }))
+      expect(progress.data.plan.originKind).toBeNull()
+      expect(progress.coverage.note).toContain('plan origin not recognized')
+      const mine = okData<MatchesData>(await run('get_my_matches', matchArgs({ deckVersionId: null, planId: plan.id })))
+      expect(mine.data.record.n).toBe(1)
+      expect(okData<{ versions: unknown[] }>(await run('list_deck_versions', { deckId: 'd1' })).data.versions).toHaveLength(2)
+    })
+
     it('a series end, version verdict and card role outside the list are null with a note', async () => {
       const bogus = (value: string) => value as never
       const plan = await createPlan(planInput())
