@@ -36,6 +36,10 @@ function formatDate(iso: string): string {
   return date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
+function sourceFailureLine(n: number): string {
+  return `${count(n)} ${n === 1 ? 'card or set' : 'cards or sets'} could not be read from the source`
+}
+
 function shownLimitations(limitations: ArtifactLimitation[]): ArtifactLimitation[] {
   return limitations.filter((l) => l.kind === 'field_not_in_source' || l.kind === 'key_collision')
 }
@@ -43,6 +47,7 @@ function shownLimitations(limitations: ArtifactLimitation[]): ArtifactLimitation
 function Loaded({ summary }: { summary: CardKnowledgeSummary }) {
   const [gapsOpen, setGapsOpen] = useState(false)
   const limitations = shownLimitations(summary.limitations)
+  const failures = summary.limitations.filter((l) => l.kind === 'source_failure').length
   const newest = summary.newestSet
     ? ` · newest: ${summary.newestSet.name} (${summary.newestSet.releaseDate})`
     : ''
@@ -84,6 +89,8 @@ function Loaded({ summary }: { summary: CardKnowledgeSummary }) {
           )}
         </div>
       )}
+
+      {failures > 0 && <p className="text-sm text-foreground">{sourceFailureLine(failures)}</p>}
 
       {limitations.length > 0 && (
         <ul className="flex flex-col gap-1.5">

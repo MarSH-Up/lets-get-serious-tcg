@@ -61,6 +61,27 @@ describe('CardDataSection', () => {
     expect(screen.queryByText(/tsu-010/)).toBeNull()
   })
 
+  it('shows one line with the number of source failures when there are any', async () => {
+    render(<CardDataSection load={okLoad()} />)
+    await tapCheck()
+    expect(screen.getByText('1 card or set could not be read from the source')).toBeTruthy()
+    expect(screen.queryByText(/tsu-010/)).toBeNull()
+  })
+
+  it('pluralizes the source failure line and hides it when there are none', async () => {
+    const failure = { kind: 'source_failure', sourceId: 'x', key: null, reason: 'invalid' } as const
+    const many = { ...smallArtifact, limitations: [failure, { ...failure, sourceId: 'y' }, { ...failure, sourceId: 'z' }] }
+    const { unmount } = render(<CardDataSection load={vi.fn(async () => createCardIndex(many))} />)
+    await tapCheck()
+    expect(screen.getByText('3 cards or sets could not be read from the source')).toBeTruthy()
+    unmount()
+    cleanup()
+    const none = { ...smallArtifact, limitations: [] }
+    render(<CardDataSection load={vi.fn(async () => createCardIndex(none))} />)
+    await tapCheck()
+    expect(screen.queryByText(/could not be read from the source/)).toBeNull()
+  })
+
   it('error state offers Try again and recovers', async () => {
     const load = vi
       .fn<() => Promise<CardIndex>>()

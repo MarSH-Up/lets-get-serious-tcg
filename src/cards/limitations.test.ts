@@ -92,11 +92,29 @@ describe('describeLimitation', () => {
     )
   })
 
+  it('removes bare domains, scheme-only tokens and control characters from free text', () => {
+    const name = (value: string) => describeLimitation({ kind: 'name_not_found', name: value })
+    expect(name('Testmon evil.example/x now')).toBe('"Testmon now" is not in the card data.')
+    expect(name('see evil.example')).toBe('"see" is not in the card data.')
+    expect(name('javascript:alert(1)')).toBe('"alert(1)" is not in the card data.')
+    expect(name('DATA:text/html')).toBe('"text/html" is not in the card data.')
+    expect(name('Test\u0000mon\u0085x\u202e')).toBe('"Testmon x" is not in the card data.')
+    expect(name('java\u0000script:run')).toBe('"run" is not in the card data.')
+    expect(name('Mr. Mime')).toBe('"Mr Mime" is not in the card data.')
+  })
+
+  it('cuts on whole characters, never inside a surrogate pair', () => {
+    const emoji = '\u{1F600}'.repeat(80)
+    const sentence = describeLimitation({ kind: 'name_not_found', name: emoji })
+    expect(sentence).toBe(`"${emoji.slice(0, 120)}" is not in the card data.`)
+    expect(sentence).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
+  })
+
   it('gives one non-empty sentence per kind without em dashes', () => {
     for (const limitation of [...cardLimitations, ...artifactLimitations]) {
       const sentence = describeLimitation(limitation)
       expect(sentence.length).toBeGreaterThan(10)
-      expect(sentence).not.toMatch(/—/)
+      expect(sentence).not.toMatch(/\u2014/)
       expect(sentence).not.toMatch(/https?:/)
       expect(sentence).not.toContain('\n')
       expect(sentence).not.toMatch(/[\u2013\u2014]/)

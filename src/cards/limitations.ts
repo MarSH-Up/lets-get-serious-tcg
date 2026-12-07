@@ -2,18 +2,35 @@ import type { ArtifactLimitation, CardLimitation } from './types.ts'
 
 const MAX_TEXT = 60
 
-// Free text (decklist names, keys, set codes) is untrusted: keep it on one line,
-// without links, dashes, quotes or sentence-ending punctuation, and short.
+// Free text (decklist names, keys, set codes) is untrusted and ends up in AI
+// prompts: keep it on one line, without links (schemes, bare domains), control or
+// invisible formatting characters, dashes, quotes or sentence-ending punctuation,
+// and short. The cut counts code points so it never splits a surrogate pair.
+const LINE_BREAKS = /[\t\n\r\u0085\u2028\u2029]/g
+// Matching control characters is the point of this pattern.
+// eslint-disable-next-line no-control-regex
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g
+const SCHEME_URL = /(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S*/gi
+const BARE_DOMAIN = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b(?::\d+)?(?:\/\S*)?/gi
+const SCHEME_ONLY = /\b(?:javascript|vbscript|data|file|blob|about|mailto|tel|sms)\s*:/gi
+
 function safe(value: string): string {
-  const cleaned = value
-    .replace(/\s+/g, ' ')
-    .replace(/(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S*/gi, '')
-    .replace(/[\u2013\u2014]/g, '-')
-    .replace(/"/g, "'")
-    .replace(/[.!?]+(?=\s|$)/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+  const cleaned = Array.from(
+    value
+      .replace(LINE_BREAKS, ' ')
+      .replace(INVISIBLE, '')
+      .replace(/\s+/g, ' ')
+      .replace(SCHEME_URL, '')
+      .replace(BARE_DOMAIN, '')
+      .replace(SCHEME_ONLY, '')
+      .replace(/[\u2013\u2014]/g, '-')
+      .replace(/"/g, "'")
+      .replace(/[.!?]+(?=\s|$)/g, '')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  )
     .slice(0, MAX_TEXT)
+    .join('')
     .trim()
   return cleaned === '' ? '(blank)' : cleaned
 }

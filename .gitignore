@@ -51,3 +51,6 @@ dexie-cloud.key
 
 # Subagent-driven development scratch
 .superpowers/
+
+# Interrupted card knowledge artifact writes
+public/cards/*.tmp
