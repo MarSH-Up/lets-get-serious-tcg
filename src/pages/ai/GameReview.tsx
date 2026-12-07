@@ -11,7 +11,7 @@ import { useAiStatus } from '@/ai/client/useAiStatus'
 import { deleteReview, feedbackFor, isStale, restoreReview, setFindingFeedback } from '@/ai/reviews/reviewRepo'
 import { useGameReviews } from '@/ai/reviews/useReviews'
 import type { AiReview, ReviewTier } from '@/ai/types'
-import { AVAILABILITY_HELP, AVAILABILITY_TEXT, CANCELLED_AFTER_PAID_TEXT, OUTCOME_LABEL, failureText, RETRY_REASONS, SETTINGS_REASONS, SIGN_IN_REASONS, toolLabel } from '@/components/ai/copy'
+import { AVAILABILITY_HELP, AVAILABILITY_TEXT, CANCELLED_AFTER_PAID_TEXT, failedBeforeAnyStep, OUTCOME_LABEL, failureText, RETRY_REASONS, SETTINGS_REASONS, SIGN_IN_REASONS, toolLabel } from '@/components/ai/copy'
 import { ConsentSheet } from '@/components/ai/ConsentSheet'
 import { FindingTile, type EventsStatus } from '@/components/ai/FindingTile'
 import { ToolCallList } from '@/components/ai/ToolCallList'
@@ -31,7 +31,7 @@ export function gameReviewHref(gameId: string): string {
 const NO_EVENTS: Map<string, LogEvent> = new Map()
 const SEVERITY_ORDER = { major: 0, moderate: 1, minor: 2 } as const
 const RESULT_TEXT: Record<MatchLog['result'], string> = { win: 'Win', loss: 'Loss', tie: 'Tie' }
-const PAID_NOTE = 'This starts a paid review. It costs money on the provider account and is never repeated automatically. A review that is cancelled or fails can still be charged for the steps already made.'
+const PAID_NOTE = 'This starts a paid review. It costs money on the provider account. The app never repeats it on its own, but the server may send a failed step again once. A review that is cancelled or fails can still be charged for the steps already made.'
 const LINK_CLASS = 'inline-flex min-h-10 items-center text-sm font-medium underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
 
 function plural(count: number, one: string, many: string): string {
@@ -226,7 +226,7 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
   const [cancelledAfterPaid, setCancelledAfterPaid] = useState(false)
   const [finishedId, setFinishedId] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
-  const [loadedPreview, setPreview] = useState<{ gameId: string; tier: ReviewTier; result: ReviewPreview } | null>(null)
+  const [loadedPreview, setPreview] = useState<{ gameId: string; tier: ReviewTier; deps: RunDeps; result: ReviewPreview } | null>(null)
   const [run, setRun] = useState<RunState>(IDLE)
   const [failure, setFailure] = useState<Failure | null>(null)
   const [showOlder, setShowOlder] = useState(false)
@@ -238,7 +238,8 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
   // Staleness and evidence only need the game, so the last preview of this game serves them while another depth loads.
   const preview: ReviewPreview | null = hasLog && loadedPreview?.gameId === id ? loadedPreview.result : null
   // The panel and the "already reviewed" check need the key of the chosen depth.
-  const tierPreview: ReviewPreview | null = loadedPreview?.tier === activeTier ? preview : null
+  // Tied to the status it was built with: after a status change the old key must not show "Nothing to pay" wrongly.
+  const tierPreview: ReviewPreview | null = loadedPreview?.tier === activeTier && loadedPreview.deps === previewDeps ? preview : null
   const events = useMemo(() => (preview !== null && preview.ok ? new Map(preview.events.map(event => [event.id, event])) : NO_EVENTS), [preview])
   const hasUnsaved = failure?.unsaved != null
 
@@ -246,7 +247,7 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
     if (!hasLog) return
     let current = true
     void previewReview({ gameId: id, tier: activeTier }, previewDeps).then(result => {
-      if (current) setPreview({ gameId: id, tier: activeTier, result })
+      if (current) setPreview({ gameId: id, tier: activeTier, deps: previewDeps, result })
     })
     return () => {
       current = false
@@ -417,7 +418,7 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
     controls.push(
       <BentoTile key="saved-after-cancel" size="2x1" tone="muted">
         <p role="status" className="text-sm">
-          The review had already finished when you cancelled, so it was saved. Steps already made may have been charged.
+          The review had already finished when you cancelled, so it was saved. It was charged.
         </p>
       </BentoTile>,
     )
@@ -468,9 +469,9 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
     if (failure !== null) {
       const title = failure.unsaved
         ? 'The review finished but was not saved'
-        : failure.earlierTurnsPaid
-          ? 'The review did not finish'
-          : 'The review did not start'
+        : failedBeforeAnyStep(failure.reason, failure.earlierTurnsPaid)
+          ? 'The review did not start'
+          : 'The review did not finish'
       controls.push(
         <BentoTile key="failure" size="2x1" tone="loss" title={title}>
           <p role="alert" className="text-sm">{failureText(failure.reason, failure.earlierTurnsPaid)}</p>

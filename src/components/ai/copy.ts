@@ -19,13 +19,61 @@ export const AVAILABILITY_TEXT: Record<AiAvailability['state'], string> = {
 }
 
 /**
- * The failure sentence. It comes from the runner's `describeRunFailure`, so the two can never drift, and it carries
- * the "Nothing was charged." / "Earlier steps ... already charged." sentence for the reasons that have one. The one
- * override is the monthly budget, worded for the owner's limit.
+ * Failures raised before a model step could have run: on this device, or refused by the server before it called the
+ * provider. Anything else may follow a request that was sent, so its step may already have been charged.
+ */
+const BEFORE_ANY_STEP: ReadonlySet<RunFailure> = new Set<RunFailure>([
+  'no_consent',
+  'not_ready',
+  'sign_in_again',
+  'unauthorized',
+  'auth_unavailable',
+  'game_not_found',
+  'no_log',
+  'username_missing',
+  'username_not_in_log',
+  'opponent_not_found',
+  'name_too_short',
+  'name_conflicts_with_log_words',
+  'invalid_game',
+  'empty',
+  'leak',
+  'disabled',
+  'not_configured',
+  'forbidden',
+  'bad_request',
+  'payload_too_large',
+  'not_anonymized',
+  'state_too_large',
+  'busy',
+  'spend_limit',
+])
+
+/** True when the failure can only have happened before anything was sent (and no earlier step was paid). */
+export function failedBeforeAnyStep(reason: RunFailure, earlierTurnsPaid: boolean): boolean {
+  return !earlierTurnsPaid && BEFORE_ANY_STEP.has(reason)
+}
+
+const EARLIER_CHARGED = 'Earlier steps of this review were already charged.'
+const STEP_MAY_BE_CHARGED = 'This step may already have been charged.'
+
+/** The overrides keep the runner's reasons but state what the screen must (15 minute lifetime, monthly budget). */
+const TEXT_OVERRIDE: Partial<Record<RunFailure, string>> = {
+  spend_limit: 'The AI budget for this month is used up.',
+  state_expired: 'The review took too long and expired: a review stays open for 15 minutes. Start it again.',
+  state_invalid:
+    'The review lost its place on the server: a review stays open for 15 minutes, and a change in the server settings also ends it. Start it again.',
+}
+
+/**
+ * The failure sentence. It comes from the runner's `describeRunFailure`, so the two can never drift, plus a
+ * sentence about charges whenever one could apply: earlier steps that were paid, or a step that may have been sent.
  */
 export function failureText(reason: RunFailure, earlierTurnsPaid = false): string {
-  if (reason === 'spend_limit') return 'The AI budget for this month is used up.'
-  return describeRunFailure(reason, earlierTurnsPaid)
+  const base = TEXT_OVERRIDE[reason] ?? describeRunFailure(reason, earlierTurnsPaid)
+  if (reason === 'save_failed' || reason === 'cancelled') return base
+  if (earlierTurnsPaid) return base.includes(EARLIER_CHARGED) ? base : `${base} ${EARLIER_CHARGED}`
+  return BEFORE_ANY_STEP.has(reason) ? base : `${base} ${STEP_MAY_BE_CHARGED}`
 }
 
 /** The runner's sentence for a cancel after a paid step (its describeRunFailure has no cost sentence for `cancelled`). */
@@ -118,14 +166,14 @@ export const CONSENT_POINTS: string[] = [
   'What is sent about the game you review: its anonymized log, your deck list, and the game\'s own facts: the date, the format, the type of session, best-of and game number, the recorded result, your deck\'s name and the opponent deck\'s name.',
   'What is sent when the reviewer asks: your match records, testing plans, deck versions and the meta data you downloaded.',
   'What is replaced: the two player names of the game become "Player" and "Opponent", and tournament players become aliases.',
-  'E-mail addresses and links are removed from the data the reviewer asks for. In the game itself, a deck or opponent label that contains an e-mail address is removed whole, a log line that contains one stops the review, and links in the game\'s labels are NOT removed.',
+  'E-mail addresses and links are removed from the data the reviewer asks for. In the game itself, a deck or opponent label that contains an e-mail address is removed whole, a log line that contains one stops the review, and links in the game\'s labels, log lines and deck list are NOT removed.',
   'A log line the app cannot read is sent only as a placeholder, never its text.',
   'What is sent exactly as you typed it, after those replacements: your own deck\'s name, a free-text opponent deck name, the names you gave to custom opponent decks and custom archetypes, plan names and hypotheses, deck version labels and hypotheses, and card names from a pasted list.',
   'The limits of the replacement: web addresses without a prefix and addresses written out in words are not detected, and a name inside your own labels is only removed when it is one of the names in this game\'s log.',
   'What is never sent: your PTCG Live name, your opponent\'s player name, your notes, your loss causes and other self-assessment, the location, the session\'s goal and notes, and logs of other games.',
   'Who receives it: this app\'s own server passes it on, keeps no copy and logs only technical metadata. The model provider receives it to produce the review and may keep requests for a limited time for abuse monitoring, under its own policy.',
   'Tournament results are public data, and a placing can identify a player.',
-  'A review costs money on the owner\'s provider account and is never repeated automatically. A review that is cancelled or fails can still have been charged for the steps already made.',
+  'A review costs money on the owner\'s provider account. The app never starts a review again on its own, but if the model provider fails in the middle of a step, the server may send that one step again once. A review that is cancelled or fails can still have been charged for the steps already made.',
   'This choice is kept on this device only. You can turn it off any time in Settings.',
 ]
 

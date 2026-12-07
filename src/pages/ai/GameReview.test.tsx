@@ -10,10 +10,11 @@ import type { AiStatus, ReviewMeta, ReviewResponse } from '../../../shared/ai/pr
 import type { ReviewOutput } from '../../../shared/ai/reviewOutput.ts'
 import type { ToolCallRecord } from '../../../shared/ai/tools.ts'
 import { AiClientError } from '@/ai/client/apiClient'
+import { CANCELLED_AFTER_PAID_TEXT, CONSENT_POINTS, failureText } from '@/components/ai/copy'
 import { ACCESS_UNCHECKED_TEXT } from '@/ai/client/useAiStatus'
 import { CONSENT_KEY, giveConsent, hasCurrentConsent } from '@/ai/client/consent'
 import { defaultRunDeps, localRunDeps } from '@/ai/client/defaultDeps'
-import type { RunDeps } from '@/ai/client/runReview'
+import { describeRunFailure, type RunDeps } from '@/ai/client/runReview'
 import { createScrubber } from '@/ai/parser/anonymizeLog'
 import { CLEAN_GAME, ME } from '@/ai/parser/__fixtures__/logs'
 import { contentHash } from '@/ai/reviews/hash'
@@ -456,14 +457,47 @@ describe('GameReview failures and notices', () => {
     expect(h.post).toHaveBeenCalledTimes(1)
   })
 
-  it('state_expired says the review ended, offers Try again as a new paid run and titles it as not started', async () => {
+  it('state_expired after a paid step explains the 15 minute lifetime, says earlier steps were charged and offers Try again', async () => {
     giveConsent(NOW.toISOString())
-    renderScreen({ h: harness([new AiClientError('state_expired', true)]) })
+    renderScreen({
+      h: harness([
+        { status: 'tool_calls', state: 's1', round: 1, maxRounds: 4, calls: [{ callId: 'c1', name: 'get_my_matches', arguments: '{}' }], serverCalls: [] },
+        new AiClientError('state_expired', true),
+      ]),
+    })
     fireEvent.click(await reviewButton())
-    expect(await screen.findByText('The review took too long and expired. Start it again.')).toBeTruthy()
-    expect(screen.getByText('The review did not start')).toBeTruthy()
+    expect(await screen.findByText('The review did not finish')).toBeTruthy()
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain('a review stays open for 15 minutes')
+    expect(alert.textContent).toContain('Earlier steps of this review were already charged.')
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /review this game/i })).toBeNull()
+  })
+
+  it('state_invalid names the same lifetime', () => {
+    expect(failureText('state_invalid')).toContain('15 minutes')
+    expect(failureText('state_expired')).toContain('15 minutes')
+  })
+
+  it('a first step that fails after it was sent is not titled "did not start" and may have been charged', async () => {
+    for (const reason of ['incomplete', 'refused', 'upstream_timeout', 'internal', 'network'] as const) {
+      giveConsent(NOW.toISOString())
+      const view = renderScreen({ h: harness([new AiClientError(reason, reason !== 'refused')]) })
+      fireEvent.click(await reviewButton())
+      expect(await screen.findByText('The review did not finish')).toBeTruthy()
+      expect(screen.queryByText('The review did not start')).toBeNull()
+      expect(screen.getByRole('alert').textContent).toContain('This step may already have been charged.')
+      view.unmount()
+      cleanup()
+    }
+  })
+
+  it('a refusal before anything was sent is titled "did not start" and carries no charge sentence', async () => {
+    giveConsent(NOW.toISOString())
+    renderScreen({ h: harness([new AiClientError('forbidden', false)]) })
+    fireEvent.click(await reviewButton())
+    expect(await screen.findByText('The review did not start')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).not.toMatch(/charged/)
   })
 
   it('a failure after a paid turn is titled as not finished', async () => {
@@ -531,7 +565,7 @@ describe('GameReview failures and notices', () => {
     // The paid answer lands in the same instant; the version differs from the status, so the screen re-checks it.
     resolvePost({ status: 'completed', review: makeOutput(), meta: { ...META, tier: 'deep', model: 'model-x' } })
     expect(await screen.findByText(/The review had already finished when you cancelled, so it was saved/)).toBeTruthy()
-    expect(screen.getByText(/Steps already made may have been charged/)).toBeTruthy()
+    expect(screen.getByText(/It was charged\./)).toBeTruthy()
     await waitFor(() => expect(calls).toBe(2))
     expect(await screen.findByText('Decided by play')).toBeTruthy()
     expect(screen.getByText(/The review had already finished when you cancelled/)).toBeTruthy()
@@ -656,6 +690,19 @@ describe('GameReview failures and notices', () => {
   it('verification pending explains itself in one plain sentence', async () => {
     renderScreen({ status: { ...READY, configured: false, access: 'denied', accessReason: 'verification_pending' } })
     expect(await screen.findByText('The owner has not yet confirmed the sign-in check for this deployment.')).toBeTruthy()
+  })
+})
+
+describe('copy that must stay equal to the runner', () => {
+  it('the cancel-after-paid sentence is the runner text plus the runner\'s charged sentence', () => {
+    const charged = 'Earlier steps of this review were already charged.'
+    expect(describeRunFailure('state_too_large', true).endsWith(charged)).toBe(true)
+    expect(CANCELLED_AFTER_PAID_TEXT).toBe(`${describeRunFailure('cancelled')} ${charged}`)
+  })
+
+  it('the paid note and the consent say the server may send a failed step again once', () => {
+    expect(CONSENT_POINTS.join(' ')).toContain('the server may send that one step again once')
+    expect(CONSENT_POINTS.join(' ')).not.toContain('is never repeated automatically')
   })
 })
 

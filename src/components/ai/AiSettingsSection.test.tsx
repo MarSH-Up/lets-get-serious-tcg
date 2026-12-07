@@ -145,7 +145,7 @@ describe('AiSettingsSection', () => {
     expect(text).toMatch(/the date, the format, the type of session, best-of and game number, the recorded result, your deck's name and the opponent deck's name/)
     expect(text).toMatch(/your own deck's name, a free-text opponent deck name/)
     // Replacement: links are NOT removed from the game's labels, an unreadable line is only a placeholder.
-    expect(text).toMatch(/links in the game's labels are NOT removed/)
+    expect(text).toMatch(/links in the game's labels, log lines and deck list are NOT removed/)
     expect(text).toMatch(/placeholder, never its text/)
     expect(text).toMatch(/a log line that contains one stops the review/)
     // Never sent: no "session details" (the session type, date and format are sent).
@@ -157,6 +157,7 @@ describe('AiSettingsSection', () => {
     expect(text).toMatch(/may keep requests for a limited time for abuse monitoring, under its own policy/)
     expect(text).not.toMatch(/stores nothing|30 days|\d+ days/)
     // Cost.
+    expect(text).toMatch(/The app never starts a review again on its own, but if the model provider fails in the middle of a step, the server may send that one step again once/)
     expect(text).toMatch(/can still have been charged for the steps already made/)
   })
 })
