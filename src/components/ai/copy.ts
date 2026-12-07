@@ -1,8 +1,8 @@
 import type { Coverage, ToolName } from '../../../shared/ai/tools.ts'
 import type { ReviewOutput } from '../../../shared/ai/reviewOutput.ts'
 import type { AiAvailability } from '@/ai/client/useAiStatus'
-import { VERIFICATION_PENDING_TEXT } from '@/ai/client/useAiStatus'
-import type { RunFailure } from '@/ai/client/runReview'
+import { ACCESS_UNCHECKED_TEXT, VERIFICATION_PENDING_TEXT } from '@/ai/client/useAiStatus'
+import { describeRunFailure, type RunFailure } from '@/ai/client/runReview'
 
 /** Every fixed user-facing text of the AI review screens. Model text never goes through here. */
 
@@ -12,49 +12,20 @@ export const AVAILABILITY_TEXT: Record<AiAvailability['state'], string> = {
   disabled: 'AI review is turned off on this deployment',
   not_configured: 'AI review is not set up on the server yet',
   verification_pending: VERIFICATION_PENDING_TEXT,
+  access_unchecked: ACCESS_UNCHECKED_TEXT,
   sign_in_required: 'Sign in to use AI review',
   denied: 'AI review is not enabled for your account',
   ready: 'AI review is available',
 }
 
-export const RUN_FAILURE_TEXT: Record<RunFailure, string> = {
-  no_consent: 'Turn on AI review first. Nothing was sent.',
-  not_ready: 'AI review is not ready right now. Nothing was sent.',
-  sign_in_again: 'Sign in again to use AI review.',
-  unauthorized: 'Sign in again to use AI review.',
-  auth_unavailable: 'Sign-in could not be checked right now. Try again later.',
-  game_not_found: 'This game could not be found on this device.',
-  no_log: 'This game has no imported log. Reviews need a PTCG Live log.',
-  username_missing: 'Set your PTCG Live name in Settings first, so the log can tell which player is you.',
-  username_not_in_log: 'Your PTCG Live name was not found in this log. Check it in Settings.',
-  opponent_not_found: 'The two players of this log could not be told apart, so nothing was sent.',
-  name_too_short: 'A player name in this log is too short to be replaced safely, so nothing was sent.',
-  name_conflicts_with_log_words: 'A player name in this log looks like a word the log itself uses, so it cannot be replaced safely and nothing was sent.',
-  invalid_game: 'This game has data that could not be prepared for review, so nothing was sent.',
-  empty: 'No game events could be read from this log.',
-  leak: 'This log could not be anonymized safely, so nothing was sent.',
-  cancelled: 'The review was cancelled. Nothing was saved.',
-  save_failed: 'The review finished but could not be saved on this device.',
-  too_many_rounds: 'The reviewer asked for more steps than allowed, so the review was stopped.',
-  network: 'Could not reach the server. Check your connection and try again.',
-  unavailable: 'AI review is not available right now. Try again later.',
-  protocol: 'The server sent an answer this app does not understand. Try again later.',
-  disabled: 'AI review is turned off.',
-  not_configured: 'AI review is not set up on the server yet.',
-  forbidden: 'AI review is not enabled for your account.',
-  bad_request: 'The request was not accepted. Try again later.',
-  payload_too_large: 'This game is too large to review.',
-  not_anonymized: 'The server found data that was not anonymized, so the review was refused.',
-  state_invalid: 'The review lost its place on the server, which happens after 15 minutes. Start it again.',
-  state_expired: 'The review took too long and expired after 15 minutes. Start it again.',
-  state_too_large: 'This review grew too large to continue. Start it again.',
-  busy: 'The reviewer is busy right now. Try again in a moment.',
-  upstream_unavailable: 'The AI service is not answering. Try again later.',
-  upstream_timeout: 'The AI service took too long. Try again.',
-  spend_limit: 'The AI budget for this month is used up.',
-  refused: 'The AI declined to review this game.',
-  incomplete: 'The AI did not finish a complete review. Try again.',
-  internal: 'Something went wrong on the server. Try again later.',
+/**
+ * The failure sentence. It comes from the runner's `describeRunFailure`, so the two can never drift, and it carries
+ * the "Nothing was charged." / "Earlier steps ... already charged." sentence for the reasons that have one. The one
+ * override is the monthly budget, worded for the owner's limit.
+ */
+export function failureText(reason: RunFailure, earlierTurnsPaid = false): string {
+  if (reason === 'spend_limit') return 'The AI budget for this month is used up.'
+  return describeRunFailure(reason, earlierTurnsPaid)
 }
 
 /** Failures after which a new, deliberate paid run may help. The server's own `retryable` flag adds to this list. */

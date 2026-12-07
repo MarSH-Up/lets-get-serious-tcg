@@ -12,7 +12,7 @@ import { contentHash, inputHash } from '@/ai/reviews/hash'
 import { deleteReview, feedbackFor, isStale, restoreReview, setFindingFeedback } from '@/ai/reviews/reviewRepo'
 import { useGameReviews } from '@/ai/reviews/useReviews'
 import type { AiReview, ReviewTier } from '@/ai/types'
-import { AVAILABILITY_TEXT, OUTCOME_LABEL, RETRY_REASONS, RUN_FAILURE_TEXT, SETTINGS_REASONS, SIGN_IN_REASONS, toolLabel } from '@/components/ai/copy'
+import { AVAILABILITY_TEXT, OUTCOME_LABEL, failureText, RETRY_REASONS, SETTINGS_REASONS, SIGN_IN_REASONS, toolLabel } from '@/components/ai/copy'
 import { ConsentSheet } from '@/components/ai/ConsentSheet'
 import { FindingTile } from '@/components/ai/FindingTile'
 import { ToolCallList } from '@/components/ai/ToolCallList'
@@ -56,6 +56,7 @@ interface Failure {
   reason: RunFailure
   retryable: boolean
   unsaved: UnsavedReview | null
+  earlierTurnsPaid: boolean
   tier: ReviewTier
   at: string
 }
@@ -218,10 +219,11 @@ interface GameReviewProps {
  */
 export function GameReview(props?: GameReviewProps): JSX.Element {
   const [statusEpoch, setStatusEpoch] = useState(0)
-  return <GameReviewScreen key={statusEpoch} {...props} onStatusMismatch={() => setStatusEpoch(epoch => epoch + 1)} />
+  const refetch = (): void => setStatusEpoch(epoch => epoch + 1)
+  return <GameReviewScreen key={statusEpoch} {...props} onStatusMismatch={refetch} onCheckAgain={refetch} />
 }
 
-function GameReviewScreen(props: GameReviewProps & { onStatusMismatch: () => void }): JSX.Element {
+function GameReviewScreen(props: GameReviewProps & { onStatusMismatch: () => void; onCheckAgain: () => void }): JSX.Element {
   const { id = '' } = useParams<{ id: string }>()
   const isDesktop = useIsDesktop()
   const availability = useAiStatus(props.statusDeps)
@@ -305,6 +307,7 @@ function GameReviewScreen(props: GameReviewProps & { onStatusMismatch: () => voi
           reason,
           retryable: error instanceof ReviewRunError && error.retryable,
           unsaved: error instanceof ReviewRunError ? error.unsaved : null,
+          earlierTurnsPaid: error instanceof ReviewRunError && error.earlierTurnsPaid,
           tier: chosen,
           at: new Date().toISOString(),
         })
@@ -386,6 +389,11 @@ function GameReviewScreen(props: GameReviewProps & { onStatusMismatch: () => voi
           {AVAILABILITY_TEXT[availability.state]}
         </p>
         {availability.state === 'sign_in_required' && <SignInButton />}
+        {availability.state === 'access_unchecked' && (
+          <Button variant="outline" className="mt-2 h-auto min-h-10 self-start" onClick={props.onCheckAgain}>
+            Check again
+          </Button>
+        )}
       </BentoTile>,
     )
   } else if (!consented) {
@@ -405,7 +413,7 @@ function GameReviewScreen(props: GameReviewProps & { onStatusMismatch: () => voi
     if (failure !== null) {
       controls.push(
         <BentoTile key="failure" size="2x1" tone="loss" title={failure.unsaved ? 'The review finished but was not saved' : 'The review did not run'}>
-          <p role="alert" className="text-sm">{RUN_FAILURE_TEXT[failure.reason]}</p>
+          <p role="alert" className="text-sm">{failureText(failure.reason, failure.earlierTurnsPaid)}</p>
           {failure.unsaved !== null ? (
             <>
               <p className="mt-1 text-xs text-muted-foreground">Saving again sends nothing and costs nothing.</p>
@@ -464,7 +472,7 @@ function GameReviewScreen(props: GameReviewProps & { onStatusMismatch: () => voi
     } else if (!preview.ok) {
       controls.push(
         <BentoTile key="blocked" size="2x1" title="What will be sent">
-          <p className="text-sm">{RUN_FAILURE_TEXT[preview.reason]}</p>
+          <p className="text-sm">{failureText(preview.reason)}</p>
           {SETTINGS_REASONS.has(preview.reason) && (
             <Link to="/settings" className={LINK_CLASS}>
               Open Settings

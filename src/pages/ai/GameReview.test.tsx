@@ -10,6 +10,7 @@ import type { AiStatus, ReviewMeta, ReviewResponse } from '../../../shared/ai/pr
 import type { ReviewOutput } from '../../../shared/ai/reviewOutput.ts'
 import type { ToolCallRecord } from '../../../shared/ai/tools.ts'
 import { AiClientError } from '@/ai/client/apiClient'
+import { ACCESS_UNCHECKED_TEXT } from '@/ai/client/useAiStatus'
 import { CONSENT_KEY, giveConsent, hasCurrentConsent } from '@/ai/client/consent'
 import { defaultRunDeps, localRunDeps } from '@/ai/client/defaultDeps'
 import type { RunDeps } from '@/ai/client/runReview'
@@ -387,6 +388,49 @@ describe('GameReview running', () => {
     fireEvent.click(retry)
     expect(await screen.findByText('Decided by play')).toBeTruthy()
     expect(h.post).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('GameReview access and charges', () => {
+  it('access_unchecked shows its text, keeps Review disabled and Check again asks the server again', async () => {
+    giveConsent(NOW.toISOString())
+    const statuses: AiStatus[] = [{ ...READY, access: 'unknown' }, READY]
+    let calls = 0
+    const fetchImpl = (async () => new Response(JSON.stringify(statuses[Math.min(calls++, 1)]), { status: 200 })) as unknown as typeof fetch
+    renderScreen({ fetchImpl })
+    expect(await screen.findByText(ACCESS_UNCHECKED_TEXT)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /review this game/i })).toBeNull()
+    expect(calls).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(await reviewButton()).toBeTruthy()
+    expect(calls).toBe(2)
+    expect(screen.queryByText(ACCESS_UNCHECKED_TEXT)).toBeNull()
+  })
+
+  it('a failure after paid turns says earlier steps were charged; one before any turn says nothing was charged', async () => {
+    giveConsent(NOW.toISOString())
+    const paid = harness([
+      {
+        status: 'tool_calls',
+        state: 's1',
+        round: 1,
+        maxRounds: 4,
+        calls: [{ callId: 'c1', name: 'get_my_matches', arguments: '{}' }],
+        serverCalls: [],
+      },
+      new AiClientError('state_too_large', false),
+    ])
+    const first = renderScreen({ h: paid })
+    fireEvent.click(await reviewButton())
+    expect(await screen.findByText(/Earlier steps of this review were already charged\./)).toBeTruthy()
+    first.unmount()
+    cleanup()
+
+    const unpaid = harness([new AiClientError('not_anonymized', false)])
+    renderScreen({ h: unpaid })
+    fireEvent.click(await reviewButton())
+    expect(await screen.findByText(/Nothing was charged\./)).toBeTruthy()
+    expect(screen.queryByText(/Earlier steps/)).toBeNull()
   })
 })
 

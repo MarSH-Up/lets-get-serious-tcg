@@ -1,6 +1,7 @@
 import { useState, type JSX } from 'react'
 import { getConsent, giveConsent, hasCurrentConsent, withdrawConsent } from '@/ai/client/consent'
 import { useAiStatus } from '@/ai/client/useAiStatus'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { AVAILABILITY_TEXT } from './copy'
 import { ConsentSheet } from './ConsentSheet'
@@ -16,6 +17,12 @@ function dayText(iso: string): string {
  * device's consent. There is no input for a key, a model or a limit: those live on the server.
  */
 export function AiSettingsSection({ statusDeps }: { statusDeps?: { fetch?: typeof fetch } }): JSX.Element {
+  const [epoch, setEpoch] = useState(0)
+  return <AiSettingsBody key={epoch} statusDeps={statusDeps} onCheckAgain={() => setEpoch(value => value + 1)} />
+}
+
+/** The status is read once per mount, so "Check again" remounts the body to ask the server again. */
+function AiSettingsBody({ statusDeps, onCheckAgain }: { statusDeps?: { fetch?: typeof fetch }; onCheckAgain: () => void }): JSX.Element {
   const availability = useAiStatus(statusDeps)
   const [on, setOn] = useState(() => hasCurrentConsent())
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -46,6 +53,11 @@ export function AiSettingsSection({ statusDeps }: { statusDeps?: { fetch?: typeo
           <p role="status" className="text-sm font-medium text-foreground">
             {AVAILABILITY_TEXT[availability.state]}
           </p>
+          {availability.state === 'access_unchecked' && (
+            <Button variant="outline" className="h-auto min-h-10 self-start" onClick={onCheckAgain}>
+              Check again
+            </Button>
+          )}
           {availability.state === 'ready' && (
             <p className="text-xs text-muted-foreground">
               {`Quick: ${availability.status.tiers.quick ?? 'not available'} · Deep: ${availability.status.tiers.deep ?? 'not available'}`}

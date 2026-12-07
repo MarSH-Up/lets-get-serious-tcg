@@ -40,6 +40,7 @@ describe('AiSettingsSection', () => {
     { name: 'disabled', status: { ...READY, enabled: false } },
     { name: 'not_configured', status: { ...READY, configured: false } },
     { name: 'verification_pending', status: { ...READY, configured: false, access: 'denied', accessReason: 'verification_pending' } },
+    { name: 'access_unchecked', status: { ...READY, access: 'unknown' } },
     { name: 'sign_in_required', status: READY, signedIn: false },
     { name: 'denied', status: { ...READY, access: 'denied', accessReason: 'not_allowlisted' } },
     { name: 'ready', status: READY },
@@ -52,6 +53,16 @@ describe('AiSettingsSection', () => {
       expect(await screen.findByText(AVAILABILITY_TEXT[name])).toBeTruthy()
     })
   }
+
+  it('Check again on an unchecked access asks the server again', async () => {
+    const statuses: AiStatus[] = [{ ...READY, access: 'unknown' }, READY]
+    let calls = 0
+    const fetchImpl = (async () => new Response(JSON.stringify(statuses[Math.min(calls++, 1)]), { status: 200 })) as unknown as typeof fetch
+    render(<AiSettingsSection statusDeps={{ fetch: fetchImpl }} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }))
+    expect(await screen.findByText(AVAILABILITY_TEXT.ready)).toBeTruthy()
+    expect(calls).toBe(2)
+  })
 
   it('has a text for the loading state too', () => {
     render(<AiSettingsSection statusDeps={{ fetch: (() => new Promise(() => {})) as unknown as typeof fetch }} />)
