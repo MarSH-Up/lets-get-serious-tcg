@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { playTournament } from './__fixtures__/metaRows'
-import { organizerOptions } from './organizers'
+import { countryOptions, organizerOptions } from './organizers'
 
 describe('organizerOptions', () => {
   it('names an organizer when any stored tournament has its name, named ones first, then ids in numeric order', () => {
@@ -25,3 +25,18 @@ describe('organizerOptions', () => {
     expect(organizerOptions([playTournament(0, 3, { organizerId: null })])).toEqual([])
   })
 })
+
+describe('countryOptions', () => {
+  it('lists each stored country once, sorted, and skips tournaments without one', () => {
+    expect(
+      countryOptions([
+        playTournament(0, 3, { country: 'FR' }),
+        playTournament(1, 3, { country: 'BR' }),
+        playTournament(2, 3, { country: 'FR' }),
+        playTournament(3, 3, { country: null }),
+      ]),
+    ).toEqual(['BR', 'FR'])
+    expect(countryOptions([])).toEqual([])
+  })
+})
+

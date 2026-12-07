@@ -129,3 +129,19 @@ export function overallLine({ nonMirror, mirror, includeMirrors }: OverallLineIn
   const n = nonMirror.n + mirror.n
   return { record: `${record} non-mirror · n = ${n}`, note: `Includes ${matches}; the interval uses non-mirror matches only`, n }
 }
+
+/** A UTC day (or a timestamp, read as its UTC day) as "Nov 23", or "Nov 23, 2026" with `years`. */
+export function dayLabel(day: string, { years = false }: { years?: boolean } = {}): string {
+  return new Date(`${day.slice(0, 10)}T00:00:00.000Z`).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(years ? { year: 'numeric' } : {}),
+    timeZone: 'UTC',
+  })
+}
+
+/** The day a snapshot was saved, as every snapshot page and the plan origin card show it: its UTC day. */
+export function savedDay(createdAt: string): string {
+  return createdAt.slice(0, 10)
+}
+

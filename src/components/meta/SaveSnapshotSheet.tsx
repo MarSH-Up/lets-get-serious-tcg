@@ -8,12 +8,12 @@ import { saveSnapshot } from '@/db/snapshotRepo'
 import { useArchetypes } from '@/hooks/useArchetypes'
 import type { MetaDataset } from '@/meta/dataset'
 import { useCompetitivePeriods } from '@/meta/periods'
+import { META_PATHS } from '@/meta/paths'
 import { buildSnapshot, defaultSnapshotName } from '@/meta/snapshotBuild'
-import { LARGE_SNAPSHOT_BYTES, snapshotBytes } from '@/meta/snapshotShape'
+import { LARGE_SNAPSHOT_BYTES, SNAPSHOT_NAME_MAX, snapshotBytes } from '@/meta/snapshotShape'
 import { basedOn, filterSummary, plural } from './format'
 import { MetaSheet } from './MetaSheet'
 
-const MAX_NAME = 80
 /** A snapshot is one record that syncs whole; above this the user is warned before saving. */
 const LARGE_BYTES = LARGE_SNAPSHOT_BYTES
 const PLACEHOLDER_ID = '00000000-0000-4000-8000-000000000000'
@@ -88,7 +88,7 @@ function SaveForm(props: { dataset: MetaDataset; onClose: () => void; onSaved: (
         <Input
           id={nameId}
           value={name}
-          maxLength={MAX_NAME}
+          maxLength={SNAPSHOT_NAME_MAX}
           className="min-h-10"
           onChange={event => setName(event.target.value)}
         />
@@ -115,7 +115,7 @@ function SaveForm(props: { dataset: MetaDataset; onClose: () => void; onSaved: (
       {nothingClassified && (
         <p className="text-sm text-destructive">
           Nothing to save: no classified entries.{' '}
-          <Link to="/meta" className="font-medium underline underline-offset-4">
+          <Link to={META_PATHS.meta} className="font-medium underline underline-offset-4">
             Change the filters on the Meta page
           </Link>
         </p>

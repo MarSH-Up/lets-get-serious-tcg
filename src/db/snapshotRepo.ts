@@ -1,7 +1,7 @@
 import type { MetaSnapshot, TestingPlan } from '../types'
 import { db } from './database'
+import { SNAPSHOT_NAME_MAX } from '../meta/snapshotShape'
 
-const MAX_NAME = 80
 
 export class SnapshotInUseError extends Error {
   readonly planNames: string[]
@@ -21,7 +21,7 @@ function usesSnapshot(plan: TestingPlan, id: string): boolean {
 export async function saveSnapshot(s: MetaSnapshot): Promise<void> {
   const name = s.name.trim()
   if (name.length === 0) throw new Error('A snapshot needs a name.')
-  if (name.length > MAX_NAME) throw new Error(`A snapshot name is at most ${MAX_NAME} characters.`)
+  if (name.length > SNAPSHOT_NAME_MAX) throw new Error(`A snapshot name is at most ${SNAPSHOT_NAME_MAX} characters.`)
   await db.transaction('rw', db.metaSnapshots, async () => {
     if (await db.metaSnapshots.get(s.id)) throw new Error('This snapshot already exists and cannot be changed.')
     await db.metaSnapshots.add({ ...s, name })

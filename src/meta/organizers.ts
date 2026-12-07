@@ -18,3 +18,9 @@ export function organizerOptions(ts: MetaTournament[]): Array<{ id: string; name
     ...unnamed.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })),
   ]
 }
+
+/** Countries of the stored tournaments for the filter sheet, each once, sorted. */
+export function countryOptions(ts: MetaTournament[]): string[] {
+  return [...new Set(ts.flatMap(t => (t.country ? [t.country] : [])))].sort()
+}
+

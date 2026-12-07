@@ -7,7 +7,7 @@ import { Chip, ChipGroup } from '@/components/meta/Chip'
 import { FilterBar } from '@/components/meta/FilterBar'
 import { FilterSheet } from '@/components/meta/FilterSheet'
 import { MetaSheet } from '@/components/meta/MetaSheet'
-import { basedOn, filterSummary, formatShare, overallLine, plural, rateText } from '@/components/meta/format'
+import { basedOn, dayLabel, filterSummary, formatShare, overallLine, plural, rateText } from '@/components/meta/format'
 import { Button } from '@/components/ui/button'
 import { useArchetypes } from '@/hooks/useArchetypes'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
@@ -17,7 +17,7 @@ import { useMetaTournaments } from '@/meta/hooks'
 import { META_PATHS, archetypeHref } from '@/meta/paths'
 import { useCompetitivePeriods } from '@/meta/periods'
 import { readIncludeMirrors, writeIncludeMirrors } from '@/meta/mirrorsPreference'
-import { organizerOptions } from '@/meta/organizers'
+import { countryOptions, organizerOptions } from '@/meta/organizers'
 import { shareTrend, tournamentsPerWeek, winRateTrend, type ShareTrendPoint, type TrendBucket, type WinRateTrendPoint } from '@/meta/trends'
 import { winRate } from '@/utils/wilson'
 
@@ -29,15 +29,6 @@ const DAY_MS = 86_400_000
 /** What the week labels need beyond the bucket: the year when the window spans two. */
 interface LabelStyle {
   years: boolean
-}
-
-function dayLabel(day: string, { years }: LabelStyle): string {
-  return new Date(`${day}T00:00:00.000Z`).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    ...(years ? { year: 'numeric' } : {}),
-    timeZone: 'UTC',
-  })
 }
 
 /** "Oct 31 to Nov 1" when the window clips the week, else null. */
@@ -271,7 +262,7 @@ export function MetaTrends(): JSX.Element {
   const trend = useTrendData(data, rateIds, includeMirrors, filters.phase)
 
   const organizers = useMemo(() => organizerOptions(tournaments ?? []), [tournaments])
-  const countries = useMemo(() => [...new Set((tournaments ?? []).flatMap(t => (t.country ? [t.country] : [])))].sort(), [tournaments])
+  const countries = useMemo(() => countryOptions(tournaments ?? []), [tournaments])
 
   if (!data || !trend) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>
 

@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { BentoTile } from '@/components/bento'
+import { savedDay } from '@/components/meta/format'
 import { useMetaSnapshot } from '@/meta/snapshotQueries'
 import { snapshotHref } from '@/meta/paths'
 import { isReadableSnapshot } from '@/meta/snapshotShape'
@@ -17,10 +18,6 @@ const METHODOLOGY_ROWS: Array<{ key: Exclude<keyof MethodologyVersion, 'period'>
   { key: 'allocationAlgorithm', label: 'Allocation' },
   { key: 'mappingSet', label: 'Mapping set' },
 ]
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-}
 
 /** True when the plan's targets no longer match the allocation the builder proposed (order does not matter). */
 function targetsEdited(plan: TestingPlan, allocation: Array<{ archetypeId: string; matches: number }>): boolean {
@@ -50,7 +47,7 @@ export function PlanOriginCard({ plan }: { plan: TestingPlan }) {
             to={snapshotHref(snapshot.id)}
             className="flex min-h-10 items-center font-medium text-foreground underline underline-offset-2"
           >
-            {`From snapshot ${snapshot.name} · saved ${formatDate(snapshot.createdAt)}`}
+            {`From snapshot ${snapshot.name} · saved ${savedDay(snapshot.createdAt)}`}
           </Link>
         )}
         <p className="text-muted-foreground">

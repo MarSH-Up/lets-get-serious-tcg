@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { ClipboardList, Table2, Target } from 'lucide-react'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { BentoGrid, BentoTile } from '@/components/bento'
-import { basedOn, formatShare, plural, recordText } from '@/components/meta/format'
+import { basedOn, formatShare, plural, recordText, savedDay } from '@/components/meta/format'
 import { UnreadableSnapshot } from '@/components/meta/UnreadableSnapshot'
 import { Button } from '@/components/ui/button'
 import { deleteSnapshot, plansUsingSnapshot, SnapshotInUseError } from '@/db/snapshotRepo'
@@ -280,7 +280,7 @@ function SnapshotView({ snapshot }: { snapshot: MetaSnapshot }): JSX.Element {
         All snapshots
       </Link>
       <h1 className="text-2xl font-semibold tracking-tight break-words">{snapshot.name}</h1>
-      <p className="text-sm text-muted-foreground">{`Saved ${snapshot.createdAt.slice(0, 10)}`}</p>
+      <p className="text-sm text-muted-foreground">{`Saved ${savedDay(snapshot.createdAt)}`}</p>
       <p className="text-sm text-muted-foreground">Frozen: later downloads and mappings do not change it</p>
     </header>
   )

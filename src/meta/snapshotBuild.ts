@@ -13,6 +13,7 @@ import type { MetaDataset } from './dataset'
 import { methodologyFor } from './methodology'
 import { snapshotExclusionsFromMatrix, snapshotShareExclusions } from './snapshotExclusions'
 import type { MetaTournament } from './types'
+import { SNAPSHOT_NAME_MAX } from './snapshotShape'
 
 /**
  * Freezes the current meta view into a self-contained snapshot (spec 5, 6.9). Pure: the id and
@@ -29,7 +30,6 @@ export interface SnapshotInput {
   periods: CompetitivePeriod[]
 }
 
-const MAX_NAME = 80
 
 function compare(x: string, y: string): number {
   if (x < y) return -1
@@ -169,5 +169,5 @@ export function buildSnapshot(input: SnapshotInput): MetaSnapshot {
 /** `Meta <today> · <filters>`, cut to the 80 characters a snapshot name may have. */
 export function defaultSnapshotName(dataset: MetaDataset, today: string): string {
   const name = `Meta ${today} · ${filterSummary(dataset.meta.filters, dataset.meta.window)}`
-  return name.length <= MAX_NAME ? name : `${name.slice(0, MAX_NAME - 1).trimEnd()}…`
+  return name.length <= SNAPSHOT_NAME_MAX ? name : `${name.slice(0, SNAPSHOT_NAME_MAX - 1).trimEnd()}…`
 }

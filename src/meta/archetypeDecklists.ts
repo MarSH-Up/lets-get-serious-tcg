@@ -92,8 +92,3 @@ export function useArchetypeDecklists(
     }
   }, [archetypeId, dataset, decklists])
 }
-
-/** Live decklists of `archetypeId` for the dataset's tournaments; undefined while loading. Never downloads. */
-export function useArchetypeDecklistRows(archetypeId: string, dataset: MetaDataset | undefined): ArchetypeListRow[] | undefined {
-  return useArchetypeDecklists(archetypeId, dataset)?.rows
-}

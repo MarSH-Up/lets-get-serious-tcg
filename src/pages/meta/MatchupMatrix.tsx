@@ -9,7 +9,7 @@ import { FilterBar } from '@/components/meta/FilterBar'
 import { FilterSheet } from '@/components/meta/FilterSheet'
 import { MatrixGrid, type MatrixLabel } from '@/components/meta/MatrixGrid'
 import { MetaSheet } from '@/components/meta/MetaSheet'
-import { basedOn, filterSummary, overallLine, plural, rateText, recordText } from '@/components/meta/format'
+import { basedOn, filterSummary, overallLine, plural, rateText, recordText, savedDay } from '@/components/meta/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useArchetypes } from '@/hooks/useArchetypes'
@@ -25,7 +25,7 @@ import { useMetaSnapshot } from '@/meta/snapshotQueries'
 import { isReadableSnapshot } from '@/meta/snapshotShape'
 import { UnreadableSnapshotLink } from '@/components/meta/UnreadableSnapshot'
 import { readIncludeMirrors, writeIncludeMirrors } from '@/meta/mirrorsPreference'
-import { organizerOptions } from '@/meta/organizers'
+import { countryOptions, organizerOptions } from '@/meta/organizers'
 import type { MatchupCell } from '@/types'
 import { cn } from '@/lib/utils'
 import { formatPct, winRate } from '@/utils/wilson'
@@ -388,7 +388,7 @@ function LiveMatchups(): JSX.Element {
   const { periods } = useCompetitivePeriods()
   const [filtersOpen, setFiltersOpen] = useState(false)
   const organizers = useMemo(() => organizerOptions(tournaments ?? []), [tournaments])
-  const countries = useMemo(() => [...new Set((tournaments ?? []).flatMap(t => (t.country ? [t.country] : [])))].sort(), [tournaments])
+  const countries = useMemo(() => countryOptions(tournaments ?? []), [tournaments])
 
   const view = useMemo<MatrixView | null>(() => {
     if (!dataset) return null
@@ -522,7 +522,7 @@ function SnapshotMatchups({ id }: { id: string }): JSX.Element {
   }
   const sub = (
     <>
-      <span className="block">{`Snapshot · ${snapshot.name} · saved ${snapshot.createdAt.slice(0, 10)}`}</span>
+      <span className="block">{`Snapshot · ${snapshot.name} · saved ${savedDay(snapshot.createdAt)}`}</span>
       <Link to={snapshotHref(snapshot.id)} className="inline-flex min-h-10 items-center font-medium text-foreground underline underline-offset-4">
         Back to the snapshot
       </Link>

@@ -86,3 +86,7 @@ export const LARGE_SNAPSHOT_BYTES = 1024 * 1024
 export function snapshotBytes(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).length
 }
+
+/** The longest name a snapshot may have, in characters: the save sheet, the default name and the repository share it. */
+export const SNAPSHOT_NAME_MAX = 80
+

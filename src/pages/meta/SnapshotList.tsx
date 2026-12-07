@@ -2,7 +2,7 @@ import { useState, type JSX } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Camera } from 'lucide-react'
 import { BentoGrid, BentoTile } from '@/components/bento'
-import { filterSummary, plural } from '@/components/meta/format'
+import { filterSummary, plural, savedDay } from '@/components/meta/format'
 import { SaveSnapshotSheet } from '@/components/meta/SaveSnapshotSheet'
 import { UnreadableSnapshot } from '@/components/meta/UnreadableSnapshot'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
@@ -19,7 +19,7 @@ function SnapshotTile({ snapshot }: { snapshot: MetaSnapshot }): JSX.Element {
   const provisional = snapshotCellContext(snapshot).provisional
   return (
     <BentoTile size="2x1" to={snapshotHref(snapshot.id)} title={name}>
-      <span className="text-xs text-muted-foreground">{`Saved ${createdAt.slice(0, 10)}`}</span>
+      <span className="text-xs text-muted-foreground">{`Saved ${savedDay(createdAt)}`}</span>
       <span className="mt-0.5 text-xs break-words text-muted-foreground">
         {filterSummary(filters, { from: dataRange.from, to: dataRange.to })}
       </span>

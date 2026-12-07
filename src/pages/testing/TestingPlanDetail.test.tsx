@@ -403,8 +403,8 @@ describe('plan origin card', () => {
     const plan = await metaPlan()
     renderDetail(plan)
 
-    const saved = new Date('2026-11-29T12:00:00.000Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-    const link = await screen.findByRole('link', { name: `From snapshot Weekly meta · saved ${saved}` }, SLOW)
+    // The same day the snapshot pages show: the UTC day of the save.
+    const link = await screen.findByRole('link', { name: 'From snapshot Weekly meta · saved 2026-11-29' }, SLOW)
     expect(link.getAttribute('href')).toBe('/meta/snapshots/snap-1')
     expect(screen.getByText('By meta share · budget 8 matches')).toBeTruthy()
     const { methodology } = sampleSnapshot()

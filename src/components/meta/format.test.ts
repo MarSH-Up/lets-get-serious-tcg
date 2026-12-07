@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatShare, overallLine, rateText, recordText } from './format'
+import { dayLabel, formatShare, overallLine, rateText, recordText, savedDay } from './format'
 
 describe('formatShare', () => {
   it('shows one decimal', () => {
@@ -75,3 +75,19 @@ describe('overallLine', () => {
     expect(line.note).not.toContain('3-3-2')
   })
 })
+
+describe('dayLabel', () => {
+  it('reads a UTC day or timestamp as month and day, with the year when asked', () => {
+    expect(dayLabel('2026-11-23')).toBe('Nov 23')
+    expect(dayLabel('2026-11-23T23:30:00.000Z')).toBe('Nov 23')
+    expect(dayLabel('2026-12-28', { years: true })).toBe('Dec 28, 2026')
+  })
+})
+
+describe('savedDay', () => {
+  it('is the UTC calendar day of the save, the same on every page', () => {
+    expect(savedDay('2026-11-29T23:30:00.000Z')).toBe('2026-11-29')
+    expect(savedDay('2026-11-29T00:10:00.000Z')).toBe('2026-11-29')
+  })
+})
+

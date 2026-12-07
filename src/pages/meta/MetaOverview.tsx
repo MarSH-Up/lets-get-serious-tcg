@@ -37,7 +37,7 @@ import { META_PATHS, snapshotHref } from '@/meta/paths'
 import { useCompetitivePeriods } from '@/meta/periods'
 import { etaMs, formatEta } from '@/meta/sync/budget'
 import { jobId, type JobSpec } from '@/meta/sync/jobs'
-import { organizerOptions } from '@/meta/organizers'
+import { countryOptions, organizerOptions } from '@/meta/organizers'
 import { holds } from '@/meta/sync/planner'
 import {
   getAutoConsent,
@@ -229,7 +229,7 @@ export function MetaOverview(): JSX.Element {
   const extraKey = extraSpecs.map(s => jobId(s)).sort().join('|')
 
   const organizers = useMemo(() => organizerOptions(tournaments ?? []), [tournaments])
-  const countries = useMemo(() => [...new Set((tournaments ?? []).flatMap(t => (t.country ? [t.country] : [])))].sort(), [tournaments])
+  const countries = useMemo(() => countryOptions(tournaments ?? []), [tournaments])
   const officialMissing =
     filters.source === 'official' && tournaments !== undefined && !tournaments.some(t => t.classification.official === 'yes')
 

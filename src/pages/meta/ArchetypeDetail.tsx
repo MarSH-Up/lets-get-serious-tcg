@@ -6,7 +6,7 @@ import { BentoGrid, BentoTile, StatTile } from '@/components/bento'
 import { DecklistCards } from '@/components/meta/DecklistCards'
 import { FilterBar } from '@/components/meta/FilterBar'
 import { FilterSheet } from '@/components/meta/FilterSheet'
-import { basedOn, filterSummary, formatShare, overallLine, plural, rateText, recordText } from '@/components/meta/format'
+import { basedOn, dayLabel, filterSummary, formatShare, overallLine, plural, rateText, recordText } from '@/components/meta/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useArchetypes } from '@/hooks/useArchetypes'
@@ -21,16 +21,12 @@ import { archetypeHref, matchupsHref, META_PATHS } from '@/meta/paths'
 import { useCompetitivePeriods } from '@/meta/periods'
 import { shareTrend } from '@/meta/trends'
 import { readIncludeMirrors, writeIncludeMirrors } from '@/meta/mirrorsPreference'
-import { organizerOptions } from '@/meta/organizers'
+import { countryOptions, organizerOptions } from '@/meta/organizers'
 import { formatPct, winRate } from '@/utils/wilson'
 
 const TREND_WEEKS = 4
 const PAGE_SIZE = 20
 const RATE_TITLE = 'Win rate (valid pairing record)'
-
-function dayLabel(day: string): string {
-  return new Date(`${day.slice(0, 10)}T00:00:00.000Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-}
 
 /** 1st, 2nd, 3rd, 4th, 11th, 21st; unplaced reads "Unplaced". */
 function placingText(placing: number | null): string {
@@ -297,7 +293,7 @@ export function ArchetypeDetail(): JSX.Element {
   const [filtersOpen, setFiltersOpen] = useState(false)
 
   const organizers = useMemo(() => organizerOptions(tournaments ?? []), [tournaments])
-  const countries = useMemo(() => [...new Set((tournaments ?? []).flatMap(t => (t.country ? [t.country] : [])))].sort(), [tournaments])
+  const countries = useMemo(() => countryOptions(tournaments ?? []), [tournaments])
 
   if (!data || !decklistData || catalogLoading) return <p className="p-4 text-sm text-muted-foreground">Loading…</p>
 
