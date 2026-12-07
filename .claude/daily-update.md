@@ -101,3 +101,8 @@ Developer: Mario
 - Backups now include saved snapshots, deck archetypes and where a plan came from. Restoring an older backup still works, never changes a saved snapshot, and keeps a plan made from a snapshot even when that snapshot is gone
 - Documented how the matchup numbers, snapshots, benchmark and plans from the meta are computed, and listed the cloud sync checks for snapshots that still need Mario's test database
 - App version is now v1.8.0 (not deployed)
+- Card knowledge (M5a) is wired into the app. Settings has a new "Card data" section: tap "Check card data" to see which card data the app has (version, source and licence, how many cards and sets, and which cards are incomplete). It only loads when tapped
+- The real card data file has not been built yet because it needs internet access from Mario's machine, so for now the section says card data is not available on this build yet. Nothing else in the app depends on it
+- Wrote CARD_KNOWLEDGE.md: where the card data comes from, its licence, how to build and refresh it, what is known to be missing, and a list of things Mario still has to confirm after the first real build
+- Card knowledge is ready for the AI review (M6) to use as soon as the file exists
+- App version is now v1.9.0 (not deployed)

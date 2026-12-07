@@ -1,0 +1,145 @@
+# Card knowledge (M5a)
+
+Status of this document: written without network access. Everything here comes from the plan, the code and its tests. Nothing in it was observed against the live TCGdex API, and no real artifact has been built yet. Every statement that depends on the live API is listed in "Pending verification by the owner" and nowhere else is it presented as fact.
+
+## Purpose
+
+Give Let's Get Serious verified, versioned card knowledge: full gameplay text keyed by `setCode|number`, reprint equivalence, and honest gaps. A maintainer-run script builds one committed JSON artifact from TCGdex. A pure library in `src/cards/` (no DOM, no Dexie, no Node APIs) validates it and answers lookups by key, by name (with an `ambiguous` flag), reprints and decklist coverage. The same library is meant to be loaded by the AI review function (M6, server) and by deck intelligence (M5b, client). The only UI today is the read-only "Card data" section in Settings.
+
+The public contract (types and functions) is exported from `src/cards/index.ts`. `src/cards/load.ts` (client fetch) is deliberately not in that barrel.
+
+## Source decision
+
+Primary source: TCGdex. The Pokemon TCG API is not used, not even to fill gaps. Gaps are surfaced as limitations instead.
+
+| Question | TCGdex (chosen) | Pokemon TCG API (not used) |
+|---|---|---|
+| Licence | MIT: "The Database is licensed under the MIT License" (repository README; GitHub licence `MIT`, `Copyright (c) 2021 TCGdex`). Disclaimer: not affiliated with Nintendo or The Pokemon Company. https://github.com/tcgdex/cards-database | The data repository has no licence (GitHub API `license: null`, README states none); the API docs state no terms. https://github.com/PokemonTCG/pokemon-tcg-data |
+| Status | Active (repository last pushed 2026-11-24, per the plan) | Deprecated: "scheduled to be taken offline on March 1, 2027"; new account registrations closed; migration to a paid service. https://docs.pokemontcg.io/ |
+| API key | None: "The TCGdex API is free to use and requires no API key." https://tcgdex.dev/faq | Optional; 1,000 requests/day and 30/min without a key. https://docs.pokemontcg.io/getting-started/rate-limits |
+| Rate limits | "There are no published hard rate limits, but please be considerate ... cache responses locally" (FAQ) | As above |
+| Bulk access | No documented dump. The practical path is REST: `GET /v2/en/series/{id}`, then `GET /v2/en/sets/{id}`, then `GET /v2/en/cards/{id}` per card | Per-set JSON in the data repository |
+
+Reasoning: the spec requires a current, permitted source with documented terms. TCGdex is the only candidate with an explicit licence that allows redistribution (MIT, notice kept in the artifact) and it is maintained. The Pokemon TCG data may be more complete on the newest set, but it has no licence, its API goes offline on 2027-03-01 and new keys cannot be obtained, so copying from it would be neither permitted nor durable. The gaps that follow from that choice are recorded as limitations; re-running the builder after TCGdex catches up closes the data ones.
+
+The planning notes of 2026-11-29 (the plan's "Source decision" table, a read-only look at the live API made by the planner) also recorded: no `ratelimit` headers, `access-control-allow-origin: *`, the newest sets listed under series `me`, and that cards of the newest set had no `regulationMark`. Those notes were not re-verified by the Task 2 probe (see "Pending verification by the owner").
+
+## Licence and attribution
+
+The artifact carries the MIT notice in `source.licenseNotice` and a disclaimer in `source.disclaimer`; the Settings section shows the source name and the licence. The attribution text to keep with any redistribution:
+
+> TCGdex card database, https://github.com/tcgdex/cards-database, MIT License, Copyright (c) 2021 TCGdex. Not affiliated with, endorsed by or sponsored by Nintendo or The Pokemon Company.
+
+Card text and names remain the property of The Pokemon Company. TCGdex's MIT licence covers TCGdex's own compilation, not the underlying card text. Let's Get Serious is a personal, non-commercial app. The artifact is served publicly by the deployment as a static file, in the same way `public/card-lookup.json` already is. This is a record of the situation, not legal advice. Open question for the owner: whether to keep the artifact publicly reachable on the deployment.
+
+No images are stored. No API key or personal identifier is sent: requests carry only `Accept: application/json` and `User-Agent: lgs-card-builder`.
+
+## What the artifact contains
+
+File: `public/cards/card-knowledge.v1.json`, committed to git. It is not built on Vercel: `yarn build` never calls TCGdex, so a failed or partial fetch can never change what production knows.
+
+Top level fields: `format` (`lgs-card-knowledge`), `schemaVersion` (`1`), `dataVersion`, `generatedAt`, `source`, `scope`, `sets`, `cards`, `limitations`.
+
+- `scope`: TCGdex series `sv` and `me`, excluding set `mfb`.
+- `sets`: one row per set (`code`, `sourceId`, `name`, `series`, `releaseDate`, `total`). `code` is the set's official abbreviation (the PTCG Live set code).
+- `cards`: one record per print, sorted by key, one record per line so a rebuild diff shows exactly which prints changed. Fields: `key`, `setCode`, `number`, `name`, `supertype`, `subtypes`, `stage`, `evolvesFrom`, `hp`, `types`, `attacks`, `abilities`, `rulesText`, `weaknesses`, `resistances`, `retreatCost`, `regulationMark`, `legality {standard, expanded}`, `rarity`, `rulesId`, `gaps`, and provenance (`source`, `sourceId`, `sourceSetId`, `sourceUpdatedAt`, `retrievedAt`).
+- `limitations`: `key_collision`, `source_failure` and the permanent `field_not_in_source` entry for rule-box text.
+- Output is deterministic: the same cache produces the same bytes. `dataVersion` is a hash of the content and does not include `retrievedAt`, so it changes exactly when content changes (M6 relies on this for idempotency).
+- The builder refuses to write above `MAX_ARTIFACT_BYTES = 8,000,000` bytes.
+
+Format and versioning: `schemaVersion` 1 and the file name `.v1.json` move together. A breaking shape change means a new file name and `schemaVersion`, never an in-place change. `parseCardKnowledge` validates the artifact with a strict Zod schema; anything else (including an HTML page returned by the SPA rewrite for a missing file) is a `CardKnowledgeFormatError`.
+
+### Key and name rules
+
+- Key = `SETCODE|number`: set code trimmed and upper-cased; number trimmed, leading zeros removed from all-digit numbers (`076` becomes `76`), other numbers upper-cased (`B`, `MUSEUM`). So `SSP 076`, `ssp 76` and `SSP|76` all resolve to `SSP|76`.
+- Names are compared normalized: accents folded, apostrophes unified, case and spacing folded, and "Basic Psychic Energy" equals "Psychic Energy".
+- Name-only lookups never pick a first candidate: if prints of one name have different rules, the result is `ambiguous` and lists every variant.
+
+### Reprint equivalence
+
+Two prints are reprints when their normalized name and `rulesId` are equal. `rulesId` is a 64-bit FNV-1a hash of a signature of the printed gameplay fields (name, supertype, subtypes, stage, evolves-from, HP, types, abilities, attacks with costs and damage, rules text, weaknesses, resistances, retreat cost). Rarity, regulation mark, legality, set and number are not part of it. Including HP, costs and damage can only split prints into more variants, never merge two cards that play differently.
+
+### Legality rules
+
+- A card without a regulation mark gets `regulationMark: null`, `legality.standard: 'unknown'` and gaps `regulationMark` and `legality`. It is never reported as `not_legal` because of a missing mark. `not_legal` survives only for a marked card.
+- Basic Energy is always `legal` in Standard and Expanded by game rule, whatever the source flag or mark. This is an explicit exemption, tested, to avoid marking every deck incomplete. It depends on detecting basic Energy (supertype Energy with energy type `Normal`), which is pending the probe.
+
+## Known gaps and limitations
+
+- **Regulation marks on the newest set.** The planning notes recorded that cards of the newest set (`me06`, code `DLR`) had no `regulationMark` and a stale `legal.standard: false` in TCGdex. Such records are surfaced as gaps with unknown Standard legality. The fix is to re-run `--refresh me06` once TCGdex has the marks (see the check below). The same will happen for each future set at its release.
+- **Rule-box text.** TCGdex does not provide rule-box text (Pokemon ex, Mega Evolution ex, Tera, ACE SPEC rules). `rulesText` holds only the card's effect text; nothing is derived or synthesized. This is a permanent `field_not_in_source` limitation, shown in Settings and available to M6.
+- **Shared set code `30C`.** TCGdex sets `30th` and `30th-c` both carry abbreviation `30C` with overlapping numbers. Any key present more than once becomes a `key_collision` limitation, and lookups for it return `collision` with every candidate, never one of them. How Limitless Play and PTCG Live write Classic Collection cards in decklists is not established here. A variant that exists only on a collision key is hidden from name lookups.
+- **Basic Energy legality is by rule**, not by source data (see above).
+- **Unknown sets and cards.** A decklist line from a set newer than the artifact is reported as `unknown_set`, counted in the denominator and not dropped. A card missing from a known set is `unknown_card`. Nothing is fuzzy-matched.
+- **Set-level `legal.standard` is ignored** (reported unreliable in the plan's notes).
+- **Scope** is series `sv` and `me` only, without `mfb`. Older cards are not covered.
+- Per-record gaps tracked: `regulationMark`, `legality`, `text`, `hp`, `retreat`.
+- A card or set whose source record fails validation is recorded as a `source_failure` limitation, and the build continues.
+
+## Build and refresh (owner, needs network)
+
+Only the repository owner runs these, on a machine with internet. They are never part of `yarn build`, tests or Vercel. The builder is polite by construction: request starts at least 250 ms apart by default, at most 2 in flight, a hard cap of 8,000 requests per run, exactly two request headers, retries only on 5xx and network errors (up to 3 attempts, honouring `Retry-After` up to 60 s), 404 never cached. Raw responses are cached under the gitignored `data/tcgdex-cache/en`, so a rerun resumes and a cache-only rerun makes only the two series requests.
+
+1. **Probe** (optional but recommended first; about 120 requests at most, sequential, 250 ms apart, stops on HTTP 429):
+   `yarn cards:probe`
+2. **Smoke run** (about 140 requests, roughly under a minute; writes nowhere near the committed artifact):
+   `node scripts/cards/build-card-knowledge.ts --limit 3 --out data/card-knowledge.smoke.json`
+   Expect exit 0 and a `name: value` summary. Failures should be 0 or explained.
+3. **Full build** (about 5,340 requests expected: two series, the sets, and one request per card; starts at least 250 ms apart, so at least about 22 minutes, expect roughly 23 to 28 minutes depending on latency):
+   `yarn cards:build`
+   If TCGdex answers 429, stop, rerun with a larger spacing, for example `yarn cards:build --delay-ms 1000`; the cache resumes the run.
+4. **Refresh after a release** (one set, or comma-separated, or all):
+   `yarn cards:build --refresh me06`, `yarn cards:build --refresh me05,me06`, `yarn cards:build --refresh-all`
+5. **Review and commit**: review the diff of `public/cards/card-knowledge.v1.json` (one record per line), run `yarn test`, then commit. Task 7's planned checks on the committed artifact (`src/cards/artifact.test.ts`) do not exist yet; add them with the first real artifact.
+
+Flags: `--refresh <setId[,setId...]>` (repeatable), `--refresh-all`, `--limit <n>` (cards per set; never writes the committed artifact path, only `--out` elsewhere), `--out <path>`, `--delay-ms <n>` (non-negative integer).
+
+Exit codes and refusals:
+
+| Result | Meaning | What to do |
+|---|---|---|
+| Exit 0, `wrote <path>` | Artifact written atomically (temporary file, then rename) | Review the diff |
+| Exit 0, "--limit was set, so the committed artifact path was not written" | Partial build guard | Use `--out` for partial builds |
+| Exit 1, "HTTP 429 ... Stopping the run" | Rate limited after retries; the client stops and every later call fails | Rerun with a larger `--delay-ms`; the cache resumes |
+| Exit 1, request cap reached | More than 8,000 network requests in one run | Investigate before rerunning |
+| Exit 1, "N request(s) still failed with a transient HTTP error, so the artifact was not written" | The builder refuses to write while transient failures remain, so production never gets a partial artifact | Rerun the same command; the cache resumes |
+| Exit 1, artifact exceeds 8,000,000 bytes | Size guard, nothing written | Narrow `CARD_SCOPE` (for example only sets released from `sv05` on) and record the change here |
+| Exit 1, series fetch failed or unexpected series shape | Nothing was built | Check connectivity, rerun |
+| Exit 1, bad arguments | Unknown flag or invalid value | Fix the command |
+
+A failed `--refresh` request falls back to the cached copy and is counted in the summary (`servedFromCacheAfterFailedRefresh`), but if any transient failure remains the build still refuses to write. Permanent per-record problems (not found, invalid shape, no set code) do not block writing; they become `source_failure` limitations. Known minor limits of the builder, left as is: `--delay-ms 0` disables pacing; a permanent non-404 4xx on one record blocks every write with no escape hatch; killing the process hard can leave a `.tmp` file in `public/cards`.
+
+## Numbers to fill in after the first real build
+
+Not observed yet. After the first real full build, record here: number of sets, number of cards, number of records with gaps and which sets they belong to, number of `key_collision` and `source_failure` entries, artifact size in bytes (and gzip size if known), the `dataVersion` and `generatedAt`, the real request count, cache hits, wall-clock duration, and any rate-limit behaviour seen (status codes, headers). The plan's size estimate of 3 to 5 MB and the request estimate above are estimates, not measurements.
+
+## Pending verification by the owner
+
+The builder was written and tested against hand-made fixtures shaped from the plan, not against real TCGdex responses. Run the probe and the smoke build, then confirm each item. If an item is false, the place to change is given.
+
+| # | Assumption | Check | Where to fix if false |
+|---|---|---|---|
+| 1 | Card fields and types: `category` is one of `Pokemon`, `Trainer`, `Energy`; `hp` and `retreat` are numbers; attack `damage` is a number or string; `abilities[].effect` is always a string; weaknesses are `{type, value}` with `value` a string such as `x2`; absent fields are omitted, not `null` (a `null` would fail parsing and become an `invalid` source failure) | Smoke run: `failures` should be 0; any `invalid` means a shape mismatch. Compare against `GET https://api.tcgdex.net/v2/en/cards/<id>` for one Pokemon, one Trainer, one Energy | `src/cards/build/tcgdexSchemas.ts` |
+| 2 | `suffix` carries `ex` (lowercase) for Pokemon ex and is used as a subtype; `trainerType` (`Supporter`) and `energyType` (`Special`, `Normal`) are copied verbatim; basic Energy has `energyType` `Normal` (the basic Energy legal-by-rule exemption relies on it) | Inspect a Pokemon ex, a Supporter, a basic Energy and a special Energy in the smoke output; check a basic Energy shows `legal`/`legal` and no gaps | `src/cards/build/mapTcgdex.ts`, `tcgdexSchemas.ts` |
+| 3 | Set shape: `abbreviation.official`, `releaseDate` as `YYYY-MM-DD`, `serie.name`, `cardCount.total` and `.official`, `cards[]` with `id`, `localId`, `name`; the stricter checks (full date, integer `hp`, non-negative counts) hold for real data | Smoke run summary and `failures`; spot-check `GET /v2/en/sets/<id>` | `src/cards/build/tcgdexSchemas.ts` |
+| 4 | `localId` padding and letters (`001`, `B`, `Museum`) normalize as intended; `30th` and `30th-c` both resolve to `30C` with overlapping numbers | Look for `key_collision` entries for `30C|...` in the smoke or full output | `src/cards/keys.ts`, builder collision logic |
+| 5 | A card with no regulation mark has `legal.standard: false` in the source; basic Energy (for example `mee-013`) has no mark and `legal.standard: true` | Compare a marked card, an unmarked card and a basic Energy in the output and in the live API | `src/cards/build/mapTcgdex.ts` (`detectGaps`, legality resolution) |
+| 6 | `updated` is an ISO string and is passed through as `sourceUpdatedAt` | Check a few `sourceUpdatedAt` values | `src/cards/build/mapTcgdex.ts` |
+| 7 | Fixture content (names, effect text, set names, card counts) is only illustrative | Replace the fixtures in `src/cards/__fixtures__/tcgdex/` with trimmed real records after the probe | fixtures and tests |
+| 8 | Newest set (`me06`, code `DLR`) still lacks regulation marks in TCGdex, and `legal.standard` is false there | `GET https://api.tcgdex.net/v2/en/cards/me06-001`. If marks are present now, run `yarn cards:build --refresh me06` and confirm its gaps disappear; if not, keep the gap documented | Re-run only |
+| 9 | Rate limits: no `ratelimit`, `retry-after` or `x-ratelimit-*` headers, no 429 at 250 ms spacing; median latency | Probe output (it prints status counts, rate-limit headers, median latency); watch the smoke and full run for 429 | `DEFAULT_DELAY_MS`, `DEFAULT_CONCURRENCY` in `scripts/cards/tcgdexClient.ts` (raise the delay, set concurrency to 1) |
+| 10 | Series `sv` and `me` list the expected sets, `abbreviation.official` equals PTCG Live set codes for every set, and only `30C` is duplicated | Probe output: set ids, abbreviations, duplicated abbreviations | `CARD_SCOPE` in `scripts/cards/build-card-knowledge.ts`, set mapping |
+| 11 | How Limitless Play and PTCG Live write Classic Collection cards (`30C` with the same numbers as `30th`, or something else) | Open a recent Limitless decklist containing a `30th Classic Collection` card and record the set code and number format used. If it uses `30C` with the same numbers as `30th`, the collision is real for decklists | Document the finding here; consider a disambiguation rule in a later milestone |
+| 12 | Artifact size is near 3 to 5 MB and under the 8 MB guard | Size printed in the full build summary (`bytes`) | Narrow `CARD_SCOPE` and record it here |
+| 13 | Real basic Energy records: if they carry a regulation mark or lack `legal`, gap results change (the tests expect no gaps for basic Energy) | Inspect basic Energy records in the full output | `src/cards/build/mapTcgdex.ts` |
+| 14 | Pokemon ex `suffix` casing: if real data uses `EX`, subtype text would differ from the lowercase `ex` the tests assume | Inspect an ex record | `src/cards/build/mapTcgdex.ts` |
+| 15 | M6 bundling: the Vercel Node runtime resolving relative `.ts` imports into `src/cards/`, and `includeFiles` for `public/cards/**` in the function configuration | M6 verifies on a Preview deployment (M6 owns `vercel.json`) | M6 |
+| 16 | Production behaviour when the artifact is absent: `vercel.json` rewrites unknown paths to `index.html`, so a missing file answers 200 with HTML, which the loader turns into a format error | After deploying without the artifact, tap "Check card data" in Settings: the error state appears with "Card data is not available on this build yet". After the artifact is committed, the same tap shows counts | Component copy in `src/components/cards/CardDataSection.tsx` |
+
+Also pending: the Chrome check of the Settings section (mobile 390 px first, then desktop; airplane mode shows the error and Try again; the Network tab shows one request to `/cards/card-knowledge.v1.json` only after the tap), done by the controller, and the final numbers listed above.
+
+Task status, for the record: the live probe (the Task 2 script `scripts/cards/probe-tcgdex.ts` is written and typechecked but has never been run) and the real artifact build (Task 7) both wait for the owner, because they need network access.
+
+## Without the artifact
+
+Until the first real build is committed, `public/cards/card-knowledge.v1.json` does not exist. The app behaves correctly: nothing loads the file except the Settings "Card data" section on tap, which then shows its error state ("Card data is not available on this build yet, or the connection failed.") and offers Try again. Library code and tests use fictional fixtures (`Testmon`, `Probe Energy`, set codes `TST` and `TSU`), not the artifact.

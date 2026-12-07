@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom'
 import Settings from './Settings'
 import { db } from '../db/database'
 import { sampleSnapshot } from '../meta/__fixtures__/snapshot'
+import { resetCardKnowledgeCache } from '../cards/load'
 import type { MatchLog, SeriesRow } from '../types'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
@@ -54,5 +55,36 @@ describe('Clear all data', () => {
 
     await waitFor(async () => expect(await db.matchLogs.count()).toBe(0))
     expect(await db.metaSnapshots.count()).toBe(0)
+  })
+})
+
+describe('Card data section', () => {
+  it('Settings shows the Card data section', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    render(<MemoryRouter><Settings /></MemoryRouter>)
+
+    expect(screen.getByText('Card data')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Check card data' })).toBeTruthy()
+    const cardDataCalls = fetchSpy.mock.calls.filter(([input]) => String(input).includes('card-knowledge'))
+    expect(cardDataCalls).toHaveLength(0)
+    fetchSpy.mockRestore()
+  })
+
+  it('shows a clear message when the card data file is absent (the SPA rewrite answers 200 with HTML)', async () => {
+    resetCardKnowledgeCache()
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('<!doctype html><html><body>app</body></html>', { status: 200 }))
+    render(<MemoryRouter><Settings /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check card data' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Card data is not available on this build yet')
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+    const cardDataCalls = fetchSpy.mock.calls.filter(([input]) => String(input).includes('/cards/card-knowledge.v1.json'))
+    expect(cardDataCalls).toHaveLength(1)
+    fetchSpy.mockRestore()
+    resetCardKnowledgeCache()
   })
 })

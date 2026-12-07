@@ -67,11 +67,11 @@ describe('CardDataSection', () => {
       .mockResolvedValueOnce(createCardIndex(smallArtifact))
     render(<CardDataSection load={load} />)
     fireEvent.click(screen.getByRole('button', { name: 'Check card data' }))
-    await screen.findByText('Card data could not be loaded. Card lookups will report every card as unknown.')
+    await screen.findByText('Card data is not available on this build yet, or the connection failed. Card lookups will report every card as unknown.')
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await screen.findByText(/cards from/)
     expect(load).toHaveBeenCalledTimes(2)
-    expect(screen.queryByText(/could not be loaded/)).toBeNull()
+    expect(screen.queryByText(/not available on this build yet/)).toBeNull()
   })
 
   it('renders at mobile width with full-width buttons', async () => {
@@ -101,7 +101,7 @@ describe('CardDataSection', () => {
     render(<CardDataSection load={vi.fn(async () => { throw new Error('x') })} />)
     fireEvent.click(screen.getByRole('button', { name: 'Check card data' }))
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('Card data could not be loaded')
+    expect(alert.textContent).toContain('Card data is not available on this build yet')
   })
 
   it('puts the loaded summary inside a polite live region', async () => {

@@ -14,7 +14,7 @@ It fixes the contracts every milestone shares (series, statistics, archetypes, p
 | M2 | Testing Lab: manual testing plans, progress, baseline analysis, templates, bundle v3 | Done (v1.6.0), merged into the M3 line; pending the Chrome and sync checks |
 | M3 | Meta intelligence foundation: Limitless Play cache and sync queue, archetype mapping, competitive periods, official import, bundle v4 | Done (v1.7.0), pending the Chrome check and the browser confirmations in `LIMITLESS_INTEGRATION.md` |
 | M4 | Connected testing: matchup matrix, trends, archetype page, benchmarking ("You vs the field"), meta snapshots, plans from the meta, bundle v5 | Done (v1.8.0), pending the Chrome check and the Dexie Cloud sync check for `metaSnapshots` (`docs/sync-verification.md`, M4 section) |
-| M5a | Card knowledge foundation | Planned |
+| M5a | Card knowledge foundation: TCGdex builder, committed artifact format, pure lookups and coverage, Settings "Card data" section | Done (v1.9.0), pending the owner's network steps: the TCGdex probe, the first real artifact build and the checks listed in `CARD_KNOWLEDGE.md` ("Pending verification by the owner"), plus the Chrome check |
 | M5b | Deck intelligence | Planned |
 | M6 | AI review foundation | Planned |
 | M7 | Strategic review | Planned |

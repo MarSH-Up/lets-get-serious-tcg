@@ -26,6 +26,12 @@ No new variable is needed for Meta Intelligence (M3, v1.7.0). Limitless Play sta
 - The existing proxy (`/api/limitless` in `vite.config.ts` and the `vercel.json` rewrite) stays only for the **keyed `/games/PTCG/decks` archetype sync**, whose access key is entered in Settings, never in an environment variable.
 - Manual official imports are local files; they need no configuration.
 
+No new variable is needed for card knowledge (M5a, v1.9.0). TCGdex is keyless, and `.env.example` is unchanged:
+
+- The card knowledge builder (`yarn cards:build`, `yarn cards:probe`) runs only on a maintainer machine. It is never part of `yarn build`, `yarn test` or a Vercel deployment, and it sends only `Accept` and a generic `User-Agent`.
+- The artifact `public/cards/card-knowledge.v1.json` is committed and served as a static file. M6 reads the same file from disk in its function, so M6 must include `public/cards/**` in its function files (`vercel.json` `functions["api/**"].includeFiles`, owned by M6).
+- Until the first real build is committed the file is absent, and a missing file on Vercel answers 200 with HTML (the SPA rewrite), which the client loader reports as a format error. See `CARD_KNOWLEDGE.md`.
+
 ## Public vs. server-only rules
 
 - Only `VITE_`-prefixed variables are exposed to the browser (`import.meta.env`). They end up in the bundle and are readable by anyone: **never put a credential, token or key in a `VITE_` variable.**

@@ -1,7 +1,7 @@
 # Let's Get Serious — Data Model & Stats Reference
 
 > Working document for probability analysis and future stats features.
-> Generated from codebase audit, May 2026. Updated for M1 (Data Integrity), M2 (Testing Lab) and M3 (Meta Intelligence), v1.7.0.
+> Generated from codebase audit, May 2026. Updated for M1 (Data Integrity), M2 (Testing Lab), M3 (Meta Intelligence), M4 (Connected testing) and M5a (Card knowledge), v1.9.0.
 
 ---
 
@@ -514,6 +514,21 @@ The plan's targets stay editable. The plan stores `origin: { kind: 'meta', snaps
 ### Preferences
 
 localStorage only: `lgs.meta.matrix.topN`, `lgs.meta.matrix.mirrors`.
+
+---
+
+## Card knowledge (M5a)
+
+Static card data, built by a maintainer script from TCGdex (MIT) and read by the app and by M6. It is **not in Dexie and not in the backup**: no schema change, backup bundle version unchanged. Source decision, licence, rebuild procedure and the checks still pending are in `CARD_KNOWLEDGE.md`.
+
+- **Artifact path:** `public/cards/card-knowledge.v1.json` (`format: lgs-card-knowledge`, `schemaVersion: 1`), committed, never built by `yarn build` or on Vercel. Until the owner runs the first real build the file does not exist; the Settings "Card data" section then shows its error state and nothing else depends on it. Types and lookups: `src/cards/` (`src/cards/index.ts`).
+- **Record fields (`CardRecord`):** `key`, `setCode`, `number`, `name`, `supertype`, `subtypes`, `stage`, `evolvesFrom`, `hp`, `types`, `attacks {name, cost, damage, text}`, `abilities {name, type, text}`, `rulesText`, `weaknesses`, `resistances`, `retreatCost`, `regulationMark`, `legality {standard, expanded}` (`legal`, `not_legal` or `unknown`), `rarity`, `rulesId`, `gaps`, and provenance (`source`, `sourceId`, `sourceSetId`, `sourceUpdatedAt`, `retrievedAt`). Sets: `code`, `sourceId`, `name`, `series`, `releaseDate`, `total`.
+- **Key rules:** `SETCODE|number`, set code upper-cased, number trimmed with leading zeros removed from all-digit numbers and other numbers upper-cased (`SSP 076`, `ssp 76` and `SSP|76` are one key).
+- **Name rules:** compared with accents, case, apostrophes and spacing folded; "Basic Psychic Energy" equals "Psychic Energy". A name whose prints have different rules is `ambiguous` and lists every variant; there is no fuzzy matching.
+- **Reprint rule:** same normalized name and same `rulesId` (hash of the printed gameplay fields; rarity, mark, legality, set and number excluded).
+- **Gaps:** `regulationMark`, `legality`, `text`, `hp`, `retreat`. A missing regulation mark means `regulationMark: null` and Standard legality `unknown`, never `not_legal`. Basic Energy is legal by game rule.
+- **Limitations:** rule-box text is not provided by TCGdex (permanent `field_not_in_source` entry); a set code shared by two source sets (`30C`) is a `key_collision` and lookups return every candidate; the newest set may lack regulation marks; scope is TCGdex series `sv` and `me` without `mfb`.
+- **Where it is used:** the Settings "Card data" section loads the file only when tapped and shows version, source and licence, counts and gaps.
 
 ---
 
