@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { byteLength, findActorLeaks, findEmailLeaks } from './anonymize.ts'
+import { BUILT_IN_CARD_OWNERS, byteLength, findActorLeaks, findEmailLeaks } from './anonymize.ts'
 import { fillSampleLog, MANGLED_NAME_LINES } from './__fixtures__/sampleLog.ts'
 
 const REMOVED = '[line removed]'
@@ -153,6 +153,92 @@ describe('findActorLeaks', () => {
     const started = performance.now()
     findActorLeaks(lines)
     expect(performance.now() - started).toBeLessThan(300)
+  })
+})
+
+describe('findActorLeaks, fix round 4', () => {
+  it('runs in linear time with 30,000 card names', () => {
+    const cardNames = Array.from({ length: 30_000 }, (_, i) => `N's Zoroark ex ${i}`)
+    const sentence = "Player's N's Zoroark ex 17 used Trade on Opponent's N's Zoroark ex 29999. "
+    const line = sentence.repeat(Math.ceil(400 / sentence.length)).slice(0, 400)
+    const lines = Array.from({ length: 1500 }, () => line)
+    // Best of three runs, so a busy machine running the whole suite does not decide the result.
+    const runs = Array.from({ length: 3 }, () => {
+      const started = performance.now()
+      findActorLeaks(lines, { cardNames })
+      return performance.now() - started
+    })
+    expect(Math.min(...runs)).toBeLessThan(300)
+  })
+
+  it('cardNames launders whatever the caller passes: pass only names vouched for by another source', () => {
+    const line = "Opponent's Yveltal used Clutch on xXAshXx's Zekrom for 20 damage."
+    // Hazard: names extracted from the text under check whitelist a username.
+    expect(findActorLeaks([line], { cardNames: ["xXAshXx's Zekrom"] })).toEqual([])
+    // Correct call: only names from the server's card data or the user's own deck list.
+    expect(findActorLeaks([line], { cardNames: ["N's Zekrom", "Boss's Orders"] })).toEqual([0])
+    expect(findActorLeaks([line])).toEqual([0])
+  })
+
+  it('mulligan and unable-to-play shapes name their player', () => {
+    const shapes = (name: string) => [
+      `${name} will take a mulligan.`,
+      `${name} had to take 2 mulligans.`,
+      `${name} was unable to play a Basic Pokemon.`,
+      `${name} is unable to play any Basic Pokemon.`,
+      `Opponent drew 1 more card because ${name} took at least 1 mulligan.`,
+      `Player played Testmon and ${name} drew a card.`,
+    ]
+    expect(findActorLeaks(shapes('xXAshXx'))).toEqual([0, 1, 2, 3, 4, 5])
+    expect(findActorLeaks(shapes('Player'))).toEqual([])
+    expect(findActorLeaks(shapes('Opponent'))).toEqual([])
+  })
+
+  it('passive counts before a verb are not subjects', () => {
+    expect(
+      findActorLeaks([
+        "- 2 cards were discarded from Opponent's Yveltal.",
+        "1 damage counter was placed on Player's Testmon for the Special Condition Poisoned.",
+        "- Player's Testmon was switched with Player's Othermon to become the Active Pokemon.",
+      ]),
+    ).toEqual([])
+  })
+
+  it('the cleaned aliased sample log still passes', () => {
+    const lines = fillSampleLog('Player', 'Opponent')
+    const mangled = new Set(MANGLED_NAME_LINES.map(line => line.replaceAll('{ME}', 'Player')))
+    expect(findActorLeaks(lines.map(line => (mangled.has(line) ? REMOVED : line)))).toEqual([])
+  })
+
+  it('invisible characters become a space instead of gluing tokens', () => {
+    expect(findActorLeaks(['xXAshXx\u200bdrew a card.', 'Opponent drew a card.\u200bxXAshXx drew a card.'])).toEqual([0, 1])
+    expect(findActorLeaks(['xXAshXx\u200edrew a card.', 'xXAshXx\u200fdrew a card.', 'xXAshXx\u00addrew a card.'])).toEqual([0, 1, 2])
+    expect(findActorLeaks(['Player\u200b drew a card.'])).toEqual([])
+  })
+
+  it('folds more apostrophe variants and the plural possessive', () => {
+    const lines = [
+      'Player used Beam on xXAshXx\u02b9s Zekrom.',
+      'Player used Beam on xXAshXx\u275cs Zekrom.',
+      'Player used Beam on xXAshXx\u201bs Zekrom.',
+      "Player used Beam on Charles' Zekrom.",
+      'Player used Beam on Charles’ Zekrom.',
+    ]
+    expect(findActorLeaks(lines)).toEqual([0, 1, 2, 3, 4])
+  })
+
+  it('built-in owners pass only before a capitalized word that is not a log keyword', () => {
+    expect(BUILT_IN_CARD_OWNERS).toContain('N')
+    expect(BUILT_IN_CARD_OWNERS).toContain('Boss')
+    expect(findActorLeaks(["Player played Boss's Orders.", "- Player put 4 damage counters on Opponent's N's Zoroark ex."])).toEqual([])
+    const lines = [
+      "Player used Beam on Boss's xXAshXx.",
+      'Testmon was added to N\'s hand.',
+      "Boss's Turn",
+      "Player moved Testmon to Misty's Bench.",
+      "Player used Beam on Lillie's 2nd Testmon.",
+    ]
+    expect(findActorLeaks(lines)).toEqual([0, 1, 2, 3, 4])
   })
 })
 
