@@ -8,7 +8,7 @@ vi.mock('../../hooks/useCloudSync', () => ({
   useCloudSync: () => ({ enabled: true, signedIn: cloud.signedIn, phase: 'in-sync', label: 'Up to date' }),
 }))
 
-import { deriveAvailability, useAiStatus, VERIFICATION_PENDING_TEXT } from './useAiStatus'
+import { ACCESS_UNCHECKED_TEXT, deriveAvailability, useAiStatus, VERIFICATION_PENDING_TEXT } from './useAiStatus'
 
 const READY: AiStatus = {
   protocol: 1,
@@ -64,8 +64,16 @@ describe('deriveAvailability', () => {
   it('allowed and signed in is ready with the status', () => {
     expect(deriveAvailability(READY, true)).toEqual({ state: 'ready', status: READY })
   })
-  it('unknown access with a signed-in user is ready (the server decides on the request)', () => {
-    expect(deriveAvailability({ ...READY, access: 'unknown' }, true).state).toBe('ready')
+  it('unknown access for a signed-in user is not ready: the server could not check', () => {
+    expect(deriveAvailability({ ...READY, access: 'unknown' }, true)).toEqual({ state: 'access_unchecked' })
+    expect(ACCESS_UNCHECKED_TEXT).toBe('Could not check access right now, try again in a minute')
+  })
+  it('unknown access while signed out is still sign_in_required', () => {
+    expect(deriveAvailability({ ...READY, access: 'unknown' }, false)).toEqual({ state: 'sign_in_required' })
+  })
+  it('unknown access in the dev mock is ready, in a DEV build only', () => {
+    const mock = { ...READY, devMock: true, access: 'unknown' as const }
+    expect(deriveAvailability(mock, true)).toEqual({ state: 'ready', status: mock })
   })
   it('devMock is ready without signing in, in a DEV build only', () => {
     const mock = { ...READY, devMock: true }

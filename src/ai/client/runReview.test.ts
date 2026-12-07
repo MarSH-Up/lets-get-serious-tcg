@@ -151,13 +151,69 @@ function toolCalls(ids: string[], round = 1): ReviewResponse {
   }
 }
 
-function okResult(): ToolResult {
+const PROVENANCE = { source: 'personal_db' as const, asOf: '2026-11-29', description: 'd', methodology: 'm' }
+const COVERAGE = { numerator: 1, denominator: 1, unit: 'cards', provisional: false, exclusions: {}, note: null }
+
+/** A schema-valid get_deck_list result; `label` and `exclusions` are the places a test hides text. */
+function okResult(label = 'v1.0.0', exclusions: Record<string, number> = {}): ToolResult {
   return {
     ok: true,
     tool: 'get_deck_list',
-    data: {},
-    provenance: { source: 'personal_db', asOf: '2026-11-29', description: 'd', methodology: 'm' },
-    coverage: { numerator: 1, denominator: 1, unit: 'cards', provisional: false, exclusions: {}, note: null },
+    data: { deckVersionId: 'v1', label, cardCount: 0, cards: [] },
+    provenance: PROVENANCE,
+    coverage: { ...COVERAGE, exclusions },
+    truncated: false,
+  }
+}
+
+const MATCHUP_NOTE =
+  "Coverage counts every pairing of the selected tournaments, not this archetype's. A cell's sample is its own n. Valid pairing record from the asked side; ties are non-wins."
+
+function matchupResult(): ToolResult {
+  return {
+    ok: true,
+    tool: 'get_meta_matchup',
+    data: {
+      filter: { window: '30d', from: '2026-11-01', to: '2026-11-29', source: 'all', minPlayers: 0, periodId: null },
+      archetype: { id: 'a1', name: 'Testmon' },
+      cells: [],
+    },
+    provenance: { source: 'meta_cache', asOf: '2026-11-29', description: 'd', methodology: 'm' },
+    coverage: { ...COVERAGE, unit: 'matches', note: MATCHUP_NOTE },
+    truncated: false,
+  }
+}
+
+const RECORD = { wins: 1, losses: 1, ties: 0, n: 2 }
+const RATE = { rate: 0.5, low: 0.1, high: 0.9 }
+
+function planResult(): ToolResult {
+  return {
+    ok: true,
+    tool: 'get_plan_progress',
+    data: {
+      plan: {
+        id: 'p1',
+        name: 'Plan',
+        hypothesis: 'Going second won more games',
+        format: null,
+        status: null,
+        verdict: null,
+        originKind: null,
+        deckVersionId: 'v1',
+        versionLabel: 'v1.0.0',
+        baselineVersionLabel: null,
+      },
+      progress: { ratio: 0.5, countedTotal: 2, targetTotal: 4, retroactive: 0, notFinalized: 0, targets: [], offPlan: RECORD },
+      analysis: {
+        overall: { record: RECORD, winRate: RATE, tieRate: null },
+        onTargets: { record: RECORD, winRate: RATE },
+        firstSecond: { first: { wins: 1, games: 1 }, second: { wins: 0, games: 1 } },
+        baseline: null,
+      },
+    },
+    provenance: PROVENANCE,
+    coverage: COVERAGE,
     truncated: false,
   }
 }
@@ -598,7 +654,7 @@ describe('runGameReview', () => {
   })
 
   it('a tool result holding an e-mail address is replaced by an error result before it is sent', async () => {
-    const leaky: ToolResult = { ...okResult(), data: { label: 'ask someone@example.com' } } as ToolResult
+    const leaky: ToolResult = okResult('ask someone@example.com')
     const h = harness([toolCalls(['c1']), COMPLETED], { executeTool: async () => leaky })
     await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
     const sent = JSON.stringify(h.post.mock.calls[1][0])
@@ -698,8 +754,8 @@ describe('runGameReview: device-only names', () => {
   })
 
   it('a tool result holding a device-only name in a value or a key is replaced by an unavailable error', async () => {
-    const inValue: ToolResult = { ...okResult(), data: { label: "lost to RIVAL-77's Charizard" } } as ToolResult
-    const inKey: ToolResult = { ...okResult(), data: { 'notes about rival-77': 1 } } as ToolResult
+    const inValue: ToolResult = okResult("lost to RIVAL-77's Charizard")
+    const inKey: ToolResult = okResult('v1.0.0', { 'notes about rival-77': 1 })
     const clean = okResult()
     const results = [inValue, inKey, clean]
     const h = harness([toolCalls(['c1', 'c2', 'c3']), COMPLETED], { executeTool: async () => results.shift() as ToolResult })
@@ -716,17 +772,53 @@ describe('runGameReview: device-only names', () => {
     })
   })
 
-  it('a tool result with a player-like possessive is replaced, one with a known card possessive is kept', async () => {
-    const leaky: ToolResult = { ...okResult(), data: { note: "Rival's Charizard used Flare" } } as ToolResult
-    const results = [leaky, okResult()]
-    const h = harness([toolCalls(['c1', 'c2']), COMPLETED], { executeTool: async () => results.shift() as ToolResult })
+  it('ordinary prose in a result (the matchup coverage note, a plan hypothesis) is sent unchanged', async () => {
+    const results = [matchupResult(), planResult()]
+    const relay = toolCalls(['c1', 'c2']) as Extract<ReviewResponse, { status: 'tool_calls' }>
+    relay.calls[0] = { callId: 'c1', name: 'get_meta_matchup', arguments: '{}' }
+    relay.calls[1] = { callId: 'c2', name: 'get_plan_progress', arguments: '{}' }
+    const h = harness([relay, COMPLETED], { executeTool: async () => results.shift() as ToolResult })
     await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
     expect(h.post.mock.calls[1][0]).toMatchObject({
       toolResults: [
-        { callId: 'c1', result: { ok: false, error: 'unavailable' } },
-        { callId: 'c2', result: { ok: true } },
+        { callId: 'c1', result: matchupResult() },
+        { callId: 'c2', result: planResult() },
       ],
     })
+  })
+
+  it('a result that does not match its shared schema is replaced by an invalid_result error', async () => {
+    const broken = { ...okResult(), data: { nope: true } } as ToolResult
+    const h = harness([toolCalls(['c1']), COMPLETED], { executeTool: async () => broken })
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
+    expect(h.post.mock.calls[1][0]).toMatchObject({ toolResults: [{ callId: 'c1', result: { ok: false, error: 'invalid_result' } }] })
+  })
+
+  it('with no usable name, text that only needs normalizing is not flagged', async () => {
+    const results = [okResult('Zero\u200Bwidth label')]
+    const h = harness([toolCalls(['c1']), COMPLETED], { executeTool: async () => results.shift() as ToolResult })
+    h.build.mockReturnValue({ ok: true, input: makeInput(), deviceOnlyNames: [] })
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, { ...h.deps, username: () => 'ab' })
+    expect(h.post.mock.calls[1][0]).toMatchObject({ toolResults: [{ callId: 'c1', result: { ok: true } }] })
+  })
+
+  it('a card group cannot vouch for its own possessive in the start input', async () => {
+    const vouching = makeInput({
+      events: [{ ...event(1, "Player attached Probe Energy to Carol's Othermon."), cards: ["Carol's Othermon"] }],
+    })
+    const h = harness([COMPLETED], {}, vouching)
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('leak')
+    expect(h.post).not.toHaveBeenCalled()
+  })
+
+  it('a deck list card name may vouch for its possessive', async () => {
+    const own = makeInput({
+      deckList: [{ name: "Carol's Othermon", setCode: null, number: null, quantity: 1 }],
+      events: [{ ...event(1, "Player attached Probe Energy to Carol's Othermon."), cards: ["Carol's Othermon"] }],
+    })
+    const h = harness([COMPLETED], {}, own)
+    await expect(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)).resolves.toMatchObject({ reused: false })
   })
 
   it('the aliases are not treated as names', async () => {
@@ -743,6 +835,15 @@ describe('runGameReview: access', () => {
     expect(error.reason).toBe('not_ready')
     expect(h.loadGame).not.toHaveBeenCalled()
     expect(h.post).not.toHaveBeenCalled()
+  })
+
+  it('access unknown is not_ready, except in the dev mock', async () => {
+    const unknown: AiStatus = { ...STATUS, access: 'unknown' }
+    const blocked = harness([COMPLETED], { status: unknown })
+    expect((await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, blocked.deps))).reason).toBe('not_ready')
+    expect(blocked.post).not.toHaveBeenCalled()
+    const mock = harness([COMPLETED], { status: { ...unknown, devMock: true } })
+    await expect(runGameReview({ gameId: 'g1', tier: 'quick' }, mock.deps)).resolves.toMatchObject({ reused: false })
   })
 
   it('verification pending never starts, whatever the access value says', async () => {
@@ -790,6 +891,21 @@ describe('runGameReview: cancel', () => {
   })
 })
 
+describe('runGameReview: a save that hangs', () => {
+  it('Cancel hands the paid review back as unsaved instead of hanging, and Save again works', async () => {
+    const controller = new AbortController()
+    vi.spyOn(db.aiReviews, 'add').mockImplementationOnce(() => new Promise(() => undefined) as ReturnType<typeof db.aiReviews.add>)
+    const h = harness([COMPLETED], { saveGraceMs: 20 })
+    const running = runGameReview({ gameId: 'g1', tier: 'quick', signal: controller.signal }, h.deps)
+    await vi.waitFor(() => expect(db.aiReviews.add).toHaveBeenCalled())
+    controller.abort()
+    const error = await rejection(running)
+    expect(error.reason).toBe('save_failed')
+    expect(error.unsaved?.draft.output).toEqual(OUTPUT)
+    expect(h.post).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('runGameReview: tokens', () => {
   it('a refresh that returns the token just refused does not resend', async () => {
     const h = harness([new AiClientError('unauthorized', false), COMPLETED], { getToken: async () => 'tok-1' })
@@ -817,20 +933,74 @@ describe('runGameReview: server answers', () => {
     expect(await db.aiReviews.count()).toBe(0)
   })
 
-  it('a response whose model differs from the status is stored with the server values and a recomputed hash', async () => {
-    const other: ReviewResponse = {
-      status: 'completed',
-      review: OUTPUT,
-      meta: { ...META, model: 'model-other', promptVersion: 'p2', cardDataVersion: 'cards-2' },
-    }
-    const h = harness([other])
+  const OTHER: ReviewResponse = {
+    status: 'completed',
+    review: OUTPUT,
+    meta: { ...META, model: 'model-other', promptVersion: 'p2', cardDataVersion: 'cards-2' },
+  }
+
+  it('a response whose versions differ from the status keeps the requested hash and records the server values', async () => {
+    const h = harness([OTHER])
     const outcome = await runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)
     expect(outcome.statusMismatch).toBe(true)
     expect(outcome.review).toMatchObject({ model: 'model-other', promptVersion: 'p2', cardDataVersion: 'cards-2', tier: 'quick' })
     expect(outcome.review.inputHash).toBe(
-      await inputHash({ promptVersion: 'p2', model: 'model-other', tier: 'quick', cardDataVersion: 'cards-2', input: makeInput() }),
+      await inputHash({ promptVersion: 'p1', model: 'model-q', tier: 'quick', cardDataVersion: 'cards-1', input: makeInput() }),
     )
     expect(await db.aiReviews.count()).toBe(1)
+  })
+
+  it('after a mismatch, the next run with the same status reuses the stored review and sends nothing', async () => {
+    const first = harness([OTHER])
+    await runGameReview({ gameId: 'g1', tier: 'quick' }, first.deps)
+    const second = harness([COMPLETED])
+    const again = await runGameReview({ gameId: 'g1', tier: 'quick' }, second.deps)
+    expect(again.reused).toBe(true)
+    expect(second.post).not.toHaveBeenCalled()
+    expect(await db.aiReviews.count()).toBe(1)
+  })
+
+  it('a second tab waiting on the lock reuses a review saved after a mismatch', async () => {
+    const names: string[] = []
+    let releaseOtherTab: () => void = () => undefined
+    const otherTab = new Promise<void>(resolve => {
+      releaseOtherTab = resolve
+    })
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async (name: string, _options: unknown, callback: () => Promise<unknown>) => {
+          names.push(name)
+          await otherTab
+          return callback()
+        },
+      },
+    })
+    const waiting = harness([COMPLETED])
+    const running = runGameReview({ gameId: 'g1', tier: 'quick' }, waiting.deps)
+    const key = await inputHash({ promptVersion: 'p1', model: 'model-q', tier: 'quick', cardDataVersion: 'cards-1', input: makeInput() })
+    await vi.waitFor(() => expect(names).toEqual([`lgs-ai-review:${key}`]))
+    // The other tab finished with a mismatching response, stored under the requested key.
+    await saveReview({
+      kind: 'game',
+      gameId: 'g1',
+      seriesId: 's1',
+      inputHash: key,
+      contentHash: await contentHash(makeInput()),
+      parserVersion: 2,
+      promptVersion: 'p2',
+      model: 'model-other',
+      tier: 'quick',
+      cardDataVersion: 'cards-2',
+      output: OUTPUT,
+      toolCalls: [],
+      usage: { inputTokens: 1, outputTokens: 1, rounds: 1 },
+      droppedFindings: 0,
+      clampedFindings: 0,
+    })
+    releaseOtherTab()
+    const outcome = await running
+    expect(outcome.reused).toBe(true)
+    expect(waiting.post).not.toHaveBeenCalled()
   })
 
   it('a matching response reports no mismatch', async () => {
@@ -886,6 +1056,52 @@ describe('runGameReview: other tabs', () => {
     vi.stubGlobal('navigator', {})
     const h = harness([COMPLETED])
     await expect(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps)).resolves.toMatchObject({ reused: false })
+  })
+})
+
+describe('runGameReview: size and anonymity refusals', () => {
+  it('state_too_large on the start request: nothing was paid and the text says so', async () => {
+    const h = harness([new AiClientError('state_too_large', false)])
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('state_too_large')
+    expect(error.retryable).toBe(false)
+    expect(error.earlierTurnsPaid).toBe(false)
+    expect(describeRunFailure(error.reason, error.earlierTurnsPaid)).toBe('This game is too long to review in one pass. Nothing was charged.')
+    expect(h.post).toHaveBeenCalledTimes(1)
+    expect(await db.aiReviews.count()).toBe(0)
+  })
+
+  it('state_too_large on a continue request: earlier turns were paid, not retried', async () => {
+    const h = harness([toolCalls(['c1']), new AiClientError('state_too_large', false), COMPLETED])
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('state_too_large')
+    expect(error.earlierTurnsPaid).toBe(true)
+    expect(error.retryable).toBe(false)
+    expect(describeRunFailure(error.reason, error.earlierTurnsPaid)).toContain('already charged')
+    expect(h.post).toHaveBeenCalledTimes(2)
+    expect(await db.aiReviews.count()).toBe(0)
+  })
+
+  it('not_anonymized on the start request says the server could not confirm anonymity and nothing was charged', async () => {
+    const h = harness([new AiClientError('not_anonymized', false)])
+    const error = await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))
+    expect(error.reason).toBe('not_anonymized')
+    expect(error.earlierTurnsPaid).toBe(false)
+    const text = describeRunFailure(error.reason, error.earlierTurnsPaid)
+    expect(text).toContain('could not confirm')
+    expect(text).toContain('Nothing was charged')
+    expect(h.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('incomplete is not resent', async () => {
+    const h = harness([new AiClientError('incomplete', false), COMPLETED])
+    expect((await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))).reason).toBe('incomplete')
+    expect(h.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('a failure with no response yet reports no earlier paid turn', async () => {
+    const h = harness([new AiClientError('busy', true)])
+    expect((await rejection(runGameReview({ gameId: 'g1', tier: 'quick' }, h.deps))).earlierTurnsPaid).toBe(false)
   })
 })
 

@@ -10,6 +10,7 @@ export type AiAvailability =
   | { state: 'disabled' }
   | { state: 'not_configured' }
   | { state: 'verification_pending' }
+  | { state: 'access_unchecked' }
   | { state: 'sign_in_required' }
   | { state: 'denied'; reason: string }
   | { state: 'ready'; status: AiStatus }
@@ -17,10 +18,12 @@ export type AiAvailability =
 /** Fixed text for the `verification_pending` state. */
 export const VERIFICATION_PENDING_TEXT = 'Sign-in verification pending'
 
+/** Fixed text for the `access_unchecked` state. */
+export const ACCESS_UNCHECKED_TEXT = 'Could not check access right now, try again in a minute'
+
 /**
- * Pure mapping from the server's safe metadata. The server stays the authority on access: `unknown`
- * access (it could not check) is ready, and the review request itself is what the server may refuse.
- * The dev mock (DEV builds only) needs no sign-in. While the server has not confirmed that it binds sign-in
+ * Pure mapping from the server's safe metadata. Access `unknown` for a signed-in user means the server could
+ * not check (its per-minute limit for token checks): not ready, try again later. The dev mock (DEV builds only) needs no sign-in. While the server has not confirmed that it binds sign-in
  * tokens to this app's database (`verification_pending`), that comes before the configured and sign-in
  * checks: signing in would not help.
  */
@@ -33,6 +36,8 @@ export function deriveAvailability(status: AiStatus | null, signedIn: boolean): 
   if (status.devMock && import.meta.env.DEV) return { state: 'ready', status }
   if (!signedIn) return { state: 'sign_in_required' }
   if (status.access === 'denied') return { state: 'denied', reason: status.accessReason ?? 'denied' }
+  // The server answers `unknown` for a signed-in user when its per-minute limit for token checks is reached.
+  if (status.access === 'unknown') return { state: 'access_unchecked' }
   return { state: 'ready', status }
 }
 
