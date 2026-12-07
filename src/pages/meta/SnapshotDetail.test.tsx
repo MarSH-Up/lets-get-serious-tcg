@@ -246,6 +246,17 @@ describe('Snapshot detail on a phone', () => {
     expect(await db.metaSnapshots.count()).toBe(0)
   })
 
+  it('a stored snapshot that cannot be read says so and can still be deleted', async () => {
+    const broken = { ...sampleSnapshot({ id: 'broken' }), coverage: undefined } as unknown as MetaSnapshot
+    await db.metaSnapshots.put(broken)
+    renderDetail('broken')
+    const tile = (await screen.findByRole('heading', { name: 'This snapshot cannot be read' })).closest('[data-size]') as HTMLElement
+    fireEvent.click(within(tile).getByRole('button', { name: 'Delete' }))
+    fireEvent.click(within(tile).getByRole('button', { name: 'Delete for good' }))
+    expect(await screen.findByText('Snapshot list page')).toBeTruthy()
+    expect(await db.metaSnapshots.count()).toBe(0)
+  })
+
   it('unknown id', async () => {
     renderDetail('nope')
     expect(await screen.findByText('Snapshot not found')).toBeTruthy()

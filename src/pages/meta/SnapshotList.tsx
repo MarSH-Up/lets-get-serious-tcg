@@ -4,12 +4,14 @@ import { Camera } from 'lucide-react'
 import { BentoGrid, BentoTile } from '@/components/bento'
 import { filterSummary, plural } from '@/components/meta/format'
 import { SaveSnapshotSheet } from '@/components/meta/SaveSnapshotSheet'
+import { UnreadableSnapshot } from '@/components/meta/UnreadableSnapshot'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useMetaDataset } from '@/meta/dataset'
 import { useMetaFilters } from '@/meta/filters'
 import { snapshotCellContext } from '@/meta/matrix'
 import { snapshotHref } from '@/meta/paths'
 import { useMetaSnapshots } from '@/meta/snapshotQueries'
+import { isReadableSnapshot } from '@/meta/snapshotShape'
 import type { MetaSnapshot } from '@/types'
 
 function SnapshotTile({ snapshot }: { snapshot: MetaSnapshot }): JSX.Element {
@@ -67,7 +69,13 @@ export function SnapshotList(): JSX.Element {
             <span className="text-sm text-muted-foreground">Save the current meta to keep a frozen copy of it.</span>
           </BentoTile>
         ) : (
-          snapshots.map(snapshot => <SnapshotTile key={snapshot.id} snapshot={snapshot} />)
+          snapshots.map(snapshot =>
+            isReadableSnapshot(snapshot) ? (
+              <SnapshotTile key={snapshot.id} snapshot={snapshot} />
+            ) : (
+              <UnreadableSnapshot key={String(snapshot.id)} id={String(snapshot.id)} />
+            ),
+          )
         )}
       </BentoGrid>
       {dataset && (

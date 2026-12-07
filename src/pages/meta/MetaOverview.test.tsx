@@ -10,6 +10,7 @@ import { AUTO_SYNC_KEY } from '@/meta/sync/useMetaSync'
 import { NOW, held, playTournament, seedArchetypeMappings, tenStandings } from '@/meta/__fixtures__/metaRows'
 import type { DiscoveryRun, MetaTournament, SyncJob } from '@/meta/types'
 import { toast } from 'sonner'
+import { isReadableSnapshot } from '@/meta/snapshotShape'
 import { MetaOverview } from './MetaOverview'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
@@ -586,6 +587,8 @@ describe('Meta overview on a phone', () => {
     expect(saved).toBeDefined()
     expect(page.textContent).toBe(`/meta/snapshots/${saved.id}`)
     expect(saved.coverage.classifiedEntries).toBeGreaterThan(0)
+    // What the app saves always passes the shape a restore requires.
+    expect(isReadableSnapshot(saved)).toBe(true)
   })
 
   it('no Save snapshot action while nothing is classified', async () => {

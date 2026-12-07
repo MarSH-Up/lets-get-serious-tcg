@@ -9,6 +9,7 @@ import { ensurePeriodSeed } from '@/meta/periods'
 import { NOW, held, pairing, playTournament, seedArchetypeMappings, tenStandings } from '@/meta/__fixtures__/metaRows'
 import { toast } from 'sonner'
 import { sampleSnapshot } from '@/meta/__fixtures__/snapshot'
+import type { MetaSnapshot } from '@/types'
 import { SnapshotList } from './SnapshotList'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
@@ -274,5 +275,22 @@ describe('Snapshot list on desktop', () => {
     renderList()
     expect(await screen.findByRole('link', { name: 'Sample snapshot' })).toBeTruthy()
     expect(await screen.findByRole('button', { name: 'Save current meta' })).toBeTruthy()
+  })
+})
+
+describe('Snapshot list with a damaged row', () => {
+  it('shows an unreadable snapshot as such next to the readable ones, and deletes it after a confirmation', async () => {
+    await db.metaSnapshots.put(sampleSnapshot())
+    await db.metaSnapshots.put({ ...sampleSnapshot({ id: 'broken' }), dataRange: undefined, archetypes: [1] } as unknown as MetaSnapshot)
+    renderList()
+    expect(await screen.findByText('Sample snapshot')).toBeTruthy()
+    const tile = (await screen.findByRole('heading', { name: 'This snapshot cannot be read' })).closest('[data-size]') as HTMLElement
+    fireEvent.click(within(tile).getByRole('button', { name: 'Delete' }))
+    fireEvent.click(within(tile).getByRole('button', { name: 'Cancel' }))
+    expect(await db.metaSnapshots.count()).toBe(2)
+    fireEvent.click(within(tile).getByRole('button', { name: 'Delete' }))
+    fireEvent.click(within(tile).getByRole('button', { name: 'Delete for good' }))
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'This snapshot cannot be read' })).toBeNull())
+    expect((await db.metaSnapshots.toArray()).map(s => s.id)).toEqual(['snap-1'])
   })
 })

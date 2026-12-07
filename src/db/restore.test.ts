@@ -566,10 +566,17 @@ describe('restoreBundle', () => {
       expect((await db.testingPlans.get(restoredPlan.id))?.origin).toEqual(restoredPlan.origin)
     })
 
-    it('a malformed snapshot writes nothing', async () => {
-      const bundle = { ...bundleOf({ seriesRows: [seriesRow()] }), metaSnapshots: [{ ...SNAPSHOT, matchupCells: 'x' }] }
+    it.each([
+      ['matchup cells that are not an array', { ...SNAPSHOT, matchupCells: 'x' }],
+      ['no coverage', { ...SNAPSHOT, coverage: undefined }],
+      ['no data range', { ...SNAPSHOT, dataRange: undefined }],
+      ['archetypes [1]', { ...SNAPSHOT, archetypes: [1] }],
+      ['matchup cells [null]', { ...SNAPSHOT, matchupCells: [null] }],
+    ])('a malformed snapshot (%s) refuses the whole file and writes nothing', async (_label, bad) => {
+      const bundle = { ...bundleOf({ seriesRows: [seriesRow()] }), metaSnapshots: [sampleSnapshot({ id: 'good' }), bad] }
       expect(() => parseExportBundle(JSON.stringify(bundle))).toThrow('This backup has malformed meta snapshots and was not restored')
       expect(await db.series.count()).toBe(0)
+      expect(await db.metaSnapshots.count()).toBe(0)
     })
   })
 })

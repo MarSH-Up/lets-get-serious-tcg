@@ -6,6 +6,7 @@ import { ClipboardList, Table2, Target } from 'lucide-react'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { BentoGrid, BentoTile } from '@/components/bento'
 import { basedOn, formatShare, plural, recordText } from '@/components/meta/format'
+import { UnreadableSnapshot } from '@/components/meta/UnreadableSnapshot'
 import { Button } from '@/components/ui/button'
 import { deleteSnapshot, plansUsingSnapshot, SnapshotInUseError } from '@/db/snapshotRepo'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
@@ -13,6 +14,7 @@ import { snapshotCellContext } from '@/meta/matrix'
 import { exclusionLabel } from '@/meta/snapshotExclusions'
 import { benchmarkHref, matchupsHref, META_PATHS, metaPlanHref } from '@/meta/paths'
 import { useMetaSnapshot } from '@/meta/snapshotQueries'
+import { isReadableSnapshot } from '@/meta/snapshotShape'
 import type { MetaSnapshot, SnapshotArchetype, TestingPlan } from '@/types'
 
 /**
@@ -371,5 +373,19 @@ export function SnapshotDetail(): JSX.Element {
       </div>
     )
   }
+  if (!isReadableSnapshot(snapshot)) return <UnreadableDetail id={String(snapshot.id)} />
   return <SnapshotView snapshot={snapshot} />
+}
+
+function UnreadableDetail({ id }: { id: string }): JSX.Element {
+  const navigate = useNavigate()
+  return (
+    <div className="grid min-w-0 gap-4 px-4 pt-5 pb-6">
+      <h1 className="text-2xl font-semibold tracking-tight">Snapshot</h1>
+      <UnreadableSnapshot id={id} onDeleted={() => navigate(META_PATHS.snapshots)} />
+      <Link to={META_PATHS.snapshots} className="flex min-h-10 items-center text-sm underline underline-offset-4">
+        All snapshots
+      </Link>
+    </div>
+  )
 }

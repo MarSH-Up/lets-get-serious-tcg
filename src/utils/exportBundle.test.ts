@@ -625,6 +625,18 @@ describe('bundle v5', () => {
       ['a missing methodology', [{ ...SNAPSHOT, methodology: undefined }]],
       ['archetypes that are not an array', [{ ...SNAPSHOT, archetypes: {} }]],
       ['matchup cells that are not an array', [{ ...SNAPSHOT, matchupCells: 'x' }]],
+      ['a snapshot without coverage', [{ ...SNAPSHOT, coverage: undefined }]],
+      ['a snapshot without a data range', [{ ...SNAPSHOT, dataRange: undefined }]],
+      ['archetypes that are not archetype rows', [{ ...SNAPSHOT, archetypes: [1] }]],
+      ['a null matchup cell', [{ ...SNAPSHOT, matchupCells: [null] }]],
+      ['a snapshot without filters', [{ ...SNAPSHOT, filters: undefined }]],
+      ['sources that are not an array', [{ ...SNAPSHOT, sources: {} }]],
+      ['a snapshot without frozen mappings', [{ ...SNAPSHOT, frozenMappings: undefined }]],
+      ['a period that is not an object or null', [{ ...SNAPSHOT, period: 'current' }]],
+      ['a coverage count as text', [{ ...SNAPSHOT, coverage: { ...SNAPSHOT.coverage, classifiedEntries: '100' } }]],
+      ['a data range without its start', [{ ...SNAPSHOT, dataRange: { ...SNAPSHOT.dataRange, from: undefined } }]],
+      ['a cell with a text count', [{ ...SNAPSHOT, matchupCells: [{ ...SNAPSHOT.matchupCells[0], n: '8' }] }]],
+      ['an archetype without its id', [{ ...SNAPSHOT, archetypes: [{ ...SNAPSHOT.archetypes[0], archetypeId: undefined }] }]],
     ])('malformed snapshots refuse the file: %s', (_label, value) => {
       expect(() => parseWith(value)).toThrow('This backup has malformed meta snapshots and was not restored')
     })

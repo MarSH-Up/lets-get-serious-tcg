@@ -19,6 +19,7 @@ import { matchRecord, matchWinRate } from '../stats/matchStats'
 import { groupIntoSeries } from './series'
 import type { SeriesStatus } from './series'
 import { OfficialDatasetSchema, type OfficialDatasetV1 } from '../meta/officialImport/schema'
+import { SnapshotShape } from '../meta/snapshotShape'
 
 export const BUNDLE_FORMAT = 'lets-get-serious-export'
 export const BUNDLE_VERSION = 5
@@ -372,16 +373,6 @@ const OverrideShape = z.looseObject({
   periodId: z.string(),
 })
 
-// Validation only: the original rows are restored as they are, since a snapshot is immutable.
-const SnapshotShape = z.looseObject({
-  id: z.string(),
-  name: z.string(),
-  createdAt: z.string(),
-  methodology: z.looseObject({}),
-  archetypes: z.array(z.unknown()),
-  matchupCells: z.array(z.unknown()),
-})
-
 /** Validation only, like plans: an absent table is empty, a malformed one refuses the whole file. */
 function parseRows<T>(value: unknown, shape: z.ZodType, what: string): T[] {
   if (value === undefined) return []
@@ -455,6 +446,7 @@ export function parseExportBundle(text: string): RestorePayload {
       OverrideShape,
       'period overrides',
     ),
+    // Every field the snapshot pages read is checked: a stored snapshot is never changed, so a bad one would stay.
     metaSnapshots: parseRows<MetaSnapshot>(bundle.metaSnapshots, SnapshotShape, 'meta snapshots'),
     officialImports: parseOfficialImports(bundle.officialImports),
   }
