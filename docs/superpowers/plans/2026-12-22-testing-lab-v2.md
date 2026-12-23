@@ -428,7 +428,7 @@ export interface OpponentIdentification {
   confidence: 'high' | 'family' | 'low' | 'none'
   archetypeId: string | null     // set only with 'high'
   suggestedId: string | null     // preselected candidate for 'family'
-  proposedName: string | null    // observed name when the catalog has no match
+  proposedName: string | null    // observed name, offered whenever confidence is not 'high'
 }
 export function identifyOpponent(t: Timeline, opponent: PlayerIndex, catalog: readonly CatalogArchetype[]): OpponentIdentification
 ```
@@ -438,7 +438,8 @@ export function identifyOpponent(t: Timeline, opponent: PlayerIndex, catalog: re
 - `high`: exactly one candidate has every icon matched by a `strong` signal, and no other catalog archetype has an icon matched by any of those same Pokémon.
 - `family`: at least one candidate has an icon matched by a `strong` or `medium` signal, and `high` does not hold. `suggestedId` is the candidate with every icon matched and the most icons; `null` on a tie.
 - `low`: candidates exist but only through `weak` or `opener` signals.
-- `none`: no candidate. `proposedName` is then the Pokémon that is the top of an observed evolution line or that attacked, ranked by number of distinct strong reasons (evolved into, attacked), then by evolution depth, then by number of events.
+- `none`: no candidate.
+- `proposedName`, set whenever confidence is not `high` and the opponent has at least one `strong` signal: the Pokémon that is the top of an observed evolution line or that attacked, ranked by number of distinct strong reasons (evolved into, attacked), then by evolution depth, then by number of events.
 - The function has no parameter for plan targets.
 
 - [ ] **Step 1: Failing tests.**
@@ -446,7 +447,10 @@ export function identifyOpponent(t: Timeline, opponent: PlayerIndex, catalog: re
   import { ARCHETYPE_SEED } from '@/data/archetypeSeed'
   const seed = ARCHETYPE_SEED.map(({ id, name, icons }) => ({ id, name, icons }))
   // The real, incomplete seed: a suggestion without an id is accepted.
-  expect(identifyOpponent(a, 1, seed)).toMatchObject({ confidence: 'none', archetypeId: null, proposedName: 'Mega Scrafty ex' })
+  // The seed's only hit is Froslass ex through a benched Munkidori: one shared support card is never an answer.
+  const seedA = identifyOpponent(a, 1, seed)
+  expect(seedA).toMatchObject({ confidence: 'low', archetypeId: null, suggestedId: null, proposedName: 'Mega Scrafty ex' })
+  expect(seedA.candidates.map(c => c.archetypeId)).toEqual(['froslass-ex'])
   expect(identifyOpponent(b, 1, seed)).toMatchObject({ confidence: 'none', archetypeId: null, proposedName: 'Alakazam' })
   // A catalog that holds the archetypes: discriminating evidence is required and present.
   const full = [...seed,
