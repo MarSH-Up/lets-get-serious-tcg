@@ -1,5 +1,6 @@
 import React from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { FlaskConical } from 'lucide-react'
 import { LGSWordmark } from './LGSWordmark'
 import { APP_VERSION } from '../constants/version'
 import { useActiveSession } from '../store/useActiveSession'
@@ -67,6 +68,14 @@ function IconChart() {
   )
 }
 
+function IconGlobe() {
+  return (
+    <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z" />
+    </svg>
+  )
+}
 
 const IconDownload = () => (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -88,6 +97,8 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'History', to: '/history', activeFor: ['/history', '/history/'], icon: <IconList /> },
   { label: 'Decks', to: '/decks', activeFor: ['/decks', '/deck-view'], icon: <IconLayers /> },
   { label: 'Stats', to: '/stats', activeFor: ['/stats'], icon: <IconChart /> },
+  { label: 'Testing Lab', to: '/testing', activeFor: ['/testing'], icon: <FlaskConical size={16} strokeWidth={2} /> },
+  { label: 'Meta', to: '/meta', activeFor: ['/meta'], icon: <IconGlobe /> },
   { label: 'Sessions', to: '/sessions', activeFor: ['/sessions', '/create-session'], icon: <IconCal /> },
   { label: 'Export', to: '/export', activeFor: ['/export'], icon: <IconDownload /> },
 ]
@@ -130,6 +141,7 @@ function DeskSidebar() {
             <Link
               key={item.to}
               to={item.to}
+              aria-current={active ? 'page' : undefined}
               style={{
                 display: 'flex',
                 alignItems: 'center',

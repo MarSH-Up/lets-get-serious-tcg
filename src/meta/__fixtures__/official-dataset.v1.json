@@ -1,0 +1,85 @@
+{
+  "kind": "lgs-official-dataset",
+  "version": 1,
+  "source": { "name": "Sample Official Results", "url": "https://example.org/sample-results" },
+  "tournaments": [
+    {
+      "externalId": "sample-regional-a",
+      "name": "Sample Regional A",
+      "date": "2026-11-21",
+      "format": "STANDARD",
+      "setting": "in_person",
+      "granularity": ["tournamentMetadata", "standings", "individualPairings", "decklists"],
+      "players": 8,
+      "organizer": "Sample Organizer",
+      "country": "US",
+      "city": "Sample City",
+      "phases": [
+        { "phase": 1, "type": "SWISS", "rounds": 2, "mode": "BO3" },
+        { "phase": 2, "type": "SINGLE_ELIMINATION", "rounds": 1, "mode": "BO3" }
+      ],
+      "standings": [
+        { "player": "player-01", "country": "US", "placing": 2, "record": { "wins": 1, "losses": 2, "ties": 0 }, "archetype": { "id": "dragapult-ex", "name": "Dragapult ex" } },
+        { "player": "player-02", "country": "US", "placing": 1, "record": { "wins": 3, "losses": 0, "ties": 0 }, "archetype": { "id": "dragapult-ex", "name": "Dragapult ex" } },
+        { "player": "player-03", "country": "CA", "placing": 3, "record": { "wins": 0, "losses": 1, "ties": 1 }, "archetype": { "id": "official-gardevoir", "name": "Gardevoir ex" } },
+        { "player": "player-04", "country": "US", "placing": 4, "record": { "wins": 1, "losses": 1, "ties": 0 }, "archetype": { "id": "official-gardevoir", "name": "Gardevoir ex" } },
+        { "player": "player-05", "country": "MX", "placing": 5, "record": { "wins": 0, "losses": 2, "ties": 0 }, "archetype": { "name": "Fictional Pile" } },
+        { "player": "player-06", "placing": 6, "record": { "wins": 0, "losses": 1, "ties": 1 }, "archetype": null },
+        { "player": "player-07", "country": "US", "placing": 7, "record": { "wins": 1, "losses": 1, "ties": 0 }, "archetype": { "name": "Charizard ex", "icons": ["charizard", "pidgeot"] } },
+        { "player": "player-08", "country": "US", "placing": null, "record": { "wins": 0, "losses": 1, "ties": 0 }, "dropRound": 1, "archetype": { "name": "Fictional Pile" } }
+      ],
+      "pairings": [
+        { "round": 1, "phase": 1, "table": 1, "player1": "player-01", "player2": "player-08", "winner": "player-01" },
+        { "round": 1, "phase": 1, "table": 2, "player1": "player-02", "player2": "player-07", "winner": "player-02" },
+        { "round": 1, "phase": 1, "table": 3, "player1": "player-03", "player2": "player-06", "winner": 0 },
+        { "round": 1, "phase": 1, "table": 4, "player1": "player-04", "player2": "player-05", "winner": -1 },
+        { "round": 2, "phase": 1, "table": 1, "player1": "player-01", "player2": "player-02", "winner": "player-02" },
+        { "round": 2, "phase": 1, "table": 2, "player1": "player-03", "player2": "player-04", "winner": "player-04" },
+        { "round": 2, "phase": 1, "table": 3, "player1": "player-05", "player2": "player-06" },
+        { "round": 2, "phase": 1, "player1": "player-07" },
+        { "round": 1, "phase": 2, "table": 1, "player1": "player-02", "player2": "player-01", "winner": "player-02" }
+      ],
+      "decklists": [
+        {
+          "player": "player-01",
+          "cards": [
+            { "section": "pokemon", "count": 4, "set": "TWM", "number": "128", "name": "Dreepy" },
+            { "section": "pokemon", "count": 3, "set": "TWM", "number": "130", "name": "Dragapult ex" },
+            { "section": "trainer", "count": 4, "set": "PAL", "number": "185", "name": "Iono" },
+            { "section": "energy", "count": 3, "set": "SVE", "number": "2", "name": "Basic Fire Energy" }
+          ]
+        },
+        {
+          "player": "player-02",
+          "cards": [
+            { "section": "pokemon", "count": 4, "set": "TWM", "number": "128", "name": "Dreepy" },
+            { "section": "pokemon", "count": 2, "set": "TWM", "number": "130", "name": "Dragapult ex" },
+            { "section": "trainer", "count": 4, "set": "SVI", "number": "196", "name": "Ultra Ball" }
+          ]
+        }
+      ]
+    },
+    {
+      "externalId": "sample-regional-b",
+      "name": "Sample Regional B",
+      "date": "2026-11-22",
+      "format": "STANDARD",
+      "setting": "in_person",
+      "granularity": ["tournamentMetadata", "aggregateMetagameCounts", "aggregateMatchupCounts"],
+      "players": 120,
+      "organizer": "Sample Organizer",
+      "country": "CA",
+      "city": "Other City",
+      "metagame": [
+        { "archetype": { "id": "dragapult-ex", "name": "Dragapult ex" }, "entries": 30 },
+        { "archetype": { "id": "official-gardevoir", "name": "Gardevoir ex" }, "entries": 25 },
+        { "archetype": { "name": "Fictional Pile" }, "entries": 20 },
+        { "archetype": { "name": "Raging Bolt ex" }, "entries": 15 }
+      ],
+      "matchups": [
+        { "a": { "id": "dragapult-ex", "name": "Dragapult ex" }, "b": { "id": "official-gardevoir", "name": "Gardevoir ex" }, "wins": 10, "losses": 8, "ties": 2 },
+        { "a": { "id": "official-gardevoir", "name": "Gardevoir ex" }, "b": { "name": "Fictional Pile" }, "wins": 5, "losses": 5, "ties": 0 }
+      ]
+    }
+  ]
+}

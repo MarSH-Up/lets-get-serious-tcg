@@ -123,7 +123,7 @@ export default function DeckImageView() {
 
   if (!version) {
     return (
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#F5F2EC', minHeight: isDesktop ? 0 : '100svh' }}>
+      <div className={isDesktop ? undefined : 'min-h-svh'} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#F5F2EC' }}>
         <div style={{ width: 8, height: 8, borderRadius: 4, background: '#D9B36A', animation: 'lgsPulse 1.6s ease-out infinite' }}/>
       </div>
     )

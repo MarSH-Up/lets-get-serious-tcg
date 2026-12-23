@@ -1,0 +1,26 @@
+{
+  "category": "Pokemon",
+  "id": "me03-001",
+  "illustrator": "Fixture Artist",
+  "image": "https://assets.tcgdex.net/en/me/me03/001",
+  "localId": "001",
+  "name": "Spinarak",
+  "rarity": "Common",
+  "set": { "cardCount": { "official": 88, "total": 124 }, "id": "me03", "name": "Perfect Order" },
+  "hp": 60,
+  "types": ["Grass"],
+  "stage": "Basic",
+  "attacks": [
+    {
+      "cost": ["Grass"],
+      "name": "String Shot",
+      "effect": "Flip a coin. If heads, your opponent's Active Pokémon is now Paralyzed.",
+      "damage": 10
+    }
+  ],
+  "weaknesses": [{ "type": "Fire", "value": "×2" }],
+  "retreat": 1,
+  "regulationMark": "J",
+  "legal": { "standard": true, "expanded": true },
+  "updated": "2026-03-20T10:00:00+00:00"
+}

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -10,16 +10,22 @@ import {
 } from '@/components/ui/select'
 import { useActiveSession } from '@/store/useActiveSession'
 import { useMatches } from '@/hooks/useMatches'
+import { createSeries, SeriesValidationError, type NewGame, type NewSeriesInput } from '@/db/seriesRepo'
+import { db } from '@/db/database'
+import { PlanPicker } from '@/components/testing/PlanPicker'
+import { resolvePlanChoice, type PlanChoice } from '@/components/testing/planChoice'
+import { endTakesOverride, gamesDecideMatch } from '@/utils/series'
 import { CardMultiPicker } from '@/components/CardMultiPicker'
 import { OpponentDeckField } from '@/components/OpponentDeckField'
+import { SeriesEndField, type ChosenEnd } from '@/components/SeriesEndField'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import {
   OPPONENT_CONFIDENCE, PRIMARY_CAUSES, PRIZE_IMPACTS,
   GAME_FORMATS, FAMILIARITY, PLAYAROUND_QUALITY,
 } from '@/constants/enums'
 import type {
-  MatchLog, MatchResult, SetupQuality, BrickLevel, OpponentConfidence,
-  GameFormat, Familiarity, PrizeImpact, PlayaroundQuality,
+  MatchResult, SetupQuality, BrickLevel, OpponentConfidence,
+  GameFormat, Familiarity, PrizeImpact, PlayaroundQuality, SeriesEnd,
 } from '@/types'
 
 // ── TapSelect ─────────────────────────────────────────────────────────────────
@@ -129,20 +135,42 @@ function seriesDecided(games: GameEntry[]): boolean {
   return wins >= 2 || losses >= 2
 }
 
-function seriesResult(games: GameEntry[]): MatchResult {
-  const wins = games.filter(g => g.result === 'win').length
-  const losses = games.filter(g => g.result === 'loss').length
+function resultOf(results: MatchResult[]): MatchResult {
+  const wins = results.filter(r => r === 'win').length
+  const losses = results.filter(r => r === 'loss').length
   if (wins > losses) return 'win'
   if (losses > wins) return 'loss'
   return 'tie'
+}
+
+// ── Prefill from the Testing Lab ──────────────────────────────────────────────
+
+const RESULTS: readonly MatchResult[] = ['win', 'loss', 'tie']
+
+function parseResult(value: string | null): MatchResult | null {
+  return RESULTS.find(r => r === value) ?? null
+}
+
+/** The plan's snapshot of the target name, else the archetype table's name. */
+async function archetypeName(planId: string | undefined, archetypeId: string): Promise<string | undefined> {
+  const plan = planId ? await db.testingPlans.get(planId) : undefined
+  const target = plan?.targets.find(t => t.archetypeId === archetypeId)
+  if (target) return target.archetypeName
+  return (await db.archetypes.get(archetypeId))?.name
 }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function QuickLogMatch() {
   const navigate = useNavigate()
+  // Testing Lab links: /quick-log?plan=<id>&archetype=<id>&result=<win|loss|tie>
+  const [searchParams] = useSearchParams()
+  const planParam = searchParams.get('plan') ?? undefined
+  const archetypeParam = searchParams.get('archetype') ?? undefined
+  // Opened from a plan, the form returns to that plan rather than Home.
+  const exitTo = planParam ? `/testing/${encodeURIComponent(planParam)}` : '/'
   const { activeSession, activeDeck, activeVersion } = useActiveSession()
-  const { createMatch, matches, newSeriesId } = useMatches(activeSession?.id)
+  const { matches } = useMatches(activeSession?.id)
   const isBO3 = activeSession?.bestOf === 3
   const isDesktop = useIsDesktop()
 
@@ -151,6 +179,7 @@ export default function QuickLogMatch() {
   const [opponentArchetypeId, setOpponentArchetypeId] = useState<string | undefined>(undefined)
   const [opponentConfidence, setOpponentConfidence] = useState<OpponentConfidence>('certain')
   const [roundNumber, setRoundNumber] = useState('')
+  const [planChoice, setPlanChoice] = useState<PlanChoice>(planParam)
 
   // BO3
   const [games, setGames] = useState<[GameEntry, GameEntry, GameEntry]>([emptyGame(), emptyGame(), emptyGame()])
@@ -169,8 +198,12 @@ export default function QuickLogMatch() {
   const showGame3 = game2Done && !seriesDecided([games[0], games[1]])
 
   // BO1
-  const [result, setResult] = useState<MatchResult | null>(null)
+  const [result, setResult] = useState<MatchResult | null>(() => parseResult(searchParams.get('result')))
   const [firstOrSecond, setFirstOrSecond] = useState<'first' | 'second' | null>(null)
+
+  // How the match ended, asked only when the games do not decide it
+  const [endChoice, setEndChoice] = useState<ChosenEnd | null>(null)
+  const [override, setOverride] = useState<MatchResult | null>(null)
 
   // Required global
   const [setupQuality, setSetupQuality] = useState<SetupQuality | null>(null)
@@ -202,21 +235,37 @@ export default function QuickLogMatch() {
     setOpponentArchetypeId(archetypeId)
   }
 
-  // Series state helpers
-  const playedGames = games.filter(g => g.result !== null)
-  const bo3IsDone = isBO3 && (seriesDecided(playedGames) || (showGame3 && games[2].result !== null))
-  const bo3SetResult = bo3IsDone ? seriesResult(playedGames) : null
-  const showCauseFields = isBO3
-    ? bo3SetResult === 'loss' || bo3SetResult === 'tie'
-    : result !== null && result !== 'win'
+  // A prefilled opponent goes through the same path as picking it in the field.
+  useEffect(() => {
+    if (!archetypeParam) return
+    let cancelled = false
+    void archetypeName(planParam, archetypeParam).then(name => {
+      if (cancelled || !name) return
+      setOpponentDeck(name)
+      setOpponentArchetypeId(archetypeParam)
+    })
+    return () => { cancelled = true }
+  }, [planParam, archetypeParam])
 
-  // Build the shared optional payload
-  function optionalFields(): Partial<MatchLog> {
+  // Series state helpers: only games still on screen count.
+  const bestOf: 1 | 3 = isBO3 ? 3 : 1
+  const shownGames = games.slice(0, showGame3 ? 3 : showGame2 ? 2 : 1)
+  const playedGames = isBO3 ? shownGames.filter(g => g.result !== null) : []
+  const results: MatchResult[] = isBO3 ? playedGames.map(g => g.result!) : result ? [result] : []
+  const end: SeriesEnd | null = gamesDecideMatch(bestOf, results) ? 'decided' : endChoice
+  const matchResult: MatchResult | null = end === null ? null : endTakesOverride(end) ? override : resultOf(results)
+  // The diagnosis explains a match that was played and not won.
+  const showCauseFields = matchResult !== null && matchResult !== 'win' && results.length > 0 && end !== 'intentional_draw'
+
+  function handleEndChange(next: ChosenEnd, nextOverride: MatchResult | null) {
+    setEndChoice(next)
+    setOverride(nextOverride)
+  }
+
+  // Game-level optional fields
+  function optionalFields(): Partial<NewGame> {
     return {
-      format: format || undefined,
-      secondaryCause: secondaryCause || undefined,
       pilotScore: pilotScore ?? undefined,
-      matchupFamiliarity: matchupFamiliarity || undefined,
       prizeImpactLevel: prizeImpact || undefined,
       prizeIssueType: prizeIssueType.trim() || undefined,
       prizePlayaroundQuality: prizePlayaround || undefined,
@@ -225,93 +274,73 @@ export default function QuickLogMatch() {
       keyDecision: keyDecision.trim() || undefined,
       deadCard: deadCard.trim() || undefined,
       standoutCard: standoutCard.trim() || undefined,
-      notes: notes.trim() || undefined,
     }
   }
 
   async function handleSave() {
     if (!activeSession || !activeDeck || !activeVersion) {
       toast.error('No active session')
-      navigate('/')
+      navigate(exitTo)
       return
     }
     if (!opponentDeck.trim()) { toast.error('Enter the opponent deck'); return }
-    if (!setupQuality || !brickLevel) { toast.error('Fill in setup quality and brick level'); return }
-
+    // A concession, administrative result or intentional draw can stand with no games.
+    const canSkipGames = endTakesOverride(end)
     if (isBO3) {
-      if (playedGames.length === 0) { toast.error('Log at least one game'); return }
+      if (playedGames.length === 0 && !canSkipGames) { toast.error('Log at least one game'); return }
       if (playedGames.some(g => !g.firstOrSecond)) { toast.error('Select First or Second for each game'); return }
-      const setRes = seriesResult(playedGames)
-      const isSetLoss = setRes !== 'win'
-      if (isSetLoss && (!primaryCause || avoidableLoss === null)) {
-        toast.error('Fill in primary cause and avoidable loss')
-        return
-      }
-
-      const seriesId = newSeriesId()
-      const common = {
-        seriesId,
-        sessionId: activeSession.id,
-        sessionDate: activeSession.sessionDate,
-        sessionType: activeSession.type,
-        location: activeSession.location,
-        myDeck: activeDeck.name,
-        myDeckVersion: activeVersion.versionLabel,
-        bestOf: activeSession.bestOf,
-        roundNumber: roundNumber ? parseInt(roundNumber) : undefined,
-        opponentDeck: opponentDeck.trim(),
-        opponentArchetypeId,
-        opponentDeckConfidence: opponentConfidence,
-        setupQuality,
-        brickLevel,
-        primaryCause: isSetLoss ? primaryCause : '',
-        avoidableLoss: isSetLoss ? (avoidableLoss ?? false) : undefined,
-        ...optionalFields(),
-      }
-
-      for (let i = 0; i < playedGames.length; i++) {
-        const g = playedGames[i]
-        await createMatch({
-          ...common,
-          result: g.result!,
-          firstOrSecond: g.firstOrSecond!,
-          gameNumber: i + 1,
-          notes: g.notes.trim() || notes.trim() || undefined,
-        })
-      }
-      toast.success(`${playedGames.length} game${playedGames.length > 1 ? 's' : ''} logged!`)
-
-    } else {
-      if (!result || !firstOrSecond) { toast.error('Fill in all required fields'); return }
-      const isWin = result === 'win'
-      if (!isWin && (!primaryCause || avoidableLoss === null)) {
-        toast.error('Fill in all required fields')
-        return
-      }
-      await createMatch({
-        sessionId: activeSession.id,
-        sessionDate: activeSession.sessionDate,
-        sessionType: activeSession.type,
-        location: activeSession.location,
-        myDeck: activeDeck.name,
-        myDeckVersion: activeVersion.versionLabel,
-        bestOf: activeSession.bestOf,
-        roundNumber: roundNumber ? parseInt(roundNumber) : undefined,
-        opponentDeck: opponentDeck.trim(),
-        opponentArchetypeId,
-        opponentDeckConfidence: opponentConfidence,
-        result,
-        firstOrSecond,
-        setupQuality,
-        brickLevel,
-        primaryCause: isWin ? '' : primaryCause,
-        avoidableLoss: isWin ? undefined : (avoidableLoss ?? false),
-        ...optionalFields(),
-      })
-      toast.success('Match logged!')
+    } else if ((!result && !canSkipGames) || (result && !firstOrSecond)) {
+      toast.error('Fill in all required fields'); return
+    }
+    const assessment = setupQuality && brickLevel ? { setupQuality, brickLevel } : null
+    if (results.length > 0 && !assessment) { toast.error('Fill in setup quality and brick level'); return }
+    if (!end) { toast.error('Choose how the match ended'); return }
+    if (endTakesOverride(end) && !override) { toast.error('Choose the match result'); return }
+    if (showCauseFields && (!primaryCause || avoidableLoss === null)) {
+      toast.error(isBO3 ? 'Fill in primary cause and avoidable loss' : 'Fill in all required fields')
+      return
     }
 
-    navigate('/')
+    const context: NewSeriesInput['context'] = {
+      opponentDeck: opponentDeck.trim(),
+      opponentArchetypeId,
+      opponentDeckConfidence: opponentConfidence,
+      roundNumber: roundNumber ? parseInt(roundNumber) : undefined,
+      primaryCause: showCauseFields ? primaryCause : '',
+      avoidableLoss: showCauseFields ? (avoidableLoss ?? false) : undefined,
+      format: format || undefined,
+      secondaryCause: secondaryCause || undefined,
+      matchupFamiliarity: matchupFamiliarity || undefined,
+    }
+    const played = isBO3
+      ? playedGames.map(g => ({ result: g.result!, firstOrSecond: g.firstOrSecond!, notes: g.notes.trim() || notes.trim() || undefined }))
+      : result && firstOrSecond ? [{ result, firstOrSecond, notes: notes.trim() || undefined }] : []
+    const newGames: NewGame[] = assessment
+      ? played.map(g => ({ ...context, ...assessment, ...optionalFields(), ...g }))
+      : []
+
+    try {
+      await createSeries({
+        session: activeSession,
+        deck: activeDeck,
+        version: activeVersion,
+        context,
+        bestOf,
+        end,
+        resultOverride: endTakesOverride(end) ? override ?? undefined : undefined,
+        // QuickLog asks setup and brick once for the whole BO3.
+        assessmentScope: isBO3 ? 'series' : 'game',
+        games: newGames,
+        testingPlanId: await resolvePlanChoice(planChoice, activeSession, bestOf),
+      })
+    } catch (e) {
+      if (e instanceof SeriesValidationError) { toast.error(e.message); return }
+      throw e
+    }
+    toast.success(isBO3 && newGames.length > 0
+      ? `${newGames.length} game${newGames.length > 1 ? 's' : ''} logged!`
+      : 'Match logged!')
+    navigate(exitTo)
   }
 
   const optionalFieldCount = [format, secondaryCause, pilotScore !== null, matchupFamiliarity, prizeImpact, turningPoint, keyDecision, deadCard, standoutCard, notes].filter(Boolean).length
@@ -329,6 +358,10 @@ export default function QuickLogMatch() {
 
         {/* Main card */}
         <div style={{ background: '#FFFFFF', borderRadius: 18, boxShadow: '0 1px 2px rgba(20,18,14,0.04), 0 4px 12px rgba(20,18,14,0.05), 0 0 0 1px rgba(20,18,14,0.04)', padding: 28, display: 'flex', flexDirection: 'column', gap: 24 }}>
+
+          {activeSession && (
+            <PlanPicker session={activeSession} bestOf={bestOf} value={planChoice} onChange={setPlanChoice} />
+          )}
 
           {/* Result section */}
           {!isBO3 && (
@@ -373,6 +406,8 @@ export default function QuickLogMatch() {
               </div>
             </div>
           )}
+
+          <SeriesEndField bestOf={bestOf} games={results} value={endChoice} override={override} onChange={handleEndChange} />
 
           <div style={{ height: 1, background: 'rgba(20,18,14,0.05)' }} />
 
@@ -706,6 +741,10 @@ export default function QuickLogMatch() {
 
       <main className="flex-1 overflow-auto px-4 py-4 flex flex-col gap-5">
 
+        {activeSession && (
+          <PlanPicker session={activeSession} bestOf={bestOf} value={planChoice} onChange={setPlanChoice} />
+        )}
+
         {/* Opponent */}
         <div className="flex flex-col gap-1.5">
           <Label>Opponent deck <span className="text-destructive">*</span></Label>
@@ -813,6 +852,8 @@ export default function QuickLogMatch() {
             </div>
           </>
         )}
+
+        <SeriesEndField bestOf={bestOf} games={results} value={endChoice} override={override} onChange={handleEndChange} />
 
         <Separator />
 
@@ -1065,7 +1106,7 @@ export default function QuickLogMatch() {
         <button
           type="button"
           className="flex-1 border border-border bg-card text-foreground/70 rounded-xl py-[15px] text-sm font-medium cursor-pointer hover:bg-muted/50 transition-colors"
-          onClick={() => navigate('/')}
+          onClick={() => navigate(exitTo)}
         >
           Cancel
         </button>

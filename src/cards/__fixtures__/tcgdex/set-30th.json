@@ -1,0 +1,13 @@
+{
+  "id": "30th",
+  "name": "30th Celebration",
+  "abbreviation": { "official": "30C" },
+  "cardCount": { "total": 60, "official": 60 },
+  "releaseDate": "2026-09-16",
+  "serie": { "id": "me", "name": "Mega Evolution" },
+  "cards": [
+    { "id": "30th-001", "localId": "001", "name": "Fixture Alpha" },
+    { "id": "30th-002", "localId": "002", "name": "Fixture Beta" },
+    { "id": "30th-003", "localId": "003", "name": "Fixture Gamma" }
+  ]
+}

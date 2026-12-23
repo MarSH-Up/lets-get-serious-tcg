@@ -5,9 +5,12 @@ import { useArchetypes } from '@/hooks/useArchetypes'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { opponentGroupKey, resolveOpponentGroup } from '@/utils/opponentMerge'
 import { groupIntoSeries } from '@/utils/series'
+import { BentoGrid, BentoTile, StatTile } from '@/components/bento'
+import { matchRecord, matchWinRate, needsAttentionText, selfAssessments } from '@/stats/matchStats'
+import { useSeriesRows } from '@/hooks/useSeriesRows'
 import { winRate } from '@/utils/wilson'
 import { PRIMARY_CAUSES } from '@/constants/enums'
-import type { MatchLog, MatchResult } from '@/types'
+import type { MatchResult } from '@/types'
 
 // ── Design tokens (mirrors Home.tsx) ──────────────────────────────────────────
 const T = {
@@ -42,6 +45,14 @@ function wrColor(n: number, total: number) {
   return { color: T.loss, bg: T.lossSoft }
 }
 
+/** The same thresholds as wrColor, as a text class that also reads in dark mode. */
+function wrTextClass(n: number, total: number): string {
+  const { color } = wrColor(n, total)
+  if (color === T.win) return 'text-lgs-win'
+  if (color === T.loss) return 'text-lgs-loss'
+  return total === 0 ? 'text-muted-foreground' : 'text-foreground'
+}
+
 function resultStats(results: MatchResult[]) {
   const w = results.filter(r => r === 'win').length
   const l = results.filter(r => r === 'loss').length
@@ -50,7 +61,7 @@ function resultStats(results: MatchResult[]) {
   return { w, l, t, total, pct: pct(w, total), ci: winRate(w, total) }
 }
 
-function wrStats(ms: MatchLog[]) {
+function wrStats(ms: { result: MatchResult }[]) {
   const w = ms.filter(m => m.result === 'win').length
   const l = ms.filter(m => m.result === 'loss').length
   const t = ms.filter(m => m.result === 'tie').length
@@ -72,7 +83,9 @@ function Interval({ ci }: { ci: { low: number; high: number; total: number; smal
 
 // ── Card wrapper ───────────────────────────────────────────────────────────────
 
-function Card({ title, children }: { title: string; children: React.ReactNode }) {
+/** On a phone (`bento`) the same section renders as a wide bento tile. */
+function Card({ title, children, bento = false }: { title: string; children: React.ReactNode; bento?: boolean }) {
+  if (bento) return <BentoTile size="2x1" title={title}>{children}</BentoTile>
   return (
     <div style={{ background: T.surface, borderRadius: 16, boxShadow: T.shadow1, padding: 20 }}>
       <div style={{ fontSize: 14, fontWeight: 600, color: T.ink, marginBottom: 14 }}>{title}</div>
@@ -89,18 +102,34 @@ export default function Stats() {
   const { matches } = useMatches()
   const { archetypes } = useArchetypes()
 
-  // Per-game metrics (setup, brick, first/second, causes) stay per game;
-  // matchup results are counted per match, so a BO3 is one win, not two.
-  const allSeries = groupIntoSeries(matches)
-  const total = matches.length
-  const seriesTotal = allSeries.length
-  const losses = matches.filter(m => m.result === 'loss')
+  // Per-game metrics (first/second, causes) stay per game; setup and brick are
+  // self-assessments, counted once per answer; results by matchup and session
+  // type are counted per match, so a BO3 is one win, not two. Matches that were
+  // abandoned are left out of everything and disclosed.
+  const seriesRows = useSeriesRows()
+  const allSeries = groupIntoSeries(matches, seriesRows ?? [])
+  const finalSeries = allSeries.filter(s => s.finalized)
+  const record = matchRecord(allSeries)
+  const games = finalSeries.flatMap(s => s.games)
+  const total = games.length
+  const seriesTotal = record.n
+  const losses = games.filter(m => m.result === 'loss')
+  const notFinishedNote = record.notFinalized > 0
+    ? `${record.notFinalized} match${record.notFinalized !== 1 ? 'es' : ''} not finished, excluded`
+    : ''
+  const attentionNote = needsAttentionText(record)
+  const overall = matchWinRate(record)
 
-  if (total === 0) {
+  // Without the rows a verified or abandoned series would briefly count as legacy.
+  if (seriesRows === undefined) return null
+
+  if (seriesTotal === 0) {
     return (
       <div style={{ padding: '40px 24px', textAlign: 'center', color: T.ink3 }}>
         <p style={{ fontSize: 15, fontWeight: 500, color: T.ink2, marginBottom: 6 }}>No matches logged yet</p>
         <p style={{ fontSize: 13 }}>Stats appear once you start logging games.</p>
+        {notFinishedNote && <p style={{ fontSize: 12, marginTop: 8 }}>{notFinishedNote}</p>}
+        {attentionNote && <p style={{ fontSize: 12, marginTop: 4, color: T.loss }}>{attentionNote}</p>}
         <button
           type="button"
           onClick={() => navigate('/')}
@@ -115,18 +144,22 @@ export default function Stats() {
   // ── Computed data ────────────────────────────────────────────────────────────
 
   // First / Second
-  const firstMs = matches.filter(m => m.firstOrSecond === 'first')
-  const secondMs = matches.filter(m => m.firstOrSecond === 'second')
+  const firstMs = games.filter(m => m.firstOrSecond === 'first')
+  const secondMs = games.filter(m => m.firstOrSecond === 'second')
 
   // Setup quality win rates
+  const assessments = selfAssessments(allSeries)
+  const assessmentUnit = assessments.every(a => a.unit === 'series')
+    ? 'series'
+    : assessments.every(a => a.unit === 'game') ? 'games' : 'games and series'
   const setupStats = ([1, 2, 3, 4, 5] as const).map(q => {
-    const qs = matches.filter(m => m.setupQuality === q)
+    const qs = assessments.filter(a => a.setupQuality === q)
     return { q, ...wrStats(qs) }
   })
 
   // Brick level win rates
   const brickStats = (['none', 'mild', 'moderate', 'heavy'] as const).map(b => {
-    const bs = matches.filter(m => m.brickLevel === b)
+    const bs = assessments.filter(a => a.brickLevel === b)
     return { level: b, label: b.charAt(0).toUpperCase() + b.slice(1), ...wrStats(bs) }
   }).filter(b => b.total > 0)
 
@@ -141,15 +174,15 @@ export default function Stats() {
   const avoidable = losses.filter(m => m.avoidableLoss === true).length
 
   // Prize impact
-  const prizeMs = matches.filter(m => m.prizeImpactLevel && m.prizeImpactLevel !== 'none')
-  const decisiveMs = matches.filter(m => m.prizeImpactLevel === 'decisive')
+  const prizeMs = games.filter(m => m.prizeImpactLevel && m.prizeImpactLevel !== 'none')
+  const decisiveMs = games.filter(m => m.prizeImpactLevel === 'decisive')
   const decisiveLoss = losses.filter(m => m.prizeImpactLevel === 'decisive').length
-  const wellPlayedMs = matches.filter(m => m.prizePlayaroundQuality === 'well_played')
+  const wellPlayedMs = games.filter(m => m.prizePlayaroundQuality === 'well_played')
 
   // Matchups (min 2 games, top 10 by volume) — grouped by archetype when linked
   const matchupMap = new Map<string, MatchResult[]>()
-  allSeries.forEach(s => {
-    const k = opponentGroupKey(s.lead)
+  finalSeries.forEach(s => {
+    const k = opponentGroupKey(s.context)
     if (!k) return
     const arr = matchupMap.get(k) ?? []
     arr.push(s.result)
@@ -161,19 +194,23 @@ export default function Stats() {
     .sort((a, b) => b.total - a.total)
     .slice(0, 12)
 
-  // Session type performance
-  const sessionTypeMap = new Map<string, MatchLog[]>()
-  matches.forEach(m => {
-    const arr = sessionTypeMap.get(m.sessionType) ?? []
-    arr.push(m)
-    sessionTypeMap.set(m.sessionType, arr)
+  // Session type performance, per match
+  const sessionTypeMap = new Map<string, MatchResult[]>()
+  finalSeries.forEach(s => {
+    const arr = sessionTypeMap.get(s.context.sessionType) ?? []
+    arr.push(s.result)
+    sessionTypeMap.set(s.context.sessionType, arr)
   })
   const sessionStats = Array.from(sessionTypeMap.entries())
-    .map(([type, ms]) => ({ type: type.replace(/_/g, ' '), ...wrStats(ms) }))
+    .map(([type, results]) => ({ type: type.replace(/_/g, ' '), ...resultStats(results) }))
     .filter(s => s.total >= 2)
     .sort((a, b) => b.total - a.total)
 
   // ── Shared sections ──────────────────────────────────────────────────────────
+
+  const unitCaption = assessmentUnit === 'games and series'
+    ? 'Counts are games, except answers logged once per best-of-three, which count as one series.'
+    : `Counts are ${assessmentUnit}.`
 
   const FirstSecond = () => (
     <Card title="Going first vs second">
@@ -195,7 +232,7 @@ export default function Stats() {
   )
 
   const SetupQuality = () => (
-    <Card title="Win rate by setup quality">
+    <Card title="Win rate by setup quality" bento={!isDesktop}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
         {setupStats.map((s, i) => {
           const { color } = wrColor(s.w, s.total)
@@ -212,11 +249,12 @@ export default function Stats() {
           )
         })}
       </div>
+      <p style={{ fontSize: 11, color: T.ink3, marginTop: 8 }}>{unitCaption}</p>
     </Card>
   )
 
   const BrickLevel = () => brickStats.length > 0 ? (
-    <Card title="Win rate by brick level">
+    <Card title="Win rate by brick level" bento={!isDesktop}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
         {brickStats.map((b, i) => {
           const { color } = wrColor(b.w, b.total)
@@ -233,11 +271,12 @@ export default function Stats() {
           )
         })}
       </div>
+      <p style={{ fontSize: 11, color: T.ink3, marginTop: 8 }}>{unitCaption}</p>
     </Card>
   ) : null
 
   const LossAttribution = () => losses.length > 0 ? (
-    <Card title={`Loss attribution (${losses.length} losses)`}>
+    <Card title={`Loss attribution (${losses.length} losses)`} bento={!isDesktop}>
       {causeStats.length === 0
         ? <p style={{ fontSize: 13, color: T.ink3 }}>No cause data yet</p>
         : (
@@ -268,7 +307,7 @@ export default function Stats() {
   ) : null
 
   const PrizeImpact = () => prizeMs.length > 0 ? (
-    <Card title="Prize impact">
+    <Card title="Prize impact" bento={!isDesktop}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{ fontSize: 13, color: T.ink2 }}>Games with prize impact</span>
@@ -297,7 +336,7 @@ export default function Stats() {
   ) : null
 
   const Matchups = () => matchups.length > 0 ? (
-    <Card title="Matchup breakdown">
+    <Card title="Matchup breakdown" bento={!isDesktop}>
       <div style={{ display: 'flex', flexDirection: 'column' }}>
         {matchups.map((m, i) => {
           const { color, bg } = wrColor(m.w, m.total)
@@ -320,7 +359,7 @@ export default function Stats() {
   ) : null
 
   const SessionTypes = () => sessionStats.length > 1 ? (
-    <Card title="Performance by session type">
+    <Card title="Performance by session type" bento={!isDesktop}>
       <div style={{ display: 'flex', flexDirection: 'column' }}>
         {sessionStats.map((s, i) => {
           const { color, bg } = wrColor(s.w, s.total)
@@ -363,26 +402,61 @@ export default function Stats() {
             <Matchups />
           </div>
         </div>
+        {notFinishedNote && <p style={{ fontSize: 12, color: T.ink3, marginTop: 12 }}>{notFinishedNote}</p>}
+        {attentionNote && <p style={{ fontSize: 12, color: T.loss, marginTop: 4 }}>{attentionNote}</p>}
       </div>
     )
   }
 
-  // ── Mobile layout ────────────────────────────────────────────────────────────
+  // ── Mobile layout (bento) ────────────────────────────────────────────────────
 
   return (
     <div style={{ padding: '20px 16px 80px', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-        <button type="button" onClick={() => navigate(-1)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px 0', color: T.ink3, fontSize: 13, fontFamily: 'inherit' }}>← Back</button>
+        <button type="button" onClick={() => navigate(-1)} className="min-h-10" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px 0', color: T.ink3, fontSize: 13, fontFamily: 'inherit' }}>← Back</button>
         <h1 style={{ fontSize: 20, fontWeight: 600, letterSpacing: '-0.02em', margin: 0, color: T.ink, flex: 1 }}>Stats</h1>
-        <span style={{ fontSize: 12, color: T.ink3, fontFamily: T.mono }}>{total} games</span>
+        <span style={{ fontSize: 12, color: T.ink3, fontFamily: T.mono }}>{seriesTotal} matches · {total} games</span>
       </div>
-      <FirstSecond />
-      <SetupQuality />
-      <BrickLevel />
-      <LossAttribution />
-      <PrizeImpact />
-      <Matchups />
-      <SessionTypes />
+      <BentoGrid>
+        <StatTile
+          size="2x2"
+          label="Win rate"
+          value={overall ? `${Math.round(overall.rate * 100)}%` : '—'}
+          sub={(
+            <span className="flex flex-wrap items-baseline gap-x-2">
+              <span>{record.wins}–{record.losses}–{record.ties} · {seriesTotal} match{seriesTotal !== 1 ? 'es' : ''}</span>
+              {overall && <Interval ci={overall} />}
+            </span>
+          )}
+          // Coloured by value like the other rates; "—" falls to the muted colour.
+          valueClassName={wrTextClass(record.wins, record.n)}
+        />
+        {[{ label: 'Going first', ms: firstMs }, { label: 'Going second', ms: secondMs }].map(({ label, ms }) => {
+          const s = wrStats(ms)
+          return (
+            <StatTile
+              key={label}
+              label={label}
+              value={s.pct}
+              valueClassName={wrTextClass(s.w, s.total)}
+              sub={(
+                <>
+                  <span className="block font-mono">{s.w}–{s.l}{s.t > 0 ? `–${s.t}` : ''} · {s.total} games</span>
+                  <span className="block mt-0.5"><Interval ci={s.ci} /></span>
+                </>
+              )}
+            />
+          )
+        })}
+        <SetupQuality />
+        <BrickLevel />
+        <LossAttribution />
+        <PrizeImpact />
+        <Matchups />
+        <SessionTypes />
+      </BentoGrid>
+      {notFinishedNote && <p style={{ fontSize: 12, color: T.ink3 }}>{notFinishedNote}</p>}
+      {attentionNote && <p style={{ fontSize: 12, color: T.loss }}>{attentionNote}</p>}
     </div>
   )
 }

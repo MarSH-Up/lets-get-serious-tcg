@@ -1,0 +1,47 @@
+[
+  {
+    "game": "PTCG",
+    "name": "Saturday's Random Tourney (Open)",
+    "date": "2026-11-28T14:00:00.000Z",
+    "format": "STANDARD",
+    "id": "6b09cc81ada8eea1c94d4083",
+    "players": 52,
+    "organizerId": 1216
+  },
+  {
+    "game": "PTCG",
+    "name": "SEASAC League Challenge #43 (SEASON 6) [50 CODES]",
+    "date": "2026-11-28T11:30:00.000Z",
+    "format": "STANDARD",
+    "id": "6b0969e1e0b5cca158bbe832",
+    "players": 73,
+    "organizerId": 2623
+  },
+  {
+    "game": "PTCG",
+    "name": "Московская лига Pokémon TCG | X сезон #13",
+    "date": "2026-11-28T10:00:00.000Z",
+    "format": "STANDARD",
+    "id": "6b035934e0b5cca158bbb5d2",
+    "players": 23,
+    "organizerId": 362
+  },
+  {
+    "game": "PTCG",
+    "name": "🇧🇷 Hit Battle • Corujão #18 | TCG Live",
+    "date": "2026-11-28T04:00:00.000Z",
+    "format": "STANDARD",
+    "id": "6b0a457de0b5cca158bbf33b",
+    "players": 20,
+    "organizerId": 2612
+  },
+  {
+    "game": "PTCG",
+    "name": "TOURNAMENT OF DOOM! Uhm.... yep.",
+    "date": "2026-11-28T03:35:00.000Z",
+    "format": "STANDARD",
+    "id": "6ae97a9ae94eae0f94746409",
+    "players": 445,
+    "organizerId": 349
+  }
+]

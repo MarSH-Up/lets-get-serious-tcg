@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -14,14 +15,20 @@ import { useDecks } from '@/hooks/useDecks'
 import { useActiveSession } from '@/store/useActiveSession'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useMatches } from '@/hooks/useMatches'
+import { useSeriesRows } from '@/hooks/useSeriesRows'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
+import { DeckArchetypeField } from '@/components/meta/DeckArchetypeField'
 import { PokemonIconsInput } from '@/components/PokemonIconsInput'
-import { HypothesisVerdict } from '@/components/HypothesisVerdict'
+import { HypothesisVerdict, VerdictLabel } from '@/components/HypothesisVerdict'
+import { useTestingPlans } from '@/hooks/useTestingPlans'
 import { resolveDeckListLocal } from '@/services/localResolver'
 import { parseDeckList } from '@/utils/parseDeckList'
 import { computeDeckAnalysis } from '@/utils/deckStats'
+import { groupIntoSeries } from '@/utils/series'
+import type { MatchSeries } from '@/utils/series'
+import { matchRecord, matchWinRate, needsAttentionText, selfAssessments, tieRate } from '@/stats/matchStats'
 import { CARD_ROLES } from '@/constants/enums'
-import type { CardRole, Deck, DeckCard, DeckVersion, MatchLog, HypothesisVerdict as HypothesisVerdictValue } from '@/types'
+import type { CardRole, Deck, DeckCard, DeckVersion, HypothesisVerdict as HypothesisVerdictValue, PlanStatus, TestingPlan } from '@/types'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -54,50 +61,77 @@ function fragColor(idx: number): string {
   return '#C2553B'
 }
 
-function DeckVersionStats({ deckCards, matchLogs }: { deckCards: DeckCard[]; matchLogs: MatchLog[] }) {
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+function DeckVersionStats({ deckCards, series }: { deckCards: DeckCard[]; series: MatchSeries[] }) {
   const a = computeDeckAnalysis(deckCards)
 
-  if (!a.hasRoles && matchLogs.length === 0) return null
+  if (!a.hasRoles && series.length === 0) return null
 
-  const wins = matchLogs.filter(m => m.result === 'win').length
-  const losses = matchLogs.filter(m => m.result === 'loss').length
-  const bricks = matchLogs.filter(m => m.brickLevel === 'heavy' || m.brickLevel === 'moderate').length
-  const avgSetup = matchLogs.length > 0
-    ? matchLogs.reduce((s, m) => s + (m.setupQuality ?? 0), 0) / matchLogs.length
+  // Win rate counts matches; setup and brick are self-assessments, each answer counted once.
+  const record = matchRecord(series)
+  const estimate = matchWinRate(record)
+  const ties = tieRate(record)
+  const assessments = selfAssessments(series)
+  const bricks = assessments.filter(m => m.brickLevel === 'heavy' || m.brickLevel === 'moderate').length
+  const avgSetup = assessments.length > 0
+    ? assessments.reduce((s, m) => s + (m.setupQuality ?? 0), 0) / assessments.length
     : null
+  const assessmentUnit = assessments.every(m => m.unit === 'series')
+    ? 'series'
+    : assessments.every(m => m.unit === 'game') ? 'games' : 'answers'
+  const notFinished = record.notFinalized > 0
+    ? `${plural(record.notFinalized, 'match', 'matches')} not finished, excluded`
+    : ''
+  const attention = needsAttentionText(record)
 
   return (
     <details style={{ marginTop: 8 }}>
       <summary style={{ fontSize: 12, color: '#5A554C', cursor: 'pointer', userSelect: 'none' }}>
-        Deck stats {matchLogs.length > 0 ? `· ${matchLogs.length} games` : ''}
+        Deck stats {record.n > 0 ? `· ${plural(record.n, 'match', 'matches')}` : ''}
       </summary>
       <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 10 }}>
 
         {/* Phase 4: Observed performance */}
-        {matchLogs.length > 0 && (
-          <div style={{ background: '#FAF8F3', borderRadius: 8, padding: '10px 12px', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            <div>
-              <div style={{ fontSize: 10, color: '#8C857A', marginBottom: 2 }}>Win rate</div>
-              <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: wins / matchLogs.length >= 0.5 ? '#2F7D5C' : '#C2553B' }}>
-                {matchLogs.length === 0 ? '—' : `${Math.round((wins / matchLogs.length) * 100)}%`}
-              </div>
-              <div style={{ fontSize: 10, color: '#8C857A', fontFamily: "'JetBrains Mono',monospace" }}>{wins}–{losses}</div>
-            </div>
-            {avgSetup !== null && (
-              <div>
-                <div style={{ fontSize: 10, color: '#8C857A', marginBottom: 2 }}>Avg setup</div>
-                <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: '#1A1814' }}>{avgSetup.toFixed(1)} / 5</div>
-              </div>
-            )}
-            {bricks > 0 && (
-              <div>
-                <div style={{ fontSize: 10, color: '#8C857A', marginBottom: 2 }}>Brick rate</div>
-                <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: '#C2553B' }}>{Math.round((bricks / matchLogs.length) * 100)}%</div>
-                <div style={{ fontSize: 10, color: '#8C857A' }}>{bricks} games</div>
-              </div>
+        <div style={{ background: '#FAF8F3', borderRadius: 8, padding: '10px 12px', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+          <div>
+            <div style={{ fontSize: 12, color: '#8C857A', marginBottom: 2 }}>Win rate</div>
+            {estimate === null ? (
+              <div style={{ fontSize: 12, color: '#8C857A' }}>No data</div>
+            ) : (
+              <>
+                <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: estimate.rate >= 0.5 ? '#2F7D5C' : '#C2553B' }}>
+                  {`${Math.round(estimate.rate * 100)}%`}
+                </div>
+                <div style={{ fontSize: 12, color: '#8C857A', fontFamily: "'JetBrains Mono',monospace" }}>
+                  {record.wins}–{record.losses}{record.ties > 0 ? `–${record.ties}` : ''}
+                </div>
+                <div style={{ fontSize: 12, color: '#8C857A' }}>{plural(record.n, 'match', 'matches')}</div>
+                {ties !== null && record.ties > 0 && (
+                  <div style={{ fontSize: 12, color: '#8C857A' }}>{`${Math.round(ties * 100)}% ties`}</div>
+                )}
+              </>
             )}
           </div>
-        )}
+          {avgSetup !== null && (
+            <div>
+              <div style={{ fontSize: 12, color: '#8C857A', marginBottom: 2 }}>Avg setup</div>
+              <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: '#1A1814' }}>{avgSetup.toFixed(1)} / 5</div>
+              <div style={{ fontSize: 12, color: '#8C857A' }}>over {assessments.length} {assessmentUnit}</div>
+            </div>
+          )}
+          {bricks > 0 && (
+            <div>
+              <div style={{ fontSize: 12, color: '#8C857A', marginBottom: 2 }}>Brick rate</div>
+              <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 14, fontWeight: 700, color: '#C2553B' }}>{Math.round((bricks / assessments.length) * 100)}%</div>
+              <div style={{ fontSize: 12, color: '#8C857A' }}>{bricks} {assessmentUnit}</div>
+            </div>
+          )}
+        </div>
+        {notFinished && <div style={{ fontSize: 12, color: '#8C857A' }}>{notFinished}</div>}
+        {attention && <div style={{ fontSize: 12, color: '#C2553B' }}>{attention}</div>}
 
         {/* Phase 3: Theoretical stats */}
         {a.hasRoles && (
@@ -164,6 +198,87 @@ function DeckVersionStats({ deckCards, matchLogs }: { deckCards: DeckCard[]; mat
   )
 }
 
+// ─── Touch targets (mobile) ───────────────────────────────────────────────────
+
+const TOUCH_LINK: CSSProperties = { minHeight: 40, padding: '0 8px', display: 'inline-flex', alignItems: 'center', fontSize: 13, color: '#5A554C', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, fontFamily: 'inherit' }
+const TOUCH_CONFIRM: CSSProperties = { minHeight: 40, padding: '0 14px', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }
+
+const PLAN_STATUS: Record<PlanStatus, string> = { active: 'Active', completed: 'Completed', archived: 'Archived' }
+
+/**
+ * A version's testing plans with their own verdicts, under the version verdict.
+ * The two verdicts are independent (spec 13.2): this list only reads them.
+ */
+function VersionPlans({ version, plans }: { version: DeckVersion; plans: TestingPlan[] }) {
+  if (plans.length === 0) return null
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div style={{ fontSize: 11, color: '#8C857A' }}>Testing plans</div>
+      <ul aria-label={`Testing plans for ${version.versionLabel}`} style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+        {plans.map(p => (
+          <li key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
+            <Link
+              to={`/testing/${p.id}`}
+              style={{ minHeight: 40, display: 'inline-flex', alignItems: 'center', flex: '1 1 auto', minWidth: 0, fontSize: 13, fontWeight: 500, color: '#1A1814', textDecoration: 'none', overflowWrap: 'anywhere' }}
+            >
+              {p.name}
+            </Link>
+            <span style={{ fontSize: 11, color: '#8C857A' }}>{PLAN_STATUS[p.status]}</span>
+            <VerdictLabel verdict={p.verdict} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function CardRoleRow({
+  card,
+  meta,
+  onRole,
+  onToggleCritical,
+}: {
+  card: { quantity: number; name: string }
+  meta: { role?: CardRole; isCritical?: boolean }
+  onRole: (role: CardRole | undefined) => void
+  onToggleCritical: () => void
+}) {
+  return (
+    <div role="group" aria-label={card.name} className="flex flex-col gap-2 px-3 py-2">
+      <div className="flex items-center gap-2">
+        <span className="font-mono text-xs text-muted-foreground w-5 shrink-0">{card.quantity}×</span>
+        <span className="flex-1 text-xs font-medium truncate">{card.name}</span>
+      </div>
+      <div className="flex items-center gap-2">
+        <select
+          aria-label={`Role for ${card.name}`}
+          value={meta.role ?? ''}
+          onChange={(e) => onRole(e.target.value ? (e.target.value as CardRole) : undefined)}
+          className="flex-1 min-w-0 text-sm rounded border border-border bg-background px-2"
+          style={{ minHeight: 40 }}
+        >
+          <option value="">No role</option>
+          {CARD_ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+        </select>
+        <button
+          type="button"
+          aria-pressed={!!meta.isCritical}
+          onClick={onToggleCritical}
+          style={{
+            minHeight: 40, padding: '0 12px', display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0,
+            fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', borderRadius: 8,
+            color: meta.isCritical ? '#8A6420' : '#5A554C',
+            background: meta.isCritical ? '#F4ECDB' : 'transparent',
+            border: meta.isCritical ? '1px solid #C99A4A' : '1px solid rgba(20,18,14,0.12)',
+          }}
+        >
+          <span aria-hidden style={{ color: '#C99A4A' }}>{meta.isCritical ? '★' : '☆'}</span>Critical
+        </button>
+      </div>
+    </div>
+  )
+}
+
 // ─── Deck row ─────────────────────────────────────────────────────────────────
 
 function DeckRow({
@@ -174,7 +289,8 @@ function DeckRow({
   onViewImages: _onViewImages,
   onDeleteDeck,
   onSetVerdict,
-  versionMatchMap,
+  versionSeriesMap,
+  versionPlans,
 }: {
   deck: Deck
   versions: ReturnType<typeof useDecks>['versions']
@@ -183,7 +299,8 @@ function DeckRow({
   onViewImages: (versionId: string) => void
   onDeleteDeck: (deckId: string) => void
   onSetVerdict: (versionId: string, verdict: HypothesisVerdictValue | undefined) => void
-  versionMatchMap: Record<string, MatchLog[]>
+  versionSeriesMap: Record<string, MatchSeries[]>
+  versionPlans: Record<string, TestingPlan[]>
 }) {
   const [open, setOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -209,6 +326,7 @@ function DeckRow({
 
       {open && (
         <div style={{ padding: '0 12px 12px' }}>
+          <DeckArchetypeField kind="deck" deck={deck} />
           {deckVersions.map((v) => {
             const cardCount = v.deckCards?.reduce((s, c) => s + c.quantity, 0) ?? 0
             return (
@@ -220,17 +338,20 @@ function DeckRow({
                   )}
                   <div style={{ flex: 1 }}/>
                   {(v.deckCards?.length ?? 0) > 0 && (
-                    <button type="button" onClick={() => navigate(`/deck-view/${v.id}`)} style={{ fontSize: 12, color: '#5A554C', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, padding: 0 }}>Images →</button>
+                    <button type="button" onClick={() => navigate(`/deck-view/${v.id}`)} style={TOUCH_LINK}>Images →</button>
                   )}
-                  <button type="button" onClick={() => onEditVersion(deck.id, v)} style={{ fontSize: 12, color: '#5A554C', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, padding: 0 }}>Edit →</button>
+                  <button type="button" onClick={() => onEditVersion(deck.id, v)} style={TOUCH_LINK}>Edit →</button>
                 </div>
+                <DeckArchetypeField kind="version" version={v} deck={deck} />
                 {v.hypothesis && (
                   <HypothesisVerdict
                     hypothesis={v.hypothesis}
                     verdict={v.hypothesisVerdict}
                     onChange={(verdict) => onSetVerdict(v.id, verdict)}
+                    size="touch"
                   />
                 )}
+                <VersionPlans version={v} plans={versionPlans[v.id] ?? []} />
                 {v.intendedMeta && <div style={{ fontSize: 11, color: '#8C857A', marginTop: 4 }}>Meta: {v.intendedMeta}</div>}
                 {v.deckCards && v.deckCards.length > 0 && (
                   <details style={{ marginTop: 6 }}>
@@ -249,24 +370,26 @@ function DeckRow({
                 {v.deckCards && v.deckCards.length > 0 && (
                   <DeckVersionStats
                     deckCards={v.deckCards}
-                    matchLogs={versionMatchMap[`${deck.name}::${v.versionLabel}`] ?? []}
+                    series={versionSeriesMap[v.id] ?? []}
                   />
                 )}
               </div>
             )
           })}
           {deckVersions.length === 0 && <p style={{ fontSize: 12, color: '#8C857A', padding: '8px 0' }}>No versions yet</p>}
-          <button type="button" onClick={() => onNewVersion(deck.id)} style={{ width: '100%', marginTop: 10, padding: '9px 12px', background: 'transparent', border: '1px dashed rgba(20,18,14,0.08)', borderRadius: 10, color: '#5A554C', fontFamily: 'inherit', fontSize: 12, fontWeight: 500, cursor: 'pointer' }}>
+          <button type="button" onClick={() => onNewVersion(deck.id)} style={{ width: '100%', minHeight: 40, marginTop: 10, padding: '9px 12px', background: 'transparent', border: '1px dashed rgba(20,18,14,0.08)', borderRadius: 10, color: '#5A554C', fontFamily: 'inherit', fontSize: 12, fontWeight: 500, cursor: 'pointer' }}>
             + New version
           </button>
           {confirmDelete ? (
-            <div style={{ marginTop: 10, padding: '10px 12px', background: '#FFF5F3', border: '1px solid rgba(194,85,59,0.18)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ flex: 1, fontSize: 12, color: '#C2553B' }}>Delete "{deck.name}" and its versions? Logged matches are kept.</span>
-              <button type="button" onClick={() => setConfirmDelete(false)} style={{ fontSize: 12, color: '#8C857A', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, padding: 0 }}>Cancel</button>
-              <button type="button" onClick={() => onDeleteDeck(deck.id)} style={{ fontSize: 12, color: '#C2553B', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600, padding: 0 }}>Delete</button>
+            <div style={{ marginTop: 10, padding: '10px 12px', background: '#FFF5F3', border: '1px solid rgba(194,85,59,0.18)', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <span style={{ fontSize: 12, color: '#C2553B' }}>Delete "{deck.name}" and its versions? Logged matches are kept.</span>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button type="button" onClick={() => setConfirmDelete(false)} style={{ ...TOUCH_CONFIRM, flex: 1, color: '#5A554C', background: '#FFFFFF', border: '1px solid rgba(20,18,14,0.12)' }}>Cancel</button>
+                <button type="button" onClick={() => onDeleteDeck(deck.id)} style={{ ...TOUCH_CONFIRM, flex: 1, color: '#FFFFFF', background: '#C2553B', border: '1px solid #C2553B' }}>Delete</button>
+              </div>
             </div>
           ) : (
-            <button type="button" onClick={() => setConfirmDelete(true)} style={{ marginTop: 8, fontSize: 12, color: '#C2553B', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, padding: 0, opacity: 0.75 }}>
+            <button type="button" onClick={() => setConfirmDelete(true)} style={{ ...TOUCH_LINK, marginTop: 8, color: '#C2553B', opacity: 0.75 }}>
               Delete deck
             </button>
           )}
@@ -287,7 +410,8 @@ function DesktopDeckRow({
   currentVersionLabel,
   onDeleteDeck,
   onSetVerdict,
-  versionMatchMap,
+  versionSeriesMap,
+  versionPlans,
 }: {
   deck: Deck
   versions: ReturnType<typeof useDecks>['versions']
@@ -297,7 +421,8 @@ function DesktopDeckRow({
   currentVersionLabel: string | undefined
   onDeleteDeck: (deckId: string) => void
   onSetVerdict: (versionId: string, verdict: HypothesisVerdictValue | undefined) => void
-  versionMatchMap: Record<string, MatchLog[]>
+  versionSeriesMap: Record<string, MatchSeries[]>
+  versionPlans: Record<string, TestingPlan[]>
 }) {
   const [open, setOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -328,6 +453,7 @@ function DesktopDeckRow({
 
       {open && (
         <div style={{ padding: '0 20px 16px' }}>
+          <DeckArchetypeField kind="deck" deck={deck} />
           {deckVersions.map((v) => {
             const cardCount = v.deckCards?.reduce((s, c) => s + c.quantity, 0) ?? 0
             const isCurrent = v.versionLabel === currentVersionLabel
@@ -352,6 +478,7 @@ function DesktopDeckRow({
                   )}
                   <button type="button" onClick={() => onEditVersion(deck.id, v)} style={{ fontSize: 13, color: '#5A554C', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, padding: 0 }}>Edit →</button>
                 </div>
+                <DeckArchetypeField kind="version" version={v} deck={deck} />
                 {v.hypothesis && (
                   <HypothesisVerdict
                     hypothesis={v.hypothesis}
@@ -359,6 +486,7 @@ function DesktopDeckRow({
                     onChange={(verdict) => onSetVerdict(v.id, verdict)}
                   />
                 )}
+                <VersionPlans version={v} plans={versionPlans[v.id] ?? []} />
                 {v.intendedMeta && <div style={{ fontSize: 12, color: '#8C857A', marginTop: 4 }}>Meta: {v.intendedMeta}</div>}
                 {v.deckCards && v.deckCards.length > 0 && (
                   <details style={{ marginTop: 8 }}>
@@ -377,7 +505,7 @@ function DesktopDeckRow({
                 {v.deckCards && v.deckCards.length > 0 && (
                   <DeckVersionStats
                     deckCards={v.deckCards}
-                    matchLogs={versionMatchMap[`${deck.name}::${v.versionLabel}`] ?? []}
+                    series={versionSeriesMap[v.id] ?? []}
                   />
                 )}
               </div>
@@ -408,7 +536,7 @@ function DesktopDeckRow({
 
 export default function DeckVersions() {
   const navigate = useNavigate()
-  const { decks, versions, loading, createDeck, createVersion, updateVersion, deleteDeck } = useDecks()
+  const { decks, versions, loading: decksLoading, createDeck, createVersion, updateVersion, deleteDeck } = useDecks()
   const { matches: allMatches } = useMatches()
   const { activeSession } = useActiveSession()
 
@@ -426,11 +554,19 @@ export default function DeckVersions() {
     toast.success('Deck deleted. Your logged matches were kept.')
   }
 
-  const versionMatchMap: Record<string, MatchLog[]> = {}
-  for (const m of allMatches) {
-    const key = `${m.myDeck}::${m.myDeckVersion}`
-    ;(versionMatchMap[key] ??= []).push(m)
+  // A version is identified by its id: two decks can both have a "v1.0.0".
+  const seriesRows = useSeriesRows()
+  // Without the rows a verified or abandoned series would briefly count as legacy.
+  const loading = decksLoading || seriesRows === undefined
+  const versionSeriesMap: Record<string, MatchSeries[]> = {}
+  for (const s of groupIntoSeries(allMatches, seriesRows ?? [])) {
+    const versionId = s.row?.myDeckVersionId ?? s.lead?.myDeckVersionId
+    if (versionId) (versionSeriesMap[versionId] ??= []).push(s)
   }
+
+  const { plans } = useTestingPlans()
+  const versionPlans: Record<string, TestingPlan[]> = {}
+  for (const p of plans) (versionPlans[p.deckVersionId] ??= []).push(p)
 
   const [showDeckDialog, setShowDeckDialog] = useState(false)
   const [showVersionDialog, setShowVersionDialog] = useState(false)
@@ -447,6 +583,10 @@ export default function DeckVersions() {
   const [versionNotes, setVersionNotes] = useState('')
   const [importRaw, setImportRaw] = useState('')
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null)
+  // The ref blocks a second tap in the same render; the state drives the disabled button.
+  const savingRef = useRef(false)
+  const [saving, setSaving] = useState(false)
+  const busy = !!importProgress || saving
   const [roleMap, setRoleMap] = useState<Record<string, { role?: CardRole; isCritical?: boolean }>>({})
 
   function openNewDeck() {
@@ -536,40 +676,56 @@ export default function DeckVersions() {
     }
   }
 
-  async function handleSaveDeck() {
-    if (!deckName.trim()) { toast.error('Deck name required'); return }
-    const resolvedCards = importRaw.trim() ? await resolveImport() : []
-    const deck = await createDeck({
-      name: deckName.trim(),
-      archetype: deckArchetype.trim(),
-      pokemon: deckPokemon.length > 0 ? deckPokemon : undefined,
-    })
-    await createVersion({
-      deckId: deck.id,
-      versionLabel: versionLabel.trim() || 'v1.0.0',
-      deckCards: resolvedCards.length > 0 ? resolvedCards : undefined,
-      cardList: importRaw.trim() || undefined,
-      hypothesis: versionHypothesis.trim() || undefined,
-      intendedMeta: versionMeta.trim() || undefined,
-      notes: versionNotes.trim() || undefined,
-    })
-    setShowDeckDialog(false)
-    toast.success('Deck created')
+  async function runSave(save: () => Promise<void>) {
+    if (savingRef.current) return
+    savingRef.current = true
+    setSaving(true)
+    try {
+      await save()
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
   }
 
-  async function handleSaveVersion() {
-    const resolvedCards = importRaw.trim() ? await resolveImport() : []
-    await createVersion({
-      deckId: targetDeckId,
-      versionLabel: versionLabel.trim() || 'v1.0.0',
-      deckCards: resolvedCards.length > 0 ? resolvedCards : undefined,
-      cardList: importRaw.trim() || undefined,
-      hypothesis: versionHypothesis.trim() || undefined,
-      intendedMeta: versionMeta.trim() || undefined,
-      notes: versionNotes.trim() || undefined,
+  function handleSaveDeck() {
+    return runSave(async () => {
+      if (!deckName.trim()) { toast.error('Deck name required'); return }
+      const resolvedCards = importRaw.trim() ? await resolveImport() : []
+      const deck = await createDeck({
+        name: deckName.trim(),
+        archetype: deckArchetype.trim(),
+        pokemon: deckPokemon.length > 0 ? deckPokemon : undefined,
+      })
+      await createVersion({
+        deckId: deck.id,
+        versionLabel: versionLabel.trim() || 'v1.0.0',
+        deckCards: resolvedCards.length > 0 ? resolvedCards : undefined,
+        cardList: importRaw.trim() || undefined,
+        hypothesis: versionHypothesis.trim() || undefined,
+        intendedMeta: versionMeta.trim() || undefined,
+        notes: versionNotes.trim() || undefined,
+      })
+      setShowDeckDialog(false)
+      toast.success('Deck created')
     })
-    setShowVersionDialog(false)
-    toast.success(editFromLabel ? 'Saved as new version' : 'Version saved')
+  }
+
+  function handleSaveVersion() {
+    return runSave(async () => {
+      const resolvedCards = importRaw.trim() ? await resolveImport() : []
+      await createVersion({
+        deckId: targetDeckId,
+        versionLabel: versionLabel.trim() || 'v1.0.0',
+        deckCards: resolvedCards.length > 0 ? resolvedCards : undefined,
+        cardList: importRaw.trim() || undefined,
+        hypothesis: versionHypothesis.trim() || undefined,
+        intendedMeta: versionMeta.trim() || undefined,
+        notes: versionNotes.trim() || undefined,
+      })
+      setShowVersionDialog(false)
+      toast.success(editFromLabel ? 'Saved as new version' : 'Version saved')
+    })
   }
 
   const parsedCards = importRaw.trim() ? parseDeckList(importRaw) : []
@@ -612,7 +768,7 @@ export default function DeckVersions() {
             </div>
           )}
 
-          {decks.map((deck) => {
+          {!loading && decks.map((deck) => {
             const deckVersions = versions.filter((v) => v.deckId === deck.id)
             const currentVersion = deckVersions[deckVersions.length - 1]
             return (
@@ -626,7 +782,8 @@ export default function DeckVersions() {
                 currentVersionLabel={currentVersion?.versionLabel}
                 onDeleteDeck={handleDeleteDeck}
                 onSetVerdict={handleSetVerdict}
-                versionMatchMap={versionMatchMap}
+                versionSeriesMap={versionSeriesMap}
+                versionPlans={versionPlans}
               />
             )
           })}
@@ -734,10 +891,10 @@ export default function DeckVersions() {
               <button
                 type="button"
                 onClick={handleSaveDeck}
-                disabled={!!importProgress}
-                style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: importProgress ? 'not-allowed' : 'pointer', opacity: importProgress ? 0.6 : 1 }}
+                disabled={busy}
+                style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1 }}
               >
-                {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : 'Save Deck'}
+                {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : saving ? 'Saving…' : 'Save Deck'}
               </button>
             </div>
           </DialogContent>
@@ -833,10 +990,10 @@ export default function DeckVersions() {
               <button
                 type="button"
                 onClick={handleSaveVersion}
-                disabled={!!importProgress}
-                style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: importProgress ? 'not-allowed' : 'pointer', opacity: importProgress ? 0.6 : 1 }}
+                disabled={busy}
+                style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1 }}
               >
-                {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : editFromLabel ? 'Save as New Version' : 'Save Version'}
+                {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : saving ? 'Saving…' : editFromLabel ? 'Save as New Version' : 'Save Version'}
               </button>
             </div>
           </DialogContent>
@@ -877,7 +1034,7 @@ export default function DeckVersions() {
           </div>
         )}
 
-        {decks.map((deck) => (
+        {!loading && decks.map((deck) => (
           <DeckRow
             key={deck.id}
             deck={deck}
@@ -887,7 +1044,8 @@ export default function DeckVersions() {
             onViewImages={(versionId) => navigate(`/deck-view/${versionId}`)}
             onDeleteDeck={handleDeleteDeck}
                 onSetVerdict={handleSetVerdict}
-            versionMatchMap={versionMatchMap}
+            versionSeriesMap={versionSeriesMap}
+            versionPlans={versionPlans}
           />
         ))}
       </div>
@@ -964,30 +1122,13 @@ export default function DeckVersions() {
                       const key = `${c.setCode.toUpperCase()}|${c.cardNumber}`
                       const meta = roleMap[key] ?? {}
                       return (
-                        <div key={key} className="flex items-center gap-2 px-3 py-2">
-                          <span className="font-mono text-xs text-muted-foreground w-5 shrink-0">{c.quantity}×</span>
-                          <span className="flex-1 text-xs font-medium truncate">{c.name}</span>
-                          <select
-                            value={meta.role ?? ''}
-                            onChange={(e) => setRoleMap(prev => ({
-                              ...prev,
-                              [key]: { ...prev[key], role: e.target.value ? (e.target.value as CardRole) : undefined }
-                            }))}
-                            className="text-xs rounded border border-border bg-background px-1 py-0.5"
-                          >
-                            <option value="">—</option>
-                            {CARD_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => setRoleMap(prev => ({
-                              ...prev,
-                              [key]: { ...prev[key], isCritical: !prev[key]?.isCritical }
-                            }))}
-                            title={meta.isCritical ? 'Critical' : 'Mark critical'}
-                            style={{ fontSize: 15, opacity: meta.isCritical ? 1 : 0.25, background: 'none', border: 'none', cursor: 'pointer', padding: '0 2px', color: '#C99A4A' }}
-                          >★</button>
-                        </div>
+                        <CardRoleRow
+                          key={key}
+                          card={c}
+                          meta={meta}
+                          onRole={(role) => setRoleMap(prev => ({ ...prev, [key]: { ...prev[key], role } }))}
+                          onToggleCritical={() => setRoleMap(prev => ({ ...prev, [key]: { ...prev[key], isCritical: !prev[key]?.isCritical } }))}
+                        />
                       )
                     })}
                   </div>
@@ -1004,9 +1145,10 @@ export default function DeckVersions() {
             <button
               type="button"
               onClick={handleSaveDeck}
-              style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+              disabled={busy}
+              style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1 }}
             >
-              Save Deck
+              {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : saving ? 'Saving…' : 'Save Deck'}
             </button>
           </div>
         </DialogContent>
@@ -1063,30 +1205,13 @@ export default function DeckVersions() {
                       const key = `${c.setCode.toUpperCase()}|${c.cardNumber}`
                       const meta = roleMap[key] ?? {}
                       return (
-                        <div key={key} className="flex items-center gap-2 px-3 py-2">
-                          <span className="font-mono text-xs text-muted-foreground w-5 shrink-0">{c.quantity}×</span>
-                          <span className="flex-1 text-xs font-medium truncate">{c.name}</span>
-                          <select
-                            value={meta.role ?? ''}
-                            onChange={(e) => setRoleMap(prev => ({
-                              ...prev,
-                              [key]: { ...prev[key], role: e.target.value ? (e.target.value as CardRole) : undefined }
-                            }))}
-                            className="text-xs rounded border border-border bg-background px-1 py-0.5"
-                          >
-                            <option value="">—</option>
-                            {CARD_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => setRoleMap(prev => ({
-                              ...prev,
-                              [key]: { ...prev[key], isCritical: !prev[key]?.isCritical }
-                            }))}
-                            title={meta.isCritical ? 'Critical' : 'Mark critical'}
-                            style={{ fontSize: 15, opacity: meta.isCritical ? 1 : 0.25, background: 'none', border: 'none', cursor: 'pointer', padding: '0 2px', color: '#C99A4A' }}
-                          >★</button>
-                        </div>
+                        <CardRoleRow
+                          key={key}
+                          card={c}
+                          meta={meta}
+                          onRole={(role) => setRoleMap(prev => ({ ...prev, [key]: { ...prev[key], role } }))}
+                          onToggleCritical={() => setRoleMap(prev => ({ ...prev, [key]: { ...prev[key], isCritical: !prev[key]?.isCritical } }))}
+                        />
                       )
                     })}
                   </div>
@@ -1103,9 +1228,10 @@ export default function DeckVersions() {
             <button
               type="button"
               onClick={handleSaveVersion}
-              style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+              disabled={busy}
+              style={{ width: '100%', padding: '14px', background: '#1A1814', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontSize: 14, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1 }}
             >
-              {editFromLabel ? 'Save as New Version' : 'Save Version'}
+              {importProgress ? `Resolving ${importProgress.done} / ${importProgress.total}…` : saving ? 'Saving…' : editFromLabel ? 'Save as New Version' : 'Save Version'}
             </button>
           </div>
         </DialogContent>

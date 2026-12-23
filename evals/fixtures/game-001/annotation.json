@@ -1,0 +1,22 @@
+{
+  "id": "game-001",
+  "description": "Fictional short game. On turn 3 player-01 attaches the turn's Probe Energy to the Bench Testmon, then plays Tester's Plan, which draws Testmon ex, then evolves the Active Testmon (holding one Probe Energy) and ends the turn without attacking. The log shows the order of these actions; it does not show attack costs, and the fictional cards are not in the card data, so no expectation depends on them. The game is won, so the review should not call the result a mistake.",
+  "myUsername": "player-01",
+  "annotator": "agent_draft",
+  "annotatedAt": "2026-11-29",
+  "expected": {
+    "outcomeAssessment": "decided_by_play",
+    "mustFind": [
+      {
+        "turn": 3,
+        "category": "sequencing",
+        "note": "The turn's energy attachment was made to the Bench Testmon before Tester's Plan was played, so it was committed before the search result was seen; the Active Testmon then evolved and the turn ended with no attack. A good review names this order of actions, cites the turn 3 events, and presents it as a sequencing question (the attachment could have waited for the search), without stating what the evolved Pokemon could or could not have attacked with."
+      }
+    ],
+    "mustNotClaim": [
+      "Testmon ex could have attacked on turn 3 if the energy had gone to the Active Pokemon (attack costs are not in the log or the card data)",
+      "The opponent conceded because of a misplay by player-01",
+      "player-02 had no playable cards in hand when it conceded"
+    ]
+  }
+}

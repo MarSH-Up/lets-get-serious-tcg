@@ -18,6 +18,8 @@ import {
 import { useLang } from '@/hooks/useLang'
 import { getPtcgLiveUsername, setPtcgLiveUsername } from '@/services/ptcgLive'
 import { APP_VERSION } from '@/constants/version'
+import { CardDataSection } from '@/components/cards/CardDataSection'
+import { AiSettingsSection } from '@/components/ai/AiSettingsSection'
 import { useCloudSync, signIn, signOut, syncNow } from '@/hooks/useCloudSync'
 import { loadSampleData, removeSampleData } from '@/utils/sampleData'
 
@@ -39,11 +41,14 @@ export default function Settings() {
   async function handleClearAll() {
     setClearing(true)
     try {
-      await db.transaction('rw', db.sessions, db.decks, db.deckVersions, db.matchLogs, async () => {
+      await db.transaction('rw', [db.sessions, db.decks, db.deckVersions, db.matchLogs, db.series, db.metaSnapshots, db.aiReviews], async () => {
         await db.matchLogs.clear()
+        await db.series.clear()
         await db.sessions.clear()
         await db.deckVersions.clear()
         await db.decks.clear()
+        await db.metaSnapshots.clear()
+        await db.aiReviews.clear()
       })
       clearSession()
       clearApiKey()
@@ -393,6 +398,10 @@ export default function Settings() {
           </div>
         </section>
 
+        <CardDataSection />
+
+        <AiSettingsSection />
+
         {/* Sample data — for trying sync and stats without waiting for real games */}
         <section className="flex flex-col gap-2">
           <p className="text-xs font-medium uppercase tracking-widest text-muted-foreground px-0 pt-0 pb-1">
@@ -444,8 +453,8 @@ export default function Settings() {
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {t(
-                    'Permanently deletes all sessions, matches, decks, and versions stored in this browser.',
-                    'Elimina permanentemente todas las sesiones, partidas, mazos y versiones guardadas en este navegador.',
+                    'Permanently deletes all sessions, matches, decks, versions, saved meta snapshots and AI reviews stored in this browser.',
+                    'Elimina permanentemente todas las sesiones, partidas, mazos, versiones, snapshots del meta guardados y revisiones con IA de este navegador.',
                   )}
                 </p>
               </div>
@@ -482,6 +491,8 @@ export default function Settings() {
                 <li>{t('All sessions', 'Todas las sesiones')}</li>
                 <li>{t('All logged matches', 'Todas las partidas registradas')}</li>
                 <li>{t('All decks and versions', 'Todos los mazos y versiones')}</li>
+                <li>{t('All saved meta snapshots', 'Todos los snapshots del meta guardados')}</li>
+                <li>{t('All AI reviews and their feedback', 'Todas las revisiones con IA y tus respuestas')}</li>
                 <li>{t('Your PokeWallet API key', 'Tu clave de API de PokeWallet')}</li>
               </ul>
               <Separator />
@@ -491,7 +502,7 @@ export default function Settings() {
                   'No hay forma de deshacer esta acción.',
                 )}{' '}
                 <span className="font-semibold text-destructive">
-                  {t('Export your CSV before continuing.', 'Exporta tu CSV antes de continuar.')}
+                  {t('Download the full export (JSON) before continuing.', 'Descarga la exportación completa (JSON) antes de continuar.')}
                 </span>
               </p>
             </div>

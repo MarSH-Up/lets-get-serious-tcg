@@ -1,0 +1,52 @@
+Log 1  Setup
+player-01 chose heads for the opening coin flip.
+player-01 won the coin toss.
+player-01 decided to go first.
+player-01 drew 7 cards for the opening hand.
+- 7 drawn cards.
+   • Testmon, Testmon, Probe Energy, Probe Energy, Tester's Plan, Tester's Plan, Probe Energy
+player-02 drew 7 cards for the opening hand.
+- 7 drawn cards.
+player-01 played Testmon to the Active Spot.
+player-01 played Testmon to the Bench.
+player-02 played Testmon to the Active Spot.
+
+player-01's Turn
+player-01 drew a card.
+player-01 attached Probe Energy to Testmon in the Active Spot.
+player-01 ended their turn.
+
+player-02's Turn
+player-02 drew a card.
+player-02 attached Probe Energy to Testmon in the Active Spot.
+player-02 played Testmon to the Bench.
+player-02's Testmon used Probe Jab on player-01's Testmon for 10 damage.
+
+player-01's Turn
+player-01 drew Probe Energy.
+player-01 attached Probe Energy to Testmon on the Bench.
+player-01 played Tester's Plan.
+- player-01 shuffled their deck.
+- player-01 drew 3 cards.
+   • Testmon ex, Probe Energy, Testmon
+player-01 evolved Testmon to Testmon ex in the Active Spot.
+player-01 ended their turn.
+
+player-02's Turn
+player-02 drew a card.
+player-02 attached Probe Energy to Testmon in the Active Spot.
+player-02's Testmon used Probe Jab on player-01's Testmon ex for 30 damage.
+
+player-01's Turn
+player-01 drew Tester's Plan.
+player-01 attached Probe Energy to Testmon ex in the Active Spot.
+player-01's Testmon ex used Probe Blast on player-02's Testmon for 90 damage.
+player-02's Testmon was Knocked Out!
+player-01 took a Prize card.
+Testmon was added to player-01's hand.
+player-02's Testmon is now in the Active Spot.
+
+player-02's Turn
+player-02 drew a card.
+player-02 conceded.
+player-01 wins.

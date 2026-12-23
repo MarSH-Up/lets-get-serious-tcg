@@ -1,14 +1,16 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { db } from '../db/database'
 import { loadSampleData, removeSampleData, isSampleId } from './sampleData'
 import { groupIntoSeries } from './series'
-import type { MatchLog } from '../types'
+import { planProgress } from '../stats/planStats'
+import { sampleReview } from '../ai/reviews/__fixtures__/review'
+import type { MatchLog, TestingPlan } from '../types'
 
 const NOW = new Date('2026-08-24T12:00:00.000Z')
 
 async function clearAll() {
-  await Promise.all([db.matchLogs.clear(), db.sessions.clear(), db.decks.clear(), db.deckVersions.clear()])
+  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear(), db.decks.clear(), db.deckVersions.clear(), db.testingPlans.clear(), db.aiReviews.clear()])
 }
 
 describe('loadSampleData', () => {
@@ -82,8 +84,51 @@ describe('loadSampleData', () => {
   })
 })
 
+describe('sample series rows', () => {
+  beforeEach(clearAll)
+
+  it('loads series rows including a timed-out match', async () => {
+    await loadSampleData(NOW)
+    const rows = await db.series.toArray()
+    expect(rows).toHaveLength(12)
+    expect(rows.every(r => isSampleId(r.id) && r.verification === 'verified' && r.end !== undefined)).toBe(true)
+    const timed = rows.filter(r => r.end === 'time')
+    expect(timed).toHaveLength(1)
+
+    const games = await db.matchLogs.toArray()
+    expect(games.every(game => rows.some(r => r.id === game.seriesId))).toBe(true)
+    const series = groupIntoSeries(games, rows)
+    expect(series.every(s => s.status === 'verified' && s.suspicious.length === 0)).toBe(true)
+    expect(series.find(s => s.seriesId === timed[0].id)?.end).toBe('time')
+  })
+
+  it('links each series row to its session and deck version', async () => {
+    await loadSampleData(NOW)
+    const sessionIds = new Set((await db.sessions.toArray()).map(s => s.id))
+    const versionIds = new Set((await db.deckVersions.toArray()).map(v => v.id))
+    for (const row of await db.series.toArray()) {
+      expect(sessionIds.has(row.sessionId)).toBe(true)
+      expect(versionIds.has(row.myDeckVersionId ?? '')).toBe(true)
+    }
+  })
+})
+
 describe('removeSampleData', () => {
   beforeEach(clearAll)
+
+  it('removes sample series rows only', async () => {
+    await db.series.put({
+      id: 'my-real-series', sessionId: 's', verification: 'legacy_assumed', createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+      context: {
+        sessionId: 's', sessionDate: '2026-08-24', sessionType: 'league', location: '', myDeck: 'My deck',
+        myDeckVersion: 'v1', opponentDeck: 'Charizard ex', opponentDeckConfidence: 'certain', primaryCause: '',
+      },
+    })
+    await loadSampleData(NOW)
+    await removeSampleData()
+    expect((await db.series.toArray()).map(r => r.id)).toEqual(['my-real-series'])
+  })
 
   it('removes everything it created', async () => {
     await loadSampleData(NOW)
@@ -110,5 +155,134 @@ describe('removeSampleData', () => {
 
     expect((await db.decks.toArray()).map(d => d.id)).toEqual(['my-real-deck'])
     expect((await db.matchLogs.toArray()).map(m => m.id)).toEqual(['my-real-game'])
+  })
+})
+
+describe('removeSampleData and AI reviews', () => {
+  beforeEach(clearAll)
+
+  it('removes the reviews of the removed sample games and series, and keeps the others', async () => {
+    await loadSampleData(NOW)
+    const [sampleGame] = await db.matchLogs.toArray()
+    await db.aiReviews.bulkPut([
+      sampleReview({ id: 'of-sample-game', gameId: sampleGame.id, seriesId: sampleGame.seriesId as string, inputHash: 'a' }),
+      sampleReview({ id: 'of-sample-series', kind: 'series', gameId: undefined, seriesId: sampleGame.seriesId as string, inputHash: 'b' }),
+      sampleReview({ id: 'of-real-game', gameId: 'my-real-game', seriesId: 'real', inputHash: 'c' }),
+    ])
+
+    await removeSampleData()
+
+    expect((await db.aiReviews.toArray()).map(r => r.id)).toEqual(['of-real-game'])
+  })
+
+  it('also removes sample reviews whose game or series is already gone', async () => {
+    await db.aiReviews.bulkPut([
+      sampleReview({ id: 'orphan-game', gameId: 'sample-game-gone', seriesId: 'real-series', inputHash: 'a' }),
+      sampleReview({ id: 'orphan-series', kind: 'series', gameId: undefined, seriesId: 'sample-series-gone', inputHash: 'b' }),
+      sampleReview({ id: 'of-real-game', gameId: 'my-real-game', seriesId: 'real', inputHash: 'c' }),
+    ])
+
+    await removeSampleData()
+
+    expect((await db.aiReviews.toArray()).map(r => r.id)).toEqual(['of-real-game'])
+  })
+
+  it('is one transaction: a failure part way removes nothing', async () => {
+    await loadSampleData(NOW)
+    const [sampleGame] = await db.matchLogs.toArray()
+    await db.aiReviews.put(sampleReview({ id: 'of-sample-game', gameId: sampleGame.id, seriesId: sampleGame.seriesId as string }))
+    const before = { games: await db.matchLogs.count(), reviews: await db.aiReviews.count(), plans: await db.testingPlans.count() }
+    const failing = vi.spyOn(db.decks, 'bulkDelete').mockRejectedValueOnce(new Error('disk full'))
+
+    await expect(removeSampleData()).rejects.toThrow('disk full')
+    failing.mockRestore()
+
+    expect({ games: await db.matchLogs.count(), reviews: await db.aiReviews.count(), plans: await db.testingPlans.count() }).toEqual(before)
+  })
+})
+
+describe('sample testing plan', () => {
+  beforeEach(clearAll)
+
+  const REAL_PLAN: TestingPlan = {
+    id: 'my-real-plan', name: 'Real plan', deckId: 'my-real-deck', deckVersionId: 'my-real-version',
+    deckName: 'My deck', versionLabel: 'v1', hypothesis: 'Mine', format: 'mixed',
+    targets: [{ archetypeId: 'charizard-ex', archetypeName: 'Charizard ex', targetMatches: 3 }],
+    skillObjectives: [], origin: { kind: 'manual' }, revisions: [], status: 'active',
+    createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+  }
+
+  it('loads one plan with two targets for the sample version', async () => {
+    const counts = await loadSampleData(NOW)
+    const plans = await db.testingPlans.toArray()
+
+    expect(counts.plans).toBe(1)
+    expect(plans).toHaveLength(1)
+    const [plan] = plans
+    expect(isSampleId(plan.id)).toBe(true)
+    expect(plan.targets).toHaveLength(2)
+    expect(plan.status).toBe('active')
+    const version = await db.deckVersions.get(plan.deckVersionId)
+    expect(version?.versionLabel).toBe(plan.versionLabel)
+    expect((await db.decks.get(plan.deckId))?.name).toBe(plan.deckName)
+  })
+
+  it('puts some sample series in the plan, one of them off-plan, and leaves the rest out', async () => {
+    await loadSampleData(NOW)
+    const [plan] = await db.testingPlans.toArray()
+    const rows = await db.series.toArray()
+    const members = rows.filter(r => r.testingPlanId === plan.id)
+
+    expect(members.length).toBeGreaterThan(0)
+    expect(members.length).toBeLessThan(rows.length)
+    expect(members.every(r => r.myDeckVersionId === plan.deckVersionId)).toBe(true)
+
+    const targetIds = new Set(plan.targets.map(t => t.archetypeId))
+    const offPlan = members.filter(r => !targetIds.has(r.context.opponentArchetypeId ?? ''))
+    expect(offPlan).toHaveLength(1)
+
+    const series = groupIntoSeries(await db.matchLogs.toArray(), rows).filter(s => s.row?.testingPlanId === plan.id)
+    const progress = planProgress(plan, series)
+    expect(progress.countedTotal).toBeGreaterThan(0)
+    expect(progress.targets.every(t => t.completed > 0)).toBe(true)
+    expect(progress.offPlan.n).toBe(1)
+  })
+
+  it('sample plan loads and removes without touching real plans', async () => {
+    await db.testingPlans.put(REAL_PLAN)
+    await db.series.put({
+      id: 'my-real-series', sessionId: 's', verification: 'legacy_assumed', testingPlanId: 'my-real-plan',
+      createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+      context: {
+        sessionId: 's', sessionDate: '2026-08-24', sessionType: 'league', location: '', myDeck: 'My deck',
+        myDeckVersion: 'v1', opponentDeck: 'Charizard ex', opponentDeckConfidence: 'certain', primaryCause: '',
+      },
+    })
+    await loadSampleData(NOW)
+    const removed = await removeSampleData()
+
+    expect(removed.plans).toBe(1)
+    expect((await db.testingPlans.toArray()).map(p => p.id)).toEqual(['my-real-plan'])
+    expect(await db.testingPlans.get('my-real-plan')).toEqual(REAL_PLAN)
+    expect((await db.series.get('my-real-series'))?.testingPlanId).toBe('my-real-plan')
+  })
+
+  it('removing the sample plan clears it from a real series that joined it', async () => {
+    await loadSampleData(NOW)
+    const [plan] = await db.testingPlans.toArray()
+    await db.series.put({
+      id: 'my-real-series', sessionId: 's', verification: 'legacy_assumed', testingPlanId: plan.id,
+      createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+      context: {
+        sessionId: 's', sessionDate: '2026-08-24', sessionType: 'league', location: '', myDeck: 'My deck',
+        myDeckVersion: 'v1', opponentDeck: 'Charizard ex', opponentDeckConfidence: 'certain', primaryCause: '',
+      },
+    })
+    await removeSampleData()
+
+    const kept = await db.series.get('my-real-series')
+    expect(kept).toBeDefined()
+    expect(kept?.testingPlanId).toBeUndefined()
+    expect(await db.testingPlans.count()).toBe(0)
   })
 })

@@ -65,10 +65,10 @@ Expected: `/Users/mariodelossantos` (the home repo).
 
 - [ ] **Step 3: `.env.example`** replaced by the template from spec 6.14 / Mario's 9.4 (public `VITE_DEXIE_CLOUD_URL=`, then server-side and AI limits marked "reserved for M6, optional", `AI_REVIEW_ENABLED=false`). The stale `VITE_POKEWALLET_API_KEY` line is removed (the PokeWallet key lives in Settings/localStorage, and `VITE_` must never carry credentials).
 
-- [ ] **Step 4: Anonymize the real PTCG Live log fixture.** Replace the two real usernames with `PlayerOne` (me) and `PlayerTwo` (opponent) everywhere, including the copy-paste fragments of each name (e.g. the truncated turn header and the merged `...<redacted>'s` line), preserving the mangling shape so the parser still meets imperfect input. Update `ptcgLiveLog.test.ts` (`ME`, expected names) and the Settings placeholder (`Your PTCG Live name`).
+- [ ] **Step 4: Anonymize the real PTCG Live log fixture.** Replace the two real usernames with `PlayerOne` (me) and `PlayerTwo` (opponent) everywhere, including the copy-paste fragments of each name (the truncated turn header and the line where a name is merged into the preceding word), preserving the mangling shape so the parser still meets imperfect input. Update `ptcgLiveLog.test.ts` (`ME`, expected names) and the Settings placeholder (`Your PTCG Live name`).
 
 Run: `yarn test`
-Expected: PASS with the same assertions apart from the names. Then `grep -rn "<redacted>\|<redacted>\|<redacted>\|<redacted>" src` returns nothing.
+Expected: PASS with the same assertions apart from the names. Then `grep -rn "<real names>" src`, run with the two real usernames and their copy-paste fragments, returns nothing.
 
 - [ ] **Step 5: Init and inspect what would be committed**
 
