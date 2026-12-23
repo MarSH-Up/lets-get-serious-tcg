@@ -110,7 +110,7 @@ Each later stage gets its own detailed plan under `docs/superpowers/plans/` when
   expect(ANNEX_A.trimEnd().split('\n')).toHaveLength(422)
   expect(ANNEX_B.trimEnd().split('\n')).toHaveLength(350)
   expect(ANNEX_A.startsWith('**Log 1&#x20;**\\')).toBe(true)
-  expect(ANNEX_A).toContain('&#xA0;  • Black Belt')
+  expect(ANNEX_A).toContain('&#xA0;\u00A0 • Black Belt')   // the entity is followed by a literal no-break space, then a space
   expect(ANNEX_A.trimEnd().endsWith('**Opponent conceded. PlayerAlpha wins.**')).toBe(true)
   expect(ANNEX_B).toContain('\u2060')
   expect(ANNEX_B.trimEnd().endsWith('Opponent conceded. PlayerBeta wins')).toBe(true)
