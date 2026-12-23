@@ -3,8 +3,9 @@ import { toast } from 'sonner'
 import { getConsent, giveConsent, hasCurrentConsent, withdrawConsent } from '@/ai/client/consent'
 import { useAiStatus } from '@/ai/client/useAiStatus'
 import { Button } from '@/components/ui/button'
+import { AI_REVIEW_PAUSED } from '@/constants/features'
 import { cn } from '@/lib/utils'
-import { AVAILABILITY_HELP, AVAILABILITY_TEXT } from './copy'
+import { AVAILABILITY_HELP, AVAILABILITY_TEXT, PAUSED_TEXT } from './copy'
 import { ConsentSheet } from './ConsentSheet'
 
 const CARD_SHADOW = { boxShadow: '0 1px 2px rgba(20,18,14,0.04), 0 0 0 1px rgba(20,18,14,0.04)' }
@@ -13,11 +14,21 @@ function dayText(iso: string): string {
   return /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : iso
 }
 
+interface AiSettingsSectionProps {
+  statusDeps?: { fetch?: typeof fetch }
+}
+
+/** While AI review is paused the section is one line and nothing is asked of the server. */
+export function AiSettingsSection(props: AiSettingsSectionProps): JSX.Element {
+  if (AI_REVIEW_PAUSED) return <p className="text-sm text-muted-foreground">{PAUSED_TEXT}</p>
+  return <AiReviewSettings {...props} />
+}
+
 /**
  * Read-only "AI review" section of Settings: whether the server offers it, which models it uses, and this
  * device's consent. There is no input for a key, a model or a limit: those live on the server.
  */
-export function AiSettingsSection({ statusDeps }: { statusDeps?: { fetch?: typeof fetch } }): JSX.Element {
+function AiReviewSettings({ statusDeps }: AiSettingsSectionProps): JSX.Element {
   const [refreshKey, setRefreshKey] = useState(0)
   const onCheckAgain = (): void => setRefreshKey(key => key + 1)
   const availability = useAiStatus({ fetch: statusDeps?.fetch, refreshKey })

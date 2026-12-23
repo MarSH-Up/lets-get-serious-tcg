@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { AI_REVIEW_PAUSED } from '@/constants/features'
 import { suspicionReasons, type MatchSeries } from '@/utils/series'
 import type { MatchLog, MatchResult, SeriesEnd } from '@/types'
 
@@ -59,6 +60,11 @@ function hasGameLog(game: MatchLog): boolean {
   return typeof game.gameLog === 'string' && game.gameLog.trim() !== ''
 }
 
+/** While AI review is paused only a stored review can be opened; otherwise any imported log can be reviewed. */
+function canOpenReview(game: MatchLog, reviewedGameIds: ReadonlySet<string> | undefined): boolean {
+  return AI_REVIEW_PAUSED ? (reviewedGameIds?.has(game.id) ?? false) : hasGameLog(game)
+}
+
 function ReviewButton({ onClick }: { onClick: () => void }) {
   return (
     <button
@@ -66,7 +72,7 @@ function ReviewButton({ onClick }: { onClick: () => void }) {
       onClick={e => { e.stopPropagation(); onClick() }}
       style={{ ...ACTION_BUTTON, color: T.ink2, border: `1px solid ${T.ink4}` }}
     >
-      Review with AI
+      {AI_REVIEW_PAUSED ? 'View review' : 'Review with AI'}
     </button>
   )
 }
@@ -76,7 +82,7 @@ function GameLine({ game, index, compact, onEdit, onReview }: {
   index: number
   compact: boolean
   onEdit: () => void
-  /** Offered only for a game with an imported log. */
+  /** Offered only for a game whose review can be opened. */
   onReview?: () => void
 }) {
   const color = resultColor(game.result)
@@ -122,6 +128,7 @@ export function SeriesEntry({
   series,
   onEditGame,
   onReviewGame,
+  reviewedGameIds,
   onDeleteSeries,
   onCorrect,
   plan,
@@ -133,8 +140,10 @@ export function SeriesEntry({
 }: {
   series: MatchSeries
   onEditGame: (gameId: string) => void
-  /** Opens the AI review of one game; offered only on games with an imported log. */
+  /** Opens the AI review of one game. */
   onReviewGame?: (gameId: string) => void
+  /** Games with a stored AI review; the only ones offered while AI review is paused. */
+  reviewedGameIds?: ReadonlySet<string>
   onDeleteSeries: () => void
   /** Opens the manual correction; offered only for suspicious legacy matches. */
   onCorrect?: () => void
@@ -249,7 +258,7 @@ export function SeriesEntry({
             Delete
           </button>
         )}
-        {!multiGame && lead && onReviewGame && hasGameLog(lead) && (
+        {!multiGame && lead && onReviewGame && canOpenReview(lead, reviewedGameIds) && (
           <ReviewButton onClick={() => onReviewGame(lead.id)} />
         )}
         {onAddToPlan && (
@@ -300,7 +309,7 @@ export function SeriesEntry({
               index={i}
               compact={compact}
               onEdit={() => onEditGame(g.id)}
-              onReview={multiGame && onReviewGame && hasGameLog(g) ? () => onReviewGame(g.id) : undefined}
+              onReview={multiGame && onReviewGame && canOpenReview(g, reviewedGameIds) ? () => onReviewGame(g.id) : undefined}
             />
           ))}
           <div style={{ padding: compact ? '8px 16px' : '8px 20px 10px 68px', borderTop: `1px solid ${T.hairline2}` }}>

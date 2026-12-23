@@ -16,6 +16,14 @@ vi.mock('@/ai/client/authToken', async importOriginal => ({
   getAccessToken: async () => 'token',
 }))
 
+// Review starting is paused in the app; the flag is off here unless a test turns it on.
+const features = vi.hoisted(() => ({ paused: false }))
+vi.mock('@/constants/features', () => ({
+  get AI_REVIEW_PAUSED() {
+    return features.paused
+  },
+}))
+
 const READY: AiStatus = {
   protocol: 1,
   enabled: true,
@@ -34,12 +42,24 @@ function fetchOf(status: AiStatus | null): typeof fetch {
 }
 
 beforeEach(() => {
+  features.paused = false
   cloud.signedIn = true
   localStorage.clear()
 })
 afterEach(cleanup)
 
 describe('AiSettingsSection', () => {
+  it('while paused, the section says AI review is paused and makes no status request', async () => {
+    features.paused = true
+    const fetchImpl = vi.fn(fetchOf(READY))
+    const { container } = render(<AiSettingsSection statusDeps={{ fetch: fetchImpl }} />)
+    expect(container.textContent).toBe('AI review is paused.')
+    expect(screen.queryByRole('switch')).toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   const cases: Array<{ name: keyof typeof AVAILABILITY_TEXT; status: AiStatus | null; signedIn?: boolean }> = [
     { name: 'unavailable', status: null },
     { name: 'disabled', status: { ...READY, enabled: false } },

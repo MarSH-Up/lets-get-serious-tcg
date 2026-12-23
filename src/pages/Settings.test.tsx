@@ -11,6 +11,8 @@ import { sampleReview } from '../ai/reviews/__fixtures__/review'
 import type { MatchLog, SeriesRow } from '../types'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+// AI review is paused in the app; these tests keep covering its section with the flag off.
+vi.mock('@/constants/features', () => ({ AI_REVIEW_PAUSED: false }))
 
 const context = {
   sessionId: 's1', sessionDate: '2026-08-18', sessionType: 'league' as const, location: 'store',

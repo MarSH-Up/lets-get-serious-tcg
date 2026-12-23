@@ -184,3 +184,5 @@ export const AVAILABILITY_HELP: Partial<Record<AiAvailability['state'], string>>
 }
 
 export const CONSENT_INTRO = 'Read this before you agree. No game data is sent until you start a review.'
+
+export const PAUSED_TEXT = 'AI review is paused.'

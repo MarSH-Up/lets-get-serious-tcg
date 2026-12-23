@@ -169,6 +169,10 @@ export default function MatchHistory() {
   const { matches, loading: matchesLoading, deleteSeries, undo } = useMatches()
   const seriesRows = useSeriesRows()
   const sessions = useLiveQuery(() => db.sessions.toArray(), [])
+  const reviewedGameIds = useLiveQuery(
+    async () => new Set((await db.aiReviews.orderBy('gameId').uniqueKeys()).map(String)),
+    [],
+  )
   const [correcting, setCorrecting] = useState<string | null>(null)
   const [addingToPlan, setAddingToPlan] = useState<string | null>(null)
   const { plans, loading: plansLoading } = useTestingPlans()
@@ -425,6 +429,7 @@ export default function MatchHistory() {
                       series={s}
                       onEditGame={(gameId) => navigate(`/history/${gameId}/edit`)}
                       onReviewGame={(gameId) => navigate(gameReviewHref(gameId))}
+                      reviewedGameIds={reviewedGameIds}
                       onDeleteSeries={() => handleDeleteSeries(s)}
                       onCorrect={() => setCorrecting(s.seriesId)}
                       {...planProps(s)}
@@ -529,6 +534,7 @@ export default function MatchHistory() {
                   compact
                   onEditGame={(gameId) => navigate(`/history/${gameId}/edit`)}
                   onReviewGame={(gameId) => navigate(gameReviewHref(gameId))}
+                  reviewedGameIds={reviewedGameIds}
                   onDeleteSeries={() => handleDeleteSeries(s)}
                   onCorrect={() => setCorrecting(s.seriesId)}
                   {...planProps(s)}
