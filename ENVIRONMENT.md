@@ -19,7 +19,7 @@ Contract for every environment variable in Let's Get Serious. `.env.example` (ve
 | `AI_MAX_OUTPUT_TOKENS_QUICK` | Private | Optional | In use (M6) | Config | `max_output_tokens` for quick reviews |
 | `AI_MAX_OUTPUT_TOKENS_DEEP` | Private | Optional | In use (M6) | Config | `max_output_tokens` for deep reviews |
 | `AI_REQUEST_TIMEOUT_MS` | Private | Optional | In use (M6) | Config | Timeout for one upstream OpenAI call |
-| `AI_DEV_MOCK` | Development only, not a secret | Optional | In use (M6) | **Never set on Vercel** | `true` makes `yarn dev` serve `/api/ai/review` and `/api/ai/status` from a scripted mock (no OpenAI, no Dexie Cloud). Any other value, `vite build` and every deployment ignore it |
+| `AI_DEV_MOCK` | Development only, not a secret | Optional | In use (M6) | **Never set on Vercel** | `true` makes `yarn dev` serve `/api/ai/review` and `/api/ai/status` from a scripted mock (no OpenAI, no Dexie Cloud). Set it in the shell (`AI_DEV_MOCK=true yarn dev`): the dev server reads `process.env`, so a value in `.env.local` does nothing. Any other value, `vite build` and every deployment ignore it |
 
 ### AI review: defaults and clamps
 
@@ -50,7 +50,7 @@ No new variable is needed for Meta Intelligence (M3, v1.7.0). Limitless Play sta
 No new variable is needed for card knowledge (M5a, v1.9.0). TCGdex is keyless, and `.env.example` is unchanged:
 
 - The card knowledge builder (`yarn cards:build`, `yarn cards:probe`) runs only on a maintainer machine, with Node 22.18 or later (the scripts run with `node file.ts`). It is never part of `yarn build`, `yarn test` or a Vercel deployment, and it sends only `Accept` and a generic `User-Agent`.
-- The artifact `public/cards/card-knowledge.v1.json` is committed and served as a static file. M6 reads the same file from disk in its function, and `vercel.json` already has `"api/**/*.ts": { "includeFiles": "public/cards/**", "maxDuration": 300 }` (added by the AI milestone), so the artifact is configured to ship with the functions. Still to confirm on a Preview deployment: that the function finds the artifact once it exists (not verified, and the folder is absent until the first real build).
+- The artifact `public/cards/card-knowledge.v1.json` is served as a static file once committed; it is absent until the first real build. M6 reads the same file from disk in its function, and `vercel.json` already has `"api/**/*.ts": { "includeFiles": "public/cards/**", "maxDuration": 300 }` (added by the AI milestone), so the artifact is configured to ship with the functions. Still to confirm on a Preview deployment: that the function finds the artifact once it exists (not verified, and the folder is absent until the first real build).
 - Until the first real build is committed the file is absent, and a missing file on Vercel answers 200 with HTML (the SPA rewrite), which the client loader reports as a format error. See `CARD_KNOWLEDGE.md`.
 
 ## Public vs. server-only rules
@@ -113,7 +113,7 @@ Rules:
 
 ## Local AI review without credentials (M6)
 
-`AI_DEV_MOCK=true yarn dev` mounts both AI endpoints in the Vite dev server with a scripted provider and a fixed mock token: no key, no network, no Dexie Cloud account. Settings then shows "Ready (dev mock)". The plugin runs only for `vite` (serve) in development mode, only with the exact value `true`, and never when `VERCEL`, `VERCEL_ENV` or `NODE_ENV=production` is set; `vite build` never loads it. `AI_DEV_MOCK` is not a secret and is **never set on Vercel**.
+`AI_DEV_MOCK=true yarn dev` mounts both AI endpoints in the Vite dev server with a scripted provider and a fixed mock token: no key, no network, no Dexie Cloud account. Settings then shows "AI review is available" with "Quick: dev-mock-quick · Deep: dev-mock-deep" under it. The flag must be set in the shell as written: `vite.config.ts` reads `process.env`, and Vite does not load `.env*` files into it. The browser sends the fixed `Authorization: Bearer dev-mock-token` by itself; a call by hand needs that header. Dev-mock reviews are real rows that sync to the database the dev server is signed in to, so never combine `AI_DEV_MOCK=true` with the production `VITE_DEXIE_CLOUD_URL`. The other preconditions (username, consent, a linked deck version without `Tester's Plan`) are in `AI_REVIEW.md`, "Local development". The plugin runs only for `vite` (serve) in development mode, only with the exact value `true`, and never when `VERCEL`, `VERCEL_ENV` or `NODE_ENV=production` is set; `vite build` never loads it. `AI_DEV_MOCK` is not a secret and is **never set on Vercel**.
 
 ## Local functions with `vercel dev` (M6)
 
@@ -138,6 +138,6 @@ Vercel does not hot-apply variable edits. Change the value, then redeploy (Dashb
 | `/api/ai/status` returns HTML (M6) | The function did not deploy or failed to start (for example a module resolution error); the SPA rewrite excludes `/api/`, so a working function never answers HTML | Read the Vercel function log for `api/ai/status.ts`; see `AI_REVIEW.md` checklist step 4 |
 | Review fails with `not_anonymized` (M6) | The server found a player name, an actor token or an e-mail address in what the device sent. Nothing reached OpenAI | Check that the PTCG Live name in Settings matches the log; report the game if it persists |
 | Review fails with `spend_limit` (M6) | The OpenAI project's hard spend limit was reached, or its credit balance is empty (the same code covers both) | Check the project's limit and balance in the OpenAI dashboard; raise the limit only if intended |
-| Review fails with `state_expired` (M6) | More than 15 minutes passed between two rounds of one review (the signed state lives 15 minutes) | Start the review again |
+| Review fails with `state_expired` (M6) | The review took more than 15 minutes in total: the signed state lives 15 minutes from the start of the review, whatever the time between rounds | Start the review again |
 | `yarn build` fails over missing env | Should not happen: no variable is required to build | Report it as a bug |
 | Key found in bundle or logs | A secret was put in a `VITE_` variable (for example `VITE_POKEWALLET_API_KEY`, see Known legacy exception) or logged | Revoke and rotate immediately, then remove the cause |

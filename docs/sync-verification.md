@@ -194,9 +194,9 @@ Setup: as above, but both profiles run the M4 build (this branch, v1.8.0), signe
 
 ## M6: AI reviews (pending, needs Mario's development database)
 
-Status: **pending manual check**. Not run: the Dexie Cloud development database was not available when M6 was integrated (v1.10.0). Schema v8 adds the synced table `aiReviews` (no upgrade function). Do not roll schema v8 out to the production cloud database before these scenarios pass on the development instance and a full export backup exists. These scenarios need no OpenAI key: run both devices with `AI_DEV_MOCK=true yarn dev --port 5174` and `AI_DEV_MOCK=true yarn dev --port 5175` (the dev mock answers every review with a fixed one), and set the PTCG Live name to `player-01` in Settings on both.
+Status: **pending manual check**. Not run: the Dexie Cloud development database was not available when M6 was integrated (v1.10.0). Schema v8 adds the synced table `aiReviews` (no upgrade function). Do not roll schema v8 out to the production cloud database before these scenarios pass on the development instance and a full export backup exists. These scenarios need no OpenAI key: run both devices with `AI_DEV_MOCK=true yarn dev --port 5174` and `AI_DEV_MOCK=true yarn dev --port 5175` (the dev mock answers every review with a fixed one), and set the PTCG Live name to `player-01` in Settings on both. Point both at the development database only: dev-mock reviews are real rows and sync wherever the dev server is signed in, so never run `AI_DEV_MOCK=true` with the production `VITE_DEXIE_CLOUD_URL`.
 
-Setup: as above, but both profiles run the M6 build (this branch, v1.10.0), signed in to the development database with the same account. On A, import `evals/fixtures/game-001/log.txt` (Import log) as one game and sync both devices, so both hold the same game. Consent to AI review on each device (consent is per device and never syncs).
+Setup: as above, but both profiles run the M6 build (this branch, v1.10.0), signed in to the development database with the same account. On A, import `evals/fixtures/game-001/log.txt` (Import log) as one game, **linked to a deck version whose card list does not list `Tester's Plan`**, and sync both devices, so both hold the same game. The deck version is needed for the mock's second finding: its `get_my_matches` call needs a deck version (or a plan or an opponent archetype), and without one only `f1` comes back, so S-AI2 cannot be run. Leaving `Tester's Plan` out keeps the game whole: with no card artifact the status reports `cardDataVersion` `none`, and the app then removes that card's log lines and leaves it out of the deck list sent. Consent to AI review on each device (consent is per device and never syncs).
 
 ### S-AI1. A review made on device A appears on B with its findings
 
@@ -210,7 +210,7 @@ Setup: as above, but both profiles run the M6 build (this branch, v1.10.0), sign
 
 | | |
 |---|---|
-| Steps | 1. With S-AI1 done, take both devices offline (DevTools, Network, Offline). 2. On B, answer finding f1 (for example Agree). 3. On A, answer finding f2 (for example Disagree, with a note). 4. Bring both online and sync A, then B, then A again. |
+| Steps | 0. Check that the review of S-AI1 has two findings, `f1` and `f2` (it does only when the game is linked to a deck version, see Setup). 1. With S-AI1 done, take both devices offline (DevTools, Network, Offline). 2. On B, answer finding f1 (for example Agree). 3. On A, answer finding f2 (for example Disagree, with a note). 4. Bring both online and sync A, then B, then A again. |
 | Expected handling | Both answers survive on both devices: feedback is written per finding (`feedback.f1`, `feedback.f2`), so the two edits merge instead of one overwriting the other. |
 | Check | `(await db.aiReviews.toArray())[0].feedback` on both devices holds `f1` from B and `f2` from A, each with its own `at`. |
 
