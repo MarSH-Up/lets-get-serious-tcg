@@ -1,0 +1,72 @@
+import type { AiReview } from '../../types'
+
+/** A completed review of game `g1` with two findings, feedback on one and one recorded tool call. */
+export function sampleReview(overrides: Partial<AiReview> = {}): AiReview {
+  return {
+    id: 'review-1',
+    kind: 'game',
+    gameId: 'g1',
+    seriesId: 's1',
+    inputHash: 'input-hash-1',
+    contentHash: 'content-hash-1',
+    parserVersion: 2,
+    promptVersion: 'm6-1',
+    model: 'model-quick',
+    tier: 'quick',
+    cardDataVersion: 'none',
+    output: {
+      summary: 'A close game decided by sequencing on turn 3.',
+      outcomeAssessment: 'decided_by_play',
+      findings: [
+        {
+          id: 'f1',
+          turn: 3,
+          kind: 'mistake',
+          category: 'sequencing',
+          severity: 'moderate',
+          claim: 'The energy was attached before the search.',
+          reasoning: 'The search could have changed the attachment.',
+          suggestion: 'Search first.',
+          basis: 'observed',
+          confidence: 'medium',
+          evidence: [{ kind: 'log_event', ref: 'e12', quote: null }],
+        },
+        {
+          id: 'f2',
+          turn: null,
+          kind: 'good_play',
+          category: 'resource_management',
+          severity: 'minor',
+          claim: 'Resources were kept for the late game.',
+          reasoning: 'Two switching cards were still available.',
+          suggestion: null,
+          basis: 'inferred',
+          confidence: 'low',
+          evidence: [{ kind: 'tool_result', ref: 'call_1', quote: null }],
+        },
+      ],
+      limitations: ['The log does not show the opponent hand.'],
+    },
+    feedback: { f1: { verdict: 'agree', note: 'Fair point', at: '2026-11-30T10:00:00.000Z' } },
+    toolCalls: [
+      {
+        callId: 'call_1',
+        name: 'get_my_matches',
+        executedBy: 'client',
+        status: 'ok',
+        error: null,
+        arguments: { deckVersionId: 'v1', planId: null, opponentArchetypeId: null, includeGames: false, limit: 5 },
+        bytes: 812,
+        provenance: { source: 'personal_db', asOf: '2026-11-30T09:59:00.000Z', description: 'Your matches', methodology: 'm1' },
+        coverage: { numerator: 4, denominator: 4, unit: 'matches', provisional: false, exclusions: {}, note: null },
+        truncated: false,
+      },
+    ],
+    usage: { inputTokens: 1200, outputTokens: 400, rounds: 2 },
+    droppedFindings: 0,
+    clampedFindings: 0,
+    createdAt: '2026-11-30T09:59:30.000Z',
+    updatedAt: '2026-11-30T10:00:00.000Z',
+    ...overrides,
+  }
+}

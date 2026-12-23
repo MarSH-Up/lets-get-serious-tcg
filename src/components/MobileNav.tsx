@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { CalendarDays, ClipboardPen, Download, FileInput, FlaskConical, Globe, Layers, Settings, type LucideIcon } from 'lucide-react'
+import { BentoGrid, BentoTile } from './bento'
 import { useCloudSync, type CloudSyncState } from '../hooks/useCloudSync'
 
 interface Destination {
@@ -15,13 +17,15 @@ const BAR: Destination[] = [
   { label: 'Stats', to: '/stats', activeFor: ['/stats'] },
 ]
 
-const MORE: Destination[] = [
-  { label: 'Decks', to: '/decks', activeFor: ['/decks', '/deck-view'] },
-  { label: 'Sessions', to: '/sessions', activeFor: ['/sessions', '/create-session'] },
-  { label: 'Full log', to: '/full-log', activeFor: [] },
-  { label: 'Export & backup', to: '/export', activeFor: ['/export'] },
-  { label: 'Import game log', to: '/import-log', activeFor: ['/import-log'] },
-  { label: 'Settings', to: '/settings', activeFor: ['/settings', '/merge-opponents'] },
+const MORE: Array<Destination & { icon: LucideIcon }> = [
+  { label: 'Decks', to: '/decks', activeFor: ['/decks', '/deck-view'], icon: Layers },
+  { label: 'Sessions', to: '/sessions', activeFor: ['/sessions', '/create-session'], icon: CalendarDays },
+  { label: 'Testing Lab', to: '/testing', activeFor: ['/testing'], icon: FlaskConical },
+  { label: 'Meta', to: '/meta', activeFor: ['/meta'], icon: Globe },
+  { label: 'Full log', to: '/full-log', activeFor: [], icon: ClipboardPen },
+  { label: 'Export & backup', to: '/export', activeFor: ['/export'], icon: Download },
+  { label: 'Import game log', to: '/import-log', activeFor: ['/import-log'], icon: FileInput },
+  { label: 'Settings', to: '/settings', activeFor: ['/settings', '/merge-opponents'], icon: Settings },
 ]
 
 const SYNC_COLOR = { off: '#B8B0A2', ok: '#2F7D5C', error: '#C2553B', busy: '#C99A4A' }
@@ -159,19 +163,26 @@ export function MobileNav() {
               onClick={() => setMoreOpen(false)}
               className="fixed inset-0 bg-black/20 border-0 cursor-default -z-10"
             />
-            <div role="dialog" aria-modal="true" aria-label="More" className="bg-background border-t border-border rounded-t-2xl shadow-lg px-4 pt-2 pb-2">
-              {MORE.map(item => (
-                <Link
-                  key={item.to + item.label}
-                  to={item.to}
-                  onClick={() => setMoreOpen(false)}
-                  aria-current={isActive(pathname, item) ? 'page' : undefined}
-                  className="min-h-12 flex items-center text-[15px] text-foreground no-underline border-b border-border last:border-b-0"
-                  style={{ fontWeight: isActive(pathname, item) ? 600 : 500 }}
-                >
-                  {item.label}
-                </Link>
-              ))}
+            <div role="dialog" aria-modal="true" aria-label="More" className="bg-background border-t border-border rounded-t-2xl shadow-lg px-4 pt-4 pb-3">
+              <BentoGrid>
+                {MORE.map(item => {
+                  const active = isActive(pathname, item)
+                  const Icon = item.icon
+                  return (
+                    <BentoTile
+                      key={item.to + item.label}
+                      size="1x1"
+                      to={item.to}
+                      onClick={() => setMoreOpen(false)}
+                      current={active}
+                      tone={active ? 'muted' : 'default'}
+                      icon={<Icon />}
+                      title={item.label}
+                      className="min-h-12 p-3"
+                    />
+                  )
+                })}
+              </BentoGrid>
             </div>
           </div>
         )}

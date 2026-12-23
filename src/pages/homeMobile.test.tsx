@@ -199,8 +199,9 @@ describe('Home without a session on a phone (H1)', () => {
     renderHome()
     await screen.findByText('Top matchups')
     expect(screen.getByText('Start a session')).toBeTruthy()
+    // Bento tiles: every navigation action is a whole-tile link.
     for (const name of ['Match History', 'Deck Versions', 'Export data', 'Stats', 'Settings']) {
-      expect(screen.getByRole('button', { name })).toBeTruthy()
+      expect(screen.getByRole('link', { name })).toBeTruthy()
     }
   })
 
@@ -336,6 +337,7 @@ describe('Home touch targets on a phone (H4)', () => {
     renderHome()
     await screen.findByText('Log next match')
     expect(screen.getByRole('button', { name: 'About this app' }).className).toContain('w-10 h-10')
-    expect(screen.getByRole('button', { name: 'Settings' }).className).toContain('min-h-10')
+    // Settings is now a whole bento tile, well above 40 px.
+    expect(screen.getByRole('link', { name: 'Settings' }).className).toContain('min-h-[104px]')
   })
 })

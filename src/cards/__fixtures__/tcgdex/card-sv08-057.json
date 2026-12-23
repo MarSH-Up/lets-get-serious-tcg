@@ -1,0 +1,34 @@
+{
+  "category": "Pokemon",
+  "id": "sv08-057",
+  "illustrator": "Fixture Artist",
+  "image": "https://assets.tcgdex.net/en/sv/sv08/057",
+  "localId": "057",
+  "name": "Pikachu ex",
+  "rarity": "Double rare",
+  "set": { "cardCount": { "official": 191, "total": 252 }, "id": "sv08", "name": "Surging Sparks" },
+  "hp": 200,
+  "types": ["Lightning"],
+  "stage": "Basic",
+  "suffix": "ex",
+  "abilities": [
+    {
+      "type": "Ability",
+      "name": "Resolute Heart",
+      "effect": "If this Pokémon has full HP and would be Knocked Out by damage from an attack, it is not Knocked Out, and its remaining HP becomes 10."
+    }
+  ],
+  "attacks": [
+    {
+      "cost": ["Grass", "Lightning", "Metal"],
+      "name": "Topaz Bolt",
+      "effect": "Discard 3 Energy from this Pokémon.",
+      "damage": 300
+    }
+  ],
+  "weaknesses": [{ "type": "Fighting", "value": "×2" }],
+  "retreat": 1,
+  "regulationMark": "H",
+  "legal": { "standard": true, "expanded": true },
+  "updated": "2026-02-14T10:00:00+00:00"
+}

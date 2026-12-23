@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -11,6 +11,9 @@ import {
 import { useActiveSession } from '@/store/useActiveSession'
 import { useMatches } from '@/hooks/useMatches'
 import { createSeries, SeriesValidationError, type NewGame, type NewSeriesInput } from '@/db/seriesRepo'
+import { db } from '@/db/database'
+import { PlanPicker } from '@/components/testing/PlanPicker'
+import { resolvePlanChoice, type PlanChoice } from '@/components/testing/planChoice'
 import { endTakesOverride, gamesDecideMatch } from '@/utils/series'
 import { CardMultiPicker } from '@/components/CardMultiPicker'
 import { OpponentDeckField } from '@/components/OpponentDeckField'
@@ -140,10 +143,32 @@ function resultOf(results: MatchResult[]): MatchResult {
   return 'tie'
 }
 
+// ── Prefill from the Testing Lab ──────────────────────────────────────────────
+
+const RESULTS: readonly MatchResult[] = ['win', 'loss', 'tie']
+
+function parseResult(value: string | null): MatchResult | null {
+  return RESULTS.find(r => r === value) ?? null
+}
+
+/** The plan's snapshot of the target name, else the archetype table's name. */
+async function archetypeName(planId: string | undefined, archetypeId: string): Promise<string | undefined> {
+  const plan = planId ? await db.testingPlans.get(planId) : undefined
+  const target = plan?.targets.find(t => t.archetypeId === archetypeId)
+  if (target) return target.archetypeName
+  return (await db.archetypes.get(archetypeId))?.name
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function QuickLogMatch() {
   const navigate = useNavigate()
+  // Testing Lab links: /quick-log?plan=<id>&archetype=<id>&result=<win|loss|tie>
+  const [searchParams] = useSearchParams()
+  const planParam = searchParams.get('plan') ?? undefined
+  const archetypeParam = searchParams.get('archetype') ?? undefined
+  // Opened from a plan, the form returns to that plan rather than Home.
+  const exitTo = planParam ? `/testing/${encodeURIComponent(planParam)}` : '/'
   const { activeSession, activeDeck, activeVersion } = useActiveSession()
   const { matches } = useMatches(activeSession?.id)
   const isBO3 = activeSession?.bestOf === 3
@@ -154,6 +179,7 @@ export default function QuickLogMatch() {
   const [opponentArchetypeId, setOpponentArchetypeId] = useState<string | undefined>(undefined)
   const [opponentConfidence, setOpponentConfidence] = useState<OpponentConfidence>('certain')
   const [roundNumber, setRoundNumber] = useState('')
+  const [planChoice, setPlanChoice] = useState<PlanChoice>(planParam)
 
   // BO3
   const [games, setGames] = useState<[GameEntry, GameEntry, GameEntry]>([emptyGame(), emptyGame(), emptyGame()])
@@ -172,7 +198,7 @@ export default function QuickLogMatch() {
   const showGame3 = game2Done && !seriesDecided([games[0], games[1]])
 
   // BO1
-  const [result, setResult] = useState<MatchResult | null>(null)
+  const [result, setResult] = useState<MatchResult | null>(() => parseResult(searchParams.get('result')))
   const [firstOrSecond, setFirstOrSecond] = useState<'first' | 'second' | null>(null)
 
   // How the match ended, asked only when the games do not decide it
@@ -209,6 +235,18 @@ export default function QuickLogMatch() {
     setOpponentArchetypeId(archetypeId)
   }
 
+  // A prefilled opponent goes through the same path as picking it in the field.
+  useEffect(() => {
+    if (!archetypeParam) return
+    let cancelled = false
+    void archetypeName(planParam, archetypeParam).then(name => {
+      if (cancelled || !name) return
+      setOpponentDeck(name)
+      setOpponentArchetypeId(archetypeParam)
+    })
+    return () => { cancelled = true }
+  }, [planParam, archetypeParam])
+
   // Series state helpers: only games still on screen count.
   const bestOf: 1 | 3 = isBO3 ? 3 : 1
   const shownGames = games.slice(0, showGame3 ? 3 : showGame2 ? 2 : 1)
@@ -242,7 +280,7 @@ export default function QuickLogMatch() {
   async function handleSave() {
     if (!activeSession || !activeDeck || !activeVersion) {
       toast.error('No active session')
-      navigate('/')
+      navigate(exitTo)
       return
     }
     if (!opponentDeck.trim()) { toast.error('Enter the opponent deck'); return }
@@ -293,6 +331,7 @@ export default function QuickLogMatch() {
         // QuickLog asks setup and brick once for the whole BO3.
         assessmentScope: isBO3 ? 'series' : 'game',
         games: newGames,
+        testingPlanId: await resolvePlanChoice(planChoice, activeSession, bestOf),
       })
     } catch (e) {
       if (e instanceof SeriesValidationError) { toast.error(e.message); return }
@@ -301,7 +340,7 @@ export default function QuickLogMatch() {
     toast.success(isBO3 && newGames.length > 0
       ? `${newGames.length} game${newGames.length > 1 ? 's' : ''} logged!`
       : 'Match logged!')
-    navigate('/')
+    navigate(exitTo)
   }
 
   const optionalFieldCount = [format, secondaryCause, pilotScore !== null, matchupFamiliarity, prizeImpact, turningPoint, keyDecision, deadCard, standoutCard, notes].filter(Boolean).length
@@ -319,6 +358,10 @@ export default function QuickLogMatch() {
 
         {/* Main card */}
         <div style={{ background: '#FFFFFF', borderRadius: 18, boxShadow: '0 1px 2px rgba(20,18,14,0.04), 0 4px 12px rgba(20,18,14,0.05), 0 0 0 1px rgba(20,18,14,0.04)', padding: 28, display: 'flex', flexDirection: 'column', gap: 24 }}>
+
+          {activeSession && (
+            <PlanPicker session={activeSession} bestOf={bestOf} value={planChoice} onChange={setPlanChoice} />
+          )}
 
           {/* Result section */}
           {!isBO3 && (
@@ -698,6 +741,10 @@ export default function QuickLogMatch() {
 
       <main className="flex-1 overflow-auto px-4 py-4 flex flex-col gap-5">
 
+        {activeSession && (
+          <PlanPicker session={activeSession} bestOf={bestOf} value={planChoice} onChange={setPlanChoice} />
+        )}
+
         {/* Opponent */}
         <div className="flex flex-col gap-1.5">
           <Label>Opponent deck <span className="text-destructive">*</span></Label>
@@ -1059,7 +1106,7 @@ export default function QuickLogMatch() {
         <button
           type="button"
           className="flex-1 border border-border bg-card text-foreground/70 rounded-xl py-[15px] text-sm font-medium cursor-pointer hover:bg-muted/50 transition-colors"
-          onClick={() => navigate('/')}
+          onClick={() => navigate(exitTo)}
         >
           Cancel
         </button>

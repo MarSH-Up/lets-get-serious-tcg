@@ -19,4 +19,16 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  {
+    // shared/ is the contract between the app and the server: it may import only shared/ and packages.
+    files: ['shared/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          group: ['@/*', '**/src/**', '**/server/**', '**/api/**'],
+          message: 'shared/ must not import from src/, server/ or api/.',
+        }],
+      }],
+    },
+  },
 ])

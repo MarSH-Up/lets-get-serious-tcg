@@ -1,8 +1,22 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { render, screen, cleanup } from '@testing-library/react'
 import App from './App'
+
+// The M4 pages are stubbed: these tests check that each route reaches its page, not the pages themselves.
+vi.mock('@/pages/meta/MatchupMatrix', () => ({ MatchupMatrix: () => <p>page: MatchupMatrix</p> }))
+vi.mock('@/pages/meta/MetaTrends', () => ({ MetaTrends: () => <p>page: MetaTrends</p> }))
+vi.mock('@/pages/meta/Benchmark', () => ({ Benchmark: () => <p>page: Benchmark</p> }))
+vi.mock('@/pages/meta/ArchetypeDetail', () => ({ ArchetypeDetail: () => <p>page: ArchetypeDetail</p> }))
+vi.mock('@/pages/meta/SnapshotList', () => ({ SnapshotList: () => <p>page: SnapshotList</p> }))
+vi.mock('@/pages/meta/SnapshotDetail', () => ({ SnapshotDetail: () => <p>page: SnapshotDetail</p> }))
+vi.mock('@/pages/testing/MetaPlanBuilder', () => ({ MetaPlanBuilder: () => <p>page: MetaPlanBuilder</p> }))
+vi.mock('@/pages/testing/TestingPlanDetail', () => ({ default: () => <p>page: TestingPlanDetail</p> }))
+vi.mock('@/pages/ai/GameReview', () => ({
+  GameReview: () => <p>page: GameReview</p>,
+  gameReviewHref: (gameId: string) => `/history/${gameId}/review`,
+}))
 
 function setViewport(desktop: boolean) {
   window.matchMedia = ((query: string) => ({
@@ -53,5 +67,63 @@ describe('App shell navigation', () => {
     setViewport(true)
     render(<App />)
     expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull()
+  })
+})
+
+describe('M4 routes', () => {
+  const routes: Array<[string, string]> = [
+    ['/meta/matchups', 'MatchupMatrix'],
+    ['/meta/trends', 'MetaTrends'],
+    ['/meta/benchmark?snapshot=snap-1&format=bo3', 'Benchmark'],
+    ['/meta/archetypes/dragapult-ex', 'ArchetypeDetail'],
+    ['/meta/snapshots', 'SnapshotList'],
+    ['/meta/snapshots/snap-1', 'SnapshotDetail'],
+    ['/testing/from-meta?snapshot=snap-1', 'MetaPlanBuilder'],
+  ]
+
+  it.each(routes)('each M4 route renders its page: %s', (path, page) => {
+    setViewport(false)
+    window.history.pushState({}, '', path)
+    render(<App />)
+    expect(screen.getByText(`page: ${page}`)).toBeTruthy()
+    expect(window.location.pathname).toBe(path.split('?')[0])
+  })
+
+  it('each M4 route renders its page on desktop too', () => {
+    setViewport(true)
+    for (const [path, page] of routes) {
+      window.history.pushState({}, '', path)
+      const { unmount } = render(<App />)
+      expect(screen.getByText(`page: ${page}`)).toBeTruthy()
+      unmount()
+    }
+  })
+
+  it('/testing/from-meta is not taken by /testing/:planId', () => {
+    setViewport(false)
+    window.history.pushState({}, '', '/testing/from-meta')
+    render(<App />)
+    expect(screen.getByText('page: MetaPlanBuilder')).toBeTruthy()
+    expect(screen.queryByText('page: TestingPlanDetail')).toBeNull()
+    cleanup()
+
+    window.history.pushState({}, '', '/testing/plan-1')
+    render(<App />)
+    expect(screen.getByText('page: TestingPlanDetail')).toBeTruthy()
+  })
+})
+
+describe('M6 routes', () => {
+  it('/history/:id/review renders the review screen', () => {
+    setViewport(false)
+    window.history.pushState({}, '', '/history/game-1/review')
+    render(<App />)
+    expect(screen.getByText('page: GameReview')).toBeTruthy()
+    expect(window.location.pathname).toBe('/history/game-1/review')
+    cleanup()
+
+    setViewport(true)
+    render(<App />)
+    expect(screen.getByText('page: GameReview')).toBeTruthy()
   })
 })

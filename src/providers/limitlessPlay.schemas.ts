@@ -6,6 +6,7 @@ import type {
   PairingOutcome,
   Provenance,
   Standing,
+  TournamentDetails,
   TournamentSummary,
 } from './types'
 
@@ -57,8 +58,9 @@ const LpStanding = z.object({
   placing: z.number().nullable(),
   record: z.object({ wins: z.number(), losses: z.number(), ties: z.number() }),
   drop: z.number().nullable().optional(),
+  /** `{}` on events without decklists: every field can be missing. */
   deck: z
-    .object({ id: z.string(), name: z.string(), icons: z.array(z.string()) })
+    .object({ id: z.string().optional(), name: z.string().optional(), icons: z.array(z.string()).optional() })
     .nullable()
     .optional(),
   decklist: z
@@ -85,6 +87,7 @@ const LpPairing = z.object({
 
 export const LpPairings = z.array(LpPairing)
 
+export type LpDetailsRow = z.infer<typeof LpDetails>
 export type LpTournamentItem = z.infer<typeof LpTournamentItem>
 export type LpStandingRow = z.infer<typeof LpStanding>
 export type LpPairingRow = z.infer<typeof LpPairing>
@@ -114,9 +117,33 @@ export function toTournamentSummary(raw: LpTournamentItem, ctx: MapContext): Tou
   }
 }
 
+function settingOf(isOnline: boolean | undefined): TournamentDetails['classification']['setting'] {
+  if (isOnline === undefined) return 'unknown'
+  return isOnline ? 'online' : 'in_person'
+}
+
+export function toTournamentDetails(raw: LpDetailsRow, ctx: MapContext): TournamentDetails {
+  return {
+    id: raw.id,
+    name: raw.name,
+    date: raw.date,
+    format: raw.format,
+    players: raw.players,
+    organizerId: raw.organizer == null ? null : String(raw.organizer.id),
+    classification: { setting: settingOf(raw.isOnline), official: 'no', status: 'unknown' },
+    provenance: provenance(raw.id, `${SITE_URL}/tournament/${raw.id}`, ctx.fetchedAt),
+    organizerName: raw.organizer?.name ?? null,
+    platform: raw.platform ?? null,
+    hasDecklists: raw.decklists,
+    multideck: raw.multideck ?? false,
+    phases: raw.phases,
+  }
+}
+
+/** A deck without an id (`{}` when the event has no decklists) is an unclassified entry. */
 function toArchetype(deck: LpStandingRow['deck']): ExternalArchetype | null {
-  if (!deck) return null
-  return { provider: PROVIDER, externalId: deck.id, name: deck.name, icons: deck.icons }
+  if (!deck?.id) return null
+  return { provider: PROVIDER, externalId: deck.id, name: deck.name ?? deck.id, icons: deck.icons ?? [] }
 }
 
 function toDecklist(decklist: LpStandingRow['decklist']): DecklistEntry[] | null {
@@ -146,7 +173,8 @@ export function toStandings(raw: LpStandingRow[], ctx: TournamentMapContext): St
   }))
 }
 
-function toOutcome(row: LpPairingRow): PairingOutcome {
+/** Spec 6.3 outcome mapping; shared with manual official imports. */
+export function toOutcome(row: Pick<LpPairingRow, 'player1' | 'player2' | 'winner'>): PairingOutcome {
   if (row.player2 === undefined) return 'bye'
   if (row.winner === 0) return 'tie'
   if (row.winner === -1) return 'doubleLoss'

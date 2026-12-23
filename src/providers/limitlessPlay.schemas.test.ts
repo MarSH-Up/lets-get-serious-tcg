@@ -3,6 +3,7 @@ import tournamentsFixture from './__fixtures__/tournaments.json'
 import detailsFixture from './__fixtures__/details.json'
 import standingsFixture from './__fixtures__/standings.json'
 import pairingsFixture from './__fixtures__/pairings.json'
+import noDecklistsFixture from './__fixtures__/standings-no-decklists.json'
 import {
   LpDetails,
   LpPairings,
@@ -46,6 +47,17 @@ describe('Limitless Play raw schemas', () => {
     expect(parsed[0].placing).toBeNull()
   })
 
+  it('parses standings of an event without decklists: deck {}, no decklist, drop round', () => {
+    const parsed = LpStandings.safeParse(noDecklistsFixture)
+    expect(parsed.success).toBe(true)
+  })
+
+  it('still rejects a standings row without a record', () => {
+    const withoutRecord: Record<string, unknown> = { ...noDecklistsFixture[0] }
+    delete withoutRecord.record
+    expect(LpStandings.safeParse([withoutRecord]).success).toBe(false)
+  })
+
   it('rejects a payload where players is a string', () => {
     const [first] = tournamentsFixture
     expect(LpTournamentList.safeParse([{ ...first, players: '52' }]).success).toBe(false)
@@ -55,7 +67,7 @@ describe('Limitless Play raw schemas', () => {
   it('anonymizes every player reference in the fixtures', () => {
     const alias = /^player-\d{2}$/
     const references: string[] = []
-    for (const s of standingsFixture) references.push(s.player, s.name)
+    for (const s of [...standingsFixture, ...noDecklistsFixture]) references.push(s.player, s.name)
     for (const p of pairingsFixture) {
       references.push(p.player1)
       if ('player2' in p && typeof p.player2 === 'string') references.push(p.player2)
@@ -127,6 +139,25 @@ describe('toStandings', () => {
         fetchedAt: ctx.fetchedAt,
       })
     }
+  })
+})
+
+describe('toStandings without decklists', () => {
+  const standings = toStandings(LpStandings.parse(noDecklistsFixture), { ...ctx, tournamentId: TOURNAMENT_ID })
+
+  it('maps an empty deck object to an unclassified entry, keeping the row', () => {
+    expect(standings).toHaveLength(3)
+    expect(standings[0]).toMatchObject({ player: 'player-01', placing: 1, archetype: null, decklist: null })
+    expect(standings[2]).toMatchObject({ player: 'player-03', placing: null, dropRound: 7, archetype: null, decklist: null })
+  })
+
+  it('keeps a full deck object classified', () => {
+    expect(standings[1].archetype).toEqual({
+      provider: 'limitless-play',
+      externalId: 'ext-alpha',
+      name: 'Alpha Control',
+      icons: ['alpha', 'beta'],
+    })
   })
 })
 

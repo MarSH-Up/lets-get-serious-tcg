@@ -12,8 +12,16 @@ import { SeriesCorrectionDialog, type LegacyFix } from '@/components/SeriesCorre
 import { Button } from '@/components/ui/button'
 import { groupIntoSeries, type MatchSeries } from '@/utils/series'
 import { matchRecord, matchWinRate, needsAttentionText } from '@/stats/matchStats'
+import { isRetroactive, predatesPlan } from '@/stats/planStats'
 import { correctLegacySeries, SeriesValidationError, UndoConflictError, type Mutation } from '@/db/seriesRepo'
+import { assignSeriesToPlan, checkPlanCompatibility } from '@/db/testingPlanRepo'
+import { useTestingPlans } from '@/hooks/useTestingPlans'
 import { db } from '@/db/database'
+import { gameReviewHref } from '@/pages/ai/GameReview'
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog'
+import type { TestingPlan } from '@/types'
 
 // ── Design tokens ──────────────────────────────────────────────────────────────
 
@@ -46,6 +54,113 @@ function ActiveSessionsBanner({ count, onEndOthers }: { count: number; onEndOthe
   )
 }
 
+// ── Plan membership ────────────────────────────────────────────────────────────
+
+/** Mirrors the repository: the row is the authority; a legacy series needs one shared version. */
+function seriesVersionId(series: MatchSeries): string | undefined {
+  if (series.row) return series.row.myDeckVersionId
+  const versions = new Set(series.games.map(g => g.myDeckVersionId))
+  const [only] = versions
+  return versions.size === 1 ? only : undefined
+}
+
+/** Active plans, other than its own, that would accept the whole series (spec 6.8). */
+function plansAccepting(plans: TestingPlan[], series: MatchSeries): TestingPlan[] {
+  const facts = {
+    myDeckVersionId: seriesVersionId(series),
+    bestOf: series.row?.bestOf ?? series.lead?.bestOf,
+    gameCount: series.games.length,
+  }
+  return plans.filter(p => p.id !== series.row?.testingPlanId && checkPlanCompatibility(p, facts) === null)
+}
+
+const DIALOG_BUTTON: React.CSSProperties = {
+  minHeight: 40, padding: '0 16px', borderRadius: 10, fontSize: 14, cursor: 'pointer',
+}
+
+function AddToPlanForm({
+  series,
+  plans,
+  onClose,
+  onConfirm,
+}: {
+  series: MatchSeries
+  plans: TestingPlan[]
+  onClose: () => void
+  onConfirm: (plan: TestingPlan) => Promise<string | null>
+}) {
+  const [chosenId, setChosenId] = useState<string | null>(plans.length === 1 ? plans[0].id : null)
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const chosen = plans.find(p => p.id === chosenId)
+
+  async function confirm() {
+    if (!chosen) return
+    setSaving(true)
+    setError(null)
+    const message = await onConfirm(chosen)
+    setSaving(false)
+    if (message) setError(message)
+    else onClose()
+  }
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Add to plan</DialogTitle>
+        <DialogDescription>
+          {series.context.opponentDeck}: the whole match joins the plan you choose.
+        </DialogDescription>
+      </DialogHeader>
+
+      <div role="radiogroup" aria-label="Plans" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {plans.map(p => {
+          const checked = p.id === chosenId
+          return (
+            <button
+              key={p.id}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              onClick={() => setChosenId(p.id)}
+              style={{
+                ...DIALOG_BUTTON, textAlign: 'left', fontWeight: checked ? 600 : 500,
+                background: checked ? T.ink : T.surface, color: checked ? '#FFFFFF' : T.ink2,
+                border: `1px solid ${checked ? T.ink : T.hairline}`,
+              }}
+            >
+              {p.name}
+            </button>
+          )
+        })}
+      </div>
+
+      {chosen && (
+        <p style={{ fontSize: 13, color: T.ink2, margin: 0 }}>
+          {predatesPlan(series, chosen)
+            ? 'This match was played before the plan existed, so it will be tagged as added retroactively.'
+            : 'This match will count toward the plan.'}
+        </p>
+      )}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+
+      <DialogFooter>
+        <button type="button" onClick={onClose} style={{ ...DIALOG_BUTTON, background: T.surface, color: T.ink2, border: `1px solid ${T.hairline}` }}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={confirm}
+          disabled={!chosen || saving}
+          style={{ ...DIALOG_BUTTON, background: T.ink, color: '#FFFFFF', border: 'none', fontWeight: 600, opacity: !chosen || saving ? 0.5 : 1 }}
+        >
+          Add to plan
+        </button>
+      </DialogFooter>
+    </>
+  )
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function MatchHistory() {
@@ -55,8 +170,11 @@ export default function MatchHistory() {
   const seriesRows = useSeriesRows()
   const sessions = useLiveQuery(() => db.sessions.toArray(), [])
   const [correcting, setCorrecting] = useState<string | null>(null)
-  // Without the rows a verified series would briefly look like a legacy one.
-  const loading = matchesLoading || seriesRows === undefined
+  const [addingToPlan, setAddingToPlan] = useState<string | null>(null)
+  const { plans, loading: plansLoading } = useTestingPlans()
+  // Without the rows a verified series would briefly look like a legacy one,
+  // and without the plans a linked series would briefly look like its plan is missing.
+  const loading = matchesLoading || seriesRows === undefined || plansLoading
 
   // A BO3 counts once: the record is measured in matches, not games.
   const allSeries = groupIntoSeries(matches, seriesRows ?? [])
@@ -125,6 +243,79 @@ export default function MatchHistory() {
       return error instanceof SeriesValidationError ? error.message : 'Could not save the correction'
     }
   }
+
+  async function handleAddToPlan(series: MatchSeries, plan: TestingPlan): Promise<string | null> {
+    try {
+      const mutation = await assignSeriesToPlan(series.seriesId, plan.id)
+      toast.success(predatesPlan(series, plan) ? `Added to ${plan.name} (retroactively)` : `Added to ${plan.name}`, {
+        duration: 10000,
+        action: { label: 'Undo', onClick: () => undoMutation(mutation) },
+      })
+      return null
+    } catch (error) {
+      return error instanceof SeriesValidationError ? error.message : 'Could not add the match to the plan'
+    }
+  }
+
+  async function handleRemoveFromPlan(series: MatchSeries, plan: TestingPlan) {
+    try {
+      const mutation = await assignSeriesToPlan(series.seriesId, null)
+      toast.success(`Removed from ${plan.name}`, {
+        duration: 10000,
+        action: { label: 'Undo', onClick: () => undoMutation(mutation) },
+      })
+    } catch {
+      toast.error('Could not remove the match from the plan')
+    }
+  }
+
+  async function handleClearPlanLink(series: MatchSeries) {
+    try {
+      const mutation = await assignSeriesToPlan(series.seriesId, null)
+      toast.success('Plan link cleared', {
+        duration: 10000,
+        action: { label: 'Undo', onClick: () => undoMutation(mutation) },
+      })
+    } catch {
+      toast.error('Could not clear the plan link')
+    }
+  }
+
+  /**
+   * Plan chip and actions for one row. A reference to a plan that is not on this
+   * device (deleted elsewhere, or not synced yet) shows as missing (spec 6.15).
+   */
+  function planProps(series: MatchSeries) {
+    const planId = series.row?.testingPlanId
+    const plan = plans.find(p => p.id === planId)
+    if (plan) {
+      return {
+        plan: { name: plan.name, retroactive: isRetroactive(series, plan) },
+        onRemoveFromPlan: () => { void handleRemoveFromPlan(series, plan) },
+      }
+    }
+    if (planId !== undefined) {
+      return { planMissing: true, onClearPlanLink: () => { void handleClearPlanLink(series) } }
+    }
+    return plansAccepting(plans, series).length > 0 ? { onAddToPlan: () => setAddingToPlan(series.seriesId) } : {}
+  }
+
+  const addingSeries = allSeries.find(s => s.seriesId === addingToPlan) ?? null
+  const addToPlanDialog = (
+    <Dialog open={addingSeries !== null} onOpenChange={open => { if (!open) setAddingToPlan(null) }}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        {addingSeries && (
+          <AddToPlanForm
+            key={addingSeries.seriesId}
+            series={addingSeries}
+            plans={plansAccepting(plans, addingSeries)}
+            onClose={() => setAddingToPlan(null)}
+            onConfirm={plan => handleAddToPlan(addingSeries, plan)}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  )
 
   const correctingSeries = allSeries.find(s => s.seriesId === correcting) ?? null
   const correctionDialog = (
@@ -233,8 +424,10 @@ export default function MatchHistory() {
                       key={s.seriesId}
                       series={s}
                       onEditGame={(gameId) => navigate(`/history/${gameId}/edit`)}
+                      onReviewGame={(gameId) => navigate(gameReviewHref(gameId))}
                       onDeleteSeries={() => handleDeleteSeries(s)}
                       onCorrect={() => setCorrecting(s.seriesId)}
+                      {...planProps(s)}
                     />
                   ))}
                 </div>
@@ -243,6 +436,7 @@ export default function MatchHistory() {
           </div>
         )}
         {correctionDialog}
+        {addToPlanDialog}
       </div>
     )
   }
@@ -334,8 +528,10 @@ export default function MatchHistory() {
                   series={s}
                   compact
                   onEditGame={(gameId) => navigate(`/history/${gameId}/edit`)}
+                  onReviewGame={(gameId) => navigate(gameReviewHref(gameId))}
                   onDeleteSeries={() => handleDeleteSeries(s)}
                   onCorrect={() => setCorrecting(s.seriesId)}
+                  {...planProps(s)}
                 />
               ))}
             </div>
@@ -349,6 +545,7 @@ export default function MatchHistory() {
         )}
       </ScrollArea>
       {correctionDialog}
+      {addToPlanDialog}
     </div>
   )
 }

@@ -54,9 +54,33 @@ function Chip({ children, color, title }: { children: string; color: string; tit
   )
 }
 
-function GameLine({ game, index, compact, onEdit }: { game: MatchLog; index: number; compact: boolean; onEdit: () => void }) {
-  const color = resultColor(game.result)
+/** True when the game holds an imported PTCG Live log, the only kind of game an AI review can read. */
+function hasGameLog(game: MatchLog): boolean {
+  return typeof game.gameLog === 'string' && game.gameLog.trim() !== ''
+}
+
+function ReviewButton({ onClick }: { onClick: () => void }) {
   return (
+    <button
+      type="button"
+      onClick={e => { e.stopPropagation(); onClick() }}
+      style={{ ...ACTION_BUTTON, color: T.ink2, border: `1px solid ${T.ink4}` }}
+    >
+      Review with AI
+    </button>
+  )
+}
+
+function GameLine({ game, index, compact, onEdit, onReview }: {
+  game: MatchLog
+  index: number
+  compact: boolean
+  onEdit: () => void
+  /** Offered only for a game with an imported log. */
+  onReview?: () => void
+}) {
+  const color = resultColor(game.result)
+  const line = (
     <button
       type="button"
       onClick={onEdit}
@@ -66,7 +90,7 @@ function GameLine({ game, index, compact, onEdit }: { game: MatchLog; index: num
         minHeight: 40,
         padding: compact ? '9px 16px' : '9px 20px 9px 68px',
         background: 'transparent', border: 'none',
-        borderTop: `1px solid ${T.hairline2}`,
+        borderTop: onReview ? 'none' : `1px solid ${T.hairline2}`,
         fontFamily: T.mono, fontSize: 11, color: T.ink3, letterSpacing: '0.04em',
       }}
     >
@@ -81,6 +105,13 @@ function GameLine({ game, index, compact, onEdit }: { game: MatchLog; index: num
       <span style={{ marginLeft: 'auto', color: T.ink4, whiteSpace: 'nowrap' }}>EDIT →</span>
     </button>
   )
+  if (!onReview) return line
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingRight: compact ? 16 : 20, borderTop: `1px solid ${T.hairline2}` }}>
+      {line}
+      <ReviewButton onClick={onReview} />
+    </div>
+  )
 }
 
 /**
@@ -90,15 +121,31 @@ function GameLine({ game, index, compact, onEdit }: { game: MatchLog; index: num
 export function SeriesEntry({
   series,
   onEditGame,
+  onReviewGame,
   onDeleteSeries,
   onCorrect,
+  plan,
+  onAddToPlan,
+  onRemoveFromPlan,
+  planMissing = false,
+  onClearPlanLink,
   compact = false,
 }: {
   series: MatchSeries
   onEditGame: (gameId: string) => void
+  /** Opens the AI review of one game; offered only on games with an imported log. */
+  onReviewGame?: (gameId: string) => void
   onDeleteSeries: () => void
   /** Opens the manual correction; offered only for suspicious legacy matches. */
   onCorrect?: () => void
+  /** The testing plan this match belongs to; retroactive when explicitly added after being played before the plan existed. */
+  plan?: { name: string; retroactive: boolean }
+  /** Offered when some active plan would accept the whole match. */
+  onAddToPlan?: () => void
+  onRemoveFromPlan?: () => void
+  /** The match names a plan that is not on this device. */
+  planMissing?: boolean
+  onClearPlanLink?: () => void
   compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -167,6 +214,9 @@ export function SeriesEntry({
             {series.suspicious.length > 0 && (
               <Chip color={T.loss}>Check this match</Chip>
             )}
+            {plan && <Chip color={T.ink2}>{`Plan · ${plan.name}`}</Chip>}
+            {plan?.retroactive && <Chip color={T.ink3}>Added retroactively</Chip>}
+            {planMissing && <Chip color={T.tie}>Plan missing</Chip>}
           </div>
           {reasons && (
             <div style={{ marginTop: 4, fontSize: 12, lineHeight: 1.35, color: T.loss }}>{reasons}</div>
@@ -199,6 +249,36 @@ export function SeriesEntry({
             Delete
           </button>
         )}
+        {!multiGame && lead && onReviewGame && hasGameLog(lead) && (
+          <ReviewButton onClick={() => onReviewGame(lead.id)} />
+        )}
+        {onAddToPlan && (
+          <button
+            type="button"
+            onClick={e => { e.stopPropagation(); onAddToPlan() }}
+            style={{ ...ACTION_BUTTON, color: T.ink2, border: `1px solid ${T.ink4}` }}
+          >
+            Add to plan…
+          </button>
+        )}
+        {onRemoveFromPlan && (
+          <button
+            type="button"
+            onClick={e => { e.stopPropagation(); onRemoveFromPlan() }}
+            style={{ ...ACTION_BUTTON, color: T.ink2, border: `1px solid ${T.ink4}` }}
+          >
+            Remove from plan
+          </button>
+        )}
+        {onClearPlanLink && (
+          <button
+            type="button"
+            onClick={e => { e.stopPropagation(); onClearPlanLink() }}
+            style={{ ...ACTION_BUTTON, color: T.ink2, border: `1px solid ${T.ink4}` }}
+          >
+            Clear plan link
+          </button>
+        )}
         {series.isBO3 && (
           <span style={{ fontFamily: T.mono, fontSize: 10, color: T.ink4, flexShrink: 0 }}>BO3</span>
         )}
@@ -214,7 +294,14 @@ export function SeriesEntry({
       {open && (
         <div style={{ background: '#FAF8F3' }}>
           {series.games.map((g, i) => (
-            <GameLine key={g.id} game={g} index={i} compact={compact} onEdit={() => onEditGame(g.id)} />
+            <GameLine
+              key={g.id}
+              game={g}
+              index={i}
+              compact={compact}
+              onEdit={() => onEditGame(g.id)}
+              onReview={multiGame && onReviewGame && hasGameLog(g) ? () => onReviewGame(g.id) : undefined}
+            />
           ))}
           <div style={{ padding: compact ? '8px 16px' : '8px 20px 10px 68px', borderTop: `1px solid ${T.hairline2}` }}>
             {confirming ? (

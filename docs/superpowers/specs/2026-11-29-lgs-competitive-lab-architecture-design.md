@@ -53,6 +53,7 @@ Why: today LGS answers "how did I do?" after the fact. Mario wants it to answer 
 | Hosting | Vercel (Hobby). Serverless functions only for AI review (M6) |
 | UI language | English. `useLang` is not extended |
 | **Mobile priority (Mario, 2026-11-29)** | Mobile is the primary platform and must expose **100% of the functionality**. Every feature, action, statistic, filter, dialog and correction flow is fully usable at phone width (390 px reference, touch targets, no hover-only affordances). Desktop may add density or side-by-side layouts, never desktop-only features. Every milestone's acceptance includes a mobile check first, then desktop. Applies to Meta Intelligence and Deck Intelligence too (analytical tables become scrollable/stacked views on mobile, not omitted) |
+| **Mobile visual language: bento (Mario, 2026-11-29)** | Mobile screens use a bento layout: a 2-column grid of rounded cards of varied sizes (1×1, 2×1, 2×2), each card one clear fact or one clear action, large touch areas, the most important item largest and first. Built from shared components (`src/components/bento/`), reused by Home, Stats, the More sheet, Testing Lab, Meta Intelligence and later modules. Desktop keeps its current layouts unless a milestone says otherwise |
 | Delivery | App fully usable after every milestone; no big-bang refactor |
 | Cost | No paid data services. OpenAI opt-in, usage-based, server-side key only, hard-capped |
 | Acceptance (every milestone) | Regression tests, historical-data integrity and backup compatibility are mandatory acceptance criteria |
@@ -285,6 +286,7 @@ interface TestingPlan {
 - **Idempotency is best effort:** the local key `hash(parserVersion, promptVersion, model, normalizedInput)` prevents repeats on one device and, once synced, across devices; it does **not** prevent duplicates from concurrent requests on two devices, a client retry after a server-side timeout, or a request completing after the client gave up. AI_REVIEW.md documents these cases; the hard spend limit bounds their cost.
 - `store: false`, usernames anonymized client-side and re-checked server-side, log text treated as data.
 - AI review requires Dexie Cloud sign-in; the rest of the app is unaffected and works offline.
+- **Data requests (Mario, 2026-11-29):** the review agent can ask for the data the app already holds instead of receiving one fixed payload. It does so through a closed list of read-only, purpose-specific tools (no free queries, no writes), each with a Zod-validated input, a bounded output and a per-review call cap. Candidates, to be fixed in the M6 plan: the user's series and games for a deck version, plan or matchup; testing plan progress and analysis (6.8); deck versions and lists; meta archetype shares, official records and valid pairing records for a filter (6.3) with their coverage; tournament standings and decklists for an archetype (M3 cache); card knowledge (6.11). The tools run on the client against local data, because the server holds none; results go back through the same authenticated endpoint, anonymized, sized and counted against `AI_MAX_INPUT_BYTES`. Every tool result carries its provenance and coverage so findings can cite it. The player diagnosis rule of 6.13 still applies, and the review record stores which tools were called.
 
 ### 6.13 AI review entity (M6)
 As previously specified: per-game reviews and separate `kind: 'series'` syntheses; player diagnosis never sent in the first pass; reviews never overwrite match fields; feedback stored per finding; deleting a game deletes its reviews in the same transaction with undo; stale when inputs change.
@@ -343,7 +345,7 @@ Matchup matrix (6.3 rules), trends, archetype detail, personal benchmarking (6.1
 6.11. Dependency of M6.
 
 ### M6 · AI review foundation
-AI_REVIEW.md, parser v2 (`observed | inferred | unknown`), server card knowledge from M5a, provider interface (OpenAI Responses + Structured Outputs + Zod), auth and limits (6.12), `aiReviews`, opt-in consent, one-game manual review, eval fixtures scaffold.
+AI_REVIEW.md, parser v2 (`observed | inferred | unknown`), server card knowledge from M5a, provider interface (OpenAI Responses + Structured Outputs + Zod), auth and limits (6.12), read-only data request tools over personal and meta data (6.12), `aiReviews`, opt-in consent, one-game manual review, eval fixtures scaffold.
 
 ### M7 · Strategic review · M5b · Deck Intelligence · M8 · Player intelligence
 Contract level only, as in the original brief; designed when reached.

@@ -2,11 +2,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest'
 import 'fake-indexeddb/auto'
 import { render, screen, fireEvent, within, cleanup, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import MatchHistory from './MatchHistory'
-import type { MatchLog, SeriesRow, Session } from '../types'
-import { UndoConflictError, type Mutation } from '../db/seriesRepo'
+import type { MatchLog, SeriesRow, Session, TestingPlan } from '../types'
+import { UndoConflictError, undo as repoUndo, type Mutation } from '../db/seriesRepo'
 import { db } from '../db/database'
 
 const mutation = {
@@ -20,7 +20,8 @@ let seeded: MatchLog[] = []
 vi.mock('../hooks/useMatches', () => ({
   useMatches: () => ({ matches: seeded, loading: false, deleteSeries, undo }),
 }))
-vi.mock('../hooks/useIsDesktop', () => ({ useIsDesktop: () => true }))
+let desktop = true
+vi.mock('../hooks/useIsDesktop', () => ({ useIsDesktop: () => desktop }))
 // The Toaster lives in App, so assert on the toast the page raises.
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
@@ -442,5 +443,183 @@ describe('History with logs from before series tracking existed', () => {
   it('keeps unmigrated logs listed separately', async () => {
     await renderHistory()
     expect(screen.getAllByText('Gardevoir ex')).toHaveLength(2)
+  })
+})
+
+function testingPlan(overrides: Partial<TestingPlan> = {}): TestingPlan {
+  return {
+    id: 'p1', name: 'Gardevoir campaign', deckId: 'd1', deckVersionId: 'v1', deckName: 'Dragapult Dusknoir',
+    versionLabel: 'v1.0.0', hypothesis: 'Beats Gardevoir', format: 'bo1',
+    targets: [{ archetypeId: 'gardevoir', archetypeName: 'Gardevoir ex', targetMatches: 5 }],
+    skillObjectives: [], origin: { kind: 'manual' }, revisions: [], status: 'active',
+    // Created after the logs below, so adding them is retroactive.
+    createdAt: '2026-08-20T00:00:00.000Z', updatedAt: '2026-08-20T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+type ToastOptions = { action: { label: string; onClick: () => void } }
+
+function lastToastOptions(): ToastOptions {
+  const calls = vi.mocked(toast.success).mock.calls
+  return calls[calls.length - 1][1] as ToastOptions
+}
+
+describe('History plan membership', () => {
+  // A legacy BO1 played with the plan's version: no series row yet.
+  const legacy = () => game({ id: 'solo', seriesId: 'solo-series', bestOf: 1, myDeckId: 'd1', myDeckVersionId: 'v1' })
+
+  beforeEach(async () => {
+    n = 0
+    vi.mocked(toast.success).mockClear()
+    vi.mocked(toast.error).mockClear()
+    // Membership undo runs against the real database.
+    undo.mockReset()
+    undo.mockImplementation(repoUndo)
+    await Promise.all([db.matchLogs.clear(), db.testingPlans.clear()])
+    seeded = [legacy()]
+    await db.matchLogs.bulkAdd(seeded)
+  })
+  afterEach(async () => {
+    await Promise.all([db.matchLogs.clear(), db.testingPlans.clear()])
+  })
+
+  it('History add to plan tags retroactive', async () => {
+    await db.testingPlans.add(testingPlan())
+    await renderHistory()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to plan…' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('radio', { name: 'Gardevoir campaign' }).getAttribute('aria-checked')).toBe('true')
+    expect(within(dialog).getByText(/tagged as added retroactively/)).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add to plan' }))
+
+    await waitFor(async () => expect((await db.series.get('solo-series'))?.testingPlanId).toBe('p1'))
+    const row = await db.series.get('solo-series')
+    expect(row?.verification).toBe('legacy_assumed')
+    expect(row?.addedToPlanAt).toBeTruthy()
+    expect(await screen.findByText('Added retroactively')).toBeTruthy()
+    expect(screen.getByText('Plan · Gardevoir campaign')).toBeTruthy()
+
+    const options = lastToastOptions()
+    expect(options.action.label).toBe('Undo')
+    options.action.onClick()
+    await waitFor(async () => expect(await db.series.get('solo-series')).toBeUndefined())
+  })
+
+  it('does not call a match retroactive when it was played after the plan was created', async () => {
+    await db.testingPlans.add(testingPlan({ createdAt: '2026-08-01T00:00:00.000Z' }))
+    await renderHistory()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to plan…' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).queryByText(/retroactively/)).toBeNull()
+  })
+
+  it('History remove from plan clears it', async () => {
+    await db.testingPlans.add(testingPlan())
+    const row: SeriesRow = {
+      ...seriesRow({ id: 'solo-series', bestOf: 1, end: 'decided', resultOverride: undefined }),
+      myDeckId: 'd1', myDeckVersionId: 'v1', testingPlanId: 'p1', addedToPlanAt: '2026-08-21T00:00:00.000Z',
+    }
+    await db.series.add(row)
+    await renderHistory()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove from plan' }))
+
+    await waitFor(async () => expect((await db.series.get('solo-series'))?.testingPlanId).toBeUndefined())
+    expect((await db.series.get('solo-series'))?.addedToPlanAt).toBeUndefined()
+    await waitFor(() => expect(screen.queryByText('Plan · Gardevoir campaign')).toBeNull())
+
+    const options = lastToastOptions()
+    expect(options.action.label).toBe('Undo')
+    options.action.onClick()
+    await waitFor(async () => expect((await db.series.get('solo-series'))?.testingPlanId).toBe('p1'))
+  })
+
+  it('flags a plan that is not on this device as missing and clears the link', async () => {
+    await db.testingPlans.add(testingPlan())
+    await db.series.add({
+      ...seriesRow({ id: 'solo-series', bestOf: 1, end: 'decided', resultOverride: undefined }),
+      myDeckId: 'd1', myDeckVersionId: 'v1', testingPlanId: 'deleted-elsewhere',
+    })
+    await renderHistory()
+
+    expect(await screen.findByText('Plan missing')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Add to plan…' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear plan link' }))
+    await waitFor(async () => expect((await db.series.get('solo-series'))?.testingPlanId).toBeUndefined())
+    expect(lastToastOptions().action.label).toBe('Undo')
+  })
+
+  it('offers no plan that would refuse the match', async () => {
+    await db.testingPlans.bulkAdd([
+      testingPlan({ id: 'other-version', deckVersionId: 'v2' }),
+      testingPlan({ id: 'bo3-only', format: 'bo3' }),
+      testingPlan({ id: 'archived', status: 'archived' }),
+    ])
+    await renderHistory()
+    await screen.findByText('Gardevoir ex')
+    expect(screen.queryByRole('button', { name: 'Add to plan…' })).toBeNull()
+  })
+})
+
+describe('History review entry points', () => {
+  const LOG = 'Turn # 1 - player-01\'s Turn'
+
+  function ReviewTarget() {
+    const { id } = useParams<{ id: string }>()
+    return <p>{`review of ${id}`}</p>
+  }
+
+  async function renderWithRoutes() {
+    render(
+      <MemoryRouter initialEntries={['/history']}>
+        <Routes>
+          <Route path="/history" element={<MatchHistory />} />
+          <Route path="/history/:id/review" element={<ReviewTarget />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.queryByLabelText('Loading history')).toBeNull())
+  }
+
+  beforeEach(() => {
+    n = 0
+    seeded = [
+      game({ id: 'solo', seriesId: 'bo1', bestOf: 1, gameNumber: undefined, opponentDeck: 'Charizard ex', gameLog: LOG }),
+      game({ id: 'g1', seriesId: 'bo3', gameNumber: 1, result: 'win' }),
+      game({ id: 'g2', seriesId: 'bo3', gameNumber: 2, result: 'loss', gameLog: LOG }),
+    ]
+  })
+  afterEach(() => { desktop = true })
+
+  it.each([['desktop', true], ['mobile', false]])(
+    'a game with an imported log offers Review and navigates to its review (%s)',
+    async (_layout, isDesktop) => {
+      desktop = isDesktop
+      await renderWithRoutes()
+      fireEvent.click(screen.getByRole('button', { name: 'Review with AI' }))
+      expect(await screen.findByText('review of solo')).toBeTruthy()
+      cleanup()
+
+      await renderWithRoutes()
+      fireEvent.click(screen.getByText('Gardevoir ex'))
+      expect(screen.getAllByRole('button', { name: 'Review with AI' })).toHaveLength(2)
+      fireEvent.click(within(screen.getByText('G2').closest('div') as HTMLElement).getByRole('button', { name: 'Review with AI' }))
+      expect(await screen.findByText('review of g2')).toBeTruthy()
+    },
+  )
+
+  it('a game without a log has no Review action', async () => {
+    seeded = [
+      game({ id: 'solo', seriesId: 'bo1', bestOf: 1, gameNumber: undefined, opponentDeck: 'Charizard ex' }),
+      game({ id: 'g1', seriesId: 'bo3', gameNumber: 1, result: 'win', gameLog: '   ' }),
+      game({ id: 'g2', seriesId: 'bo3', gameNumber: 2, result: 'loss' }),
+    ]
+    await renderWithRoutes()
+    fireEvent.click(screen.getByText('Gardevoir ex'))
+    expect(screen.getByText('G1')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Review with AI' })).toBeNull()
   })
 })
