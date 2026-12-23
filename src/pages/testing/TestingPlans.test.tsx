@@ -84,6 +84,7 @@ function renderAt(path: string) {
       <Routes>
         <Route path="/testing" element={<TestingPlans />} />
         <Route path="/testing/new" element={<TestingPlanForm />} />
+        <Route path="/testing/from-meta" element={<div>Meta plan builder</div>} />
         <Route path="/testing/:planId/edit" element={<TestingPlanForm />} />
         <Route path="/testing/:planId" element={<div>Plan detail</div>} />
       </Routes>
@@ -188,6 +189,15 @@ describe('Plan list (mobile)', () => {
     expect(within(card).queryByText('No data')).toBeNull()
   })
 
+  it('target names follow the live catalog, as on the plan detail', async () => {
+    await createPlan(PLAN)
+    await db.archetypes.put({ ...GARDEVOIR, name: 'Gardevoir ex (renamed)' })
+    renderAt('/testing')
+    const card = await screen.findByRole('link', { name: /Gardevoir test/ })
+    await waitFor(() => expect(within(card).getByText('Gardevoir ex (renamed)')).toBeTruthy())
+    expect(within(card).getByRole('img', { name: 'Gardevoir ex (renamed): 0 of 5 matches' })).toBeTruthy()
+  })
+
   it('lays plans out as bento tiles, the first active plan largest, with the new-plan link in reach', async () => {
     await createPlan(PLAN)
     await createPlan({ ...PLAN, name: 'Second plan' })
@@ -196,6 +206,25 @@ describe('Plan list (mobile)', () => {
     const sizes = screen.getAllByRole('link').filter(l => l.hasAttribute('data-size')).map(l => l.getAttribute('data-size'))
     expect(sizes.sort()).toEqual(['2x1', '2x2'])
     expect(screen.getByRole('link', { name: 'New plan' }).getAttribute('href')).toBe('/testing/new')
+  })
+
+  it('From meta opens the builder', async () => {
+    renderAt('/testing')
+    const link = await screen.findByRole('link', { name: 'From meta' })
+    expect(link.getAttribute('href')).toBe('/testing/from-meta')
+    fireEvent.click(link)
+    expect(await screen.findByText('Meta plan builder')).toBeTruthy()
+    expect(screen.getByTestId('where').textContent).toBe('/testing/from-meta')
+  })
+
+  it('header actions wrap on a phone and stay touchable', async () => {
+    renderAt('/testing')
+    const actions = (await screen.findByRole('link', { name: 'From meta' })).parentElement as HTMLElement
+    expect(actions.className).toContain('flex-wrap')
+    expect(actions.className).not.toContain('shrink-0')
+    for (const name of ['Import template', 'From meta', 'New plan']) {
+      expect(screen.getByRole(name === 'Import template' ? 'button' : 'link', { name }).className).toContain('h-11')
+    }
   })
 
   it('opens the plan detail from its card', async () => {

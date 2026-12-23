@@ -1,0 +1,15 @@
+{
+  "id": "me03",
+  "name": "Perfect Order",
+  "logo": "https://assets.tcgdex.net/en/me/me03/logo",
+  "abbreviation": { "official": "POR" },
+  "cardCount": { "total": 124, "official": 88 },
+  "releaseDate": "2026-03-27",
+  "serie": { "id": "me", "name": "Mega Evolution" },
+  "legal": { "standard": false, "expanded": false },
+  "cards": [
+    { "id": "me03-001", "localId": "001", "name": "Spinarak", "image": "https://assets.tcgdex.net/en/me/me03/001" },
+    { "id": "me03-002", "localId": "002", "name": "Ariados", "image": "https://assets.tcgdex.net/en/me/me03/002" },
+    { "id": "me03-003", "localId": "003", "name": "Pineco", "image": "https://assets.tcgdex.net/en/me/me03/003" }
+  ]
+}

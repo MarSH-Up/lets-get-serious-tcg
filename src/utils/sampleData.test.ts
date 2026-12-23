@@ -1,15 +1,16 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { db } from '../db/database'
 import { loadSampleData, removeSampleData, isSampleId } from './sampleData'
 import { groupIntoSeries } from './series'
 import { planProgress } from '../stats/planStats'
+import { sampleReview } from '../ai/reviews/__fixtures__/review'
 import type { MatchLog, TestingPlan } from '../types'
 
 const NOW = new Date('2026-08-24T12:00:00.000Z')
 
 async function clearAll() {
-  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear(), db.decks.clear(), db.deckVersions.clear(), db.testingPlans.clear()])
+  await Promise.all([db.matchLogs.clear(), db.series.clear(), db.sessions.clear(), db.decks.clear(), db.deckVersions.clear(), db.testingPlans.clear(), db.aiReviews.clear()])
 }
 
 describe('loadSampleData', () => {
@@ -154,6 +155,49 @@ describe('removeSampleData', () => {
 
     expect((await db.decks.toArray()).map(d => d.id)).toEqual(['my-real-deck'])
     expect((await db.matchLogs.toArray()).map(m => m.id)).toEqual(['my-real-game'])
+  })
+})
+
+describe('removeSampleData and AI reviews', () => {
+  beforeEach(clearAll)
+
+  it('removes the reviews of the removed sample games and series, and keeps the others', async () => {
+    await loadSampleData(NOW)
+    const [sampleGame] = await db.matchLogs.toArray()
+    await db.aiReviews.bulkPut([
+      sampleReview({ id: 'of-sample-game', gameId: sampleGame.id, seriesId: sampleGame.seriesId as string, inputHash: 'a' }),
+      sampleReview({ id: 'of-sample-series', kind: 'series', gameId: undefined, seriesId: sampleGame.seriesId as string, inputHash: 'b' }),
+      sampleReview({ id: 'of-real-game', gameId: 'my-real-game', seriesId: 'real', inputHash: 'c' }),
+    ])
+
+    await removeSampleData()
+
+    expect((await db.aiReviews.toArray()).map(r => r.id)).toEqual(['of-real-game'])
+  })
+
+  it('also removes sample reviews whose game or series is already gone', async () => {
+    await db.aiReviews.bulkPut([
+      sampleReview({ id: 'orphan-game', gameId: 'sample-game-gone', seriesId: 'real-series', inputHash: 'a' }),
+      sampleReview({ id: 'orphan-series', kind: 'series', gameId: undefined, seriesId: 'sample-series-gone', inputHash: 'b' }),
+      sampleReview({ id: 'of-real-game', gameId: 'my-real-game', seriesId: 'real', inputHash: 'c' }),
+    ])
+
+    await removeSampleData()
+
+    expect((await db.aiReviews.toArray()).map(r => r.id)).toEqual(['of-real-game'])
+  })
+
+  it('is one transaction: a failure part way removes nothing', async () => {
+    await loadSampleData(NOW)
+    const [sampleGame] = await db.matchLogs.toArray()
+    await db.aiReviews.put(sampleReview({ id: 'of-sample-game', gameId: sampleGame.id, seriesId: sampleGame.seriesId as string }))
+    const before = { games: await db.matchLogs.count(), reviews: await db.aiReviews.count(), plans: await db.testingPlans.count() }
+    const failing = vi.spyOn(db.decks, 'bulkDelete').mockRejectedValueOnce(new Error('disk full'))
+
+    await expect(removeSampleData()).rejects.toThrow('disk full')
+    failing.mockRestore()
+
+    expect({ games: await db.matchLogs.count(), reviews: await db.aiReviews.count(), plans: await db.testingPlans.count() }).toEqual(before)
   })
 })
 

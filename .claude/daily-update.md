@@ -74,3 +74,58 @@ Developer: Mario
 - Mobile is now the priority: every feature must work on the phone. Fixed the History chips, buttons and correction dialog for small screens; a full mobile audit found older gaps (Stats and Sessions hard to reach on the phone, Import log layout) to fix before Testing Lab
 - Prepared the foundation to read tournament data from Limitless Play without an API key, and documented the environment variables and how to check multi-device sync
 - App version is now v1.5.0 (not deployed)
+- Backups are now version 4: they also carry your archetype mappings, your competitive periods and the periods you picked by hand for tournaments. Older backups (versions 1 to 3) still restore and leave those untouched
+- The export screen can now include your hand-imported official results ("Include imported official datasets"); restoring brings back the ones missing on this device and skips those already there. Downloaded Limitless tournament data never goes in the backup, since it can be downloaded again
+- Restoring a backup never replaces an archetype mapping you chose by hand with an automatic one
+- Fixed: restoring an older backup over an existing testing plan no longer wipes its revision history
+- Documented how tournament downloads work (request budget, queue order, when a tournament counts as finished) and the official results file format, with an example
+- New Meta section, on the phone and on desktop: see which archetypes are most played in recent Limitless Play tournaments, with each share, how many entries it is based on, and "No data" instead of 0% when there is nothing to count
+- Meta filters: source, dates or competitive period, minimum players, online or in person, best-of, phase, status, organizer and country. A shared link keeps its filters
+- The app asks once before the first big download and shows how many tournaments, requests and minutes it will take. It now waits until it has found the tournaments before letting you say yes, and offers Retry if finding them failed. Widening the filters asks again before downloading more; narrowing them never deletes anything
+- Downloads stay within Limitless limits (40 requests every 5 minutes, and a full 5 minute pause if Limitless asks to slow down) and only run while the app is open. From Coverage you can pause, resume, retry failed downloads or clear the downloaded data, and each of these now tells you when it fails
+- Coverage shows what the figures are based on: tournaments found, details, standings, pairings and decklists downloaded, pending requests and the time left
+- Tournaments list: browse every matching tournament, see what is already downloaded, select several and download them after seeing the request count and time
+- Tournament page: standings with the official record, metagame share, pairings by round (byes and double losses counted apart), decklists and top cut. You can change an archetype mapping or the tournament's period, and confirm or reject "same event" suggestions. Going back keeps your filters
+- Live tournaments keep updating: an event still being played is downloaded again every hour until it finishes, plus once after, can be refreshed by hand, and its metagame reads "Provisional"
+- Competitive periods (rotations) can be viewed and edited, and a tournament can be pinned to a period by hand
+- Official results can be imported by hand from a JSON file. The import screen now lists past imports and can delete one after you confirm, which removes it from every view and from future backups
+- A connection that drops in the middle of a download is now retried on its own instead of failing for good
+- App version is now v1.7.0 (not deployed)
+- Clicking a player's name in a tournament's standings opens that player's decklist
+- Second on-screen check of the Meta section on desktop and phone size: tournament list, decklists, copy list, official import and its delete, filters and empty states all behave as expected; two small visual touch-ups (dates stay on one line, shorter Filters tile text)
+
+Date: 2026-11-30
+Developer: Mario
+
+- Connected testing (M4) is wired into the app. The Meta page now has four new tiles: Matchups (how each archetype does against each other one, from tournament pairings), Trends (share and win rate week by week), You vs the field (your own results with a deck against the same matchups in the field) and Snapshots
+- The Meta page can save a snapshot of what it shows ("Save snapshot" next to All archetypes) and opens it right away; a saved snapshot never changes afterwards, even after clearing downloaded data
+- Matchups, Trends and the archetype page now describe mirror matches with the same words and numbers, and share one "Include mirrors" switch
+- An archetype page now says plainly that decklists without a standing belong to no archetype
+- Clear all data in Settings also removes saved snapshots
+- Backups now include saved snapshots, deck archetypes and where a plan came from. Restoring an older backup still works, never changes a saved snapshot, and keeps a plan made from a snapshot even when that snapshot is gone
+- Documented how the matchup numbers, snapshots, benchmark and plans from the meta are computed, and listed the cloud sync checks for snapshots that still need Mario's test database
+- App version is now v1.8.0 (not deployed)
+
+Date: 2026-12-07
+Developer: Mario
+
+- Card knowledge (M5a) is wired into the app. Settings has a new "Card data" section: tap "Check card data" to see which card data the app has (version, source and licence, how many cards and sets, and which cards are incomplete). It only loads when tapped
+- The real card data file has not been built yet because it needs internet access from Mario's machine, so for now the section says card data is not available on this build yet. Nothing else in the app depends on it
+- Wrote CARD_KNOWLEDGE.md: where the card data comes from, its licence, how to build and refresh it, what is known to be missing, and a list of things Mario still has to confirm after the first real build
+- Card knowledge is ready for the AI review (M6) to use as soon as the file exists
+- App version is now v1.9.0 (not deployed)
+- Backups are checked more carefully: a backup with a damaged saved snapshot is refused as a whole, and a damaged snapshot already on the device shows as "This snapshot cannot be read" with a Delete button instead of breaking the Snapshots page
+- Clear all data in Settings now says it also deletes saved meta snapshots, and points to the full export (JSON) as the backup to make first
+- The full export now works for someone who only has saved snapshots, plans or archetype choices; restoring says that saved snapshots are never changed, and warns about any restored snapshot larger than 1 MB
+
+Date: 2026-12-08
+Developer: Mario
+
+- AI review (M6) is wired into the app. In History, a game that has an imported PTCG Live log now shows "Review with AI"; it opens that game's review screen. Games without a log show nothing new
+- Settings has a new "AI review" section that says whether AI review is available and lets Mario turn the consent on or off for this device. There is no place to type a key: the key lives only on the server
+- AI review stays off for real use. It waits for Mario's checklist in AI_REVIEW.md: the sync checks, the OpenAI project with an enforced spending limit, the Vercel settings and, before anything else, the check that a sign-in from another database is refused. Until then only the local practice mode works (start the app with AI_DEV_MOCK=true), which shows a fixed sample review and costs nothing
+- Backups now include AI reviews with Mario's answers to each finding. Restoring keeps the newer answer for each finding, and older backups still restore as before
+- Clear all data also deletes AI reviews, and removing the sample data deletes the reviews of the sample games
+- The consent text changed earlier to say exactly what is sent, so every device will ask for consent again
+- Updated AI_REVIEW.md, ENVIRONMENT.md, DATA_MODEL.md, PLAN.md and the sync checklist (four new AI review sync checks for Mario's test database)
+- App version is now v1.10.0 (not deployed)

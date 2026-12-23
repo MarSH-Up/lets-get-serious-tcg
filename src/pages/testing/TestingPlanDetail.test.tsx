@@ -6,10 +6,11 @@ import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import TestingPlanDetail from './TestingPlanDetail'
 import { planLogUrl, startPlanSession } from './planSession'
 import { db } from '../../db/database'
-import { createPlan, type PlanInput } from '../../db/testingPlanRepo'
+import { createPlan, updatePlan, type PlanInput, type PlanOriginDraft } from '../../db/testingPlanRepo'
 import { createSeries, type NewSeriesInput } from '../../db/seriesRepo'
 import { useActiveSession } from '../../store/useActiveSession'
-import type { Archetype, Deck, DeckVersion, Session, TestingPlan } from '../../types'
+import { sampleSnapshot } from '../../meta/__fixtures__/snapshot'
+import type { Archetype, Deck, DeckVersion, MetaSnapshot, Session, TestingPlan } from '../../types'
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
 
@@ -118,7 +119,7 @@ beforeEach(async () => {
   await db.open()
   await Promise.all([
     db.matchLogs.clear(), db.sessions.clear(), db.decks.clear(), db.deckVersions.clear(),
-    db.series.clear(), db.testingPlans.clear(), db.archetypes.clear(),
+    db.series.clear(), db.testingPlans.clear(), db.archetypes.clear(), db.metaSnapshots.clear(),
   ])
   await db.decks.add(DECK)
   await db.deckVersions.bulkAdd([V1, V2])
@@ -376,5 +377,86 @@ describe('startPlanSession', () => {
     await db.deckVersions.delete('v1')
     await expect(startPlanSession(plan, 'Home')).rejects.toThrow('This version was deleted')
     expect(await db.sessions.count()).toBe(0)
+  })
+})
+
+describe('plan origin card', () => {
+  const ORIGIN: PlanOriginDraft = {
+    kind: 'meta',
+    snapshotId: 'snap-1',
+    strategy: 'share',
+    params: {
+      budget: 8,
+      topN: 4,
+      minShare: 0.02,
+      minPerTarget: 1,
+      allocation: [{ archetypeId: 'a1', matches: 5 }, { archetypeId: 'a2', matches: 3 }],
+    },
+  }
+
+  async function metaPlan(): Promise<TestingPlan> {
+    await db.metaSnapshots.add(sampleSnapshot({ name: 'Weekly meta' }))
+    return createPlan(planInput(), ORIGIN)
+  }
+
+  it('meta plan shows snapshot, strategy and methodology', async () => {
+    const plan = await metaPlan()
+    renderDetail(plan)
+
+    // The same day the snapshot pages show: the UTC day of the save.
+    const link = await screen.findByRole('link', { name: 'From snapshot Weekly meta · saved 2026-11-29' }, SLOW)
+    expect(link.getAttribute('href')).toBe('/meta/snapshots/snap-1')
+    expect(screen.getByText('By meta share · budget 8 matches')).toBeTruthy()
+    const { methodology } = sampleSnapshot()
+    for (const value of [methodology.statsDefinitions, methodology.aggregationRules, methodology.exclusionRules, methodology.allocationAlgorithm, methodology.mappingSet]) {
+      expect(screen.getByText(value)).toBeTruthy()
+    }
+    expect(screen.queryByText('Targets edited after allocation')).toBeNull()
+  })
+
+  it('plan whose snapshot is missing says so', async () => {
+    const plan = await metaPlan()
+    await db.metaSnapshots.delete('snap-1')
+    renderDetail(plan)
+
+    expect(await screen.findByText('Snapshot missing (deleted, or not synced to this device yet)', {}, SLOW)).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /From snapshot/ })).toBeNull()
+    expect(screen.getByText('By meta share · budget 8 matches')).toBeTruthy()
+    expect(screen.getByText(sampleSnapshot().methodology.mappingSet)).toBeTruthy()
+    expect((await db.testingPlans.get(plan.id))?.origin.kind).toBe('meta')
+  })
+
+  it('a plan whose stored snapshot cannot be read treats it as missing', async () => {
+    const plan = await metaPlan()
+    await db.metaSnapshots.put({ id: 'snap-1', name: 'Damaged', createdAt: '2026-11-29T12:00:00.000Z' } as unknown as MetaSnapshot)
+    renderDetail(plan)
+    expect(await screen.findByText('Snapshot missing (deleted, or not synced to this device yet)', {}, SLOW)).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /From snapshot/ })).toBeNull()
+    expect(screen.getByText('By meta share · budget 8 matches')).toBeTruthy()
+  })
+
+  it('reads the same after the snapshot is renamed or its data changes elsewhere', async () => {
+    const plan = await metaPlan()
+    await db.metaSnapshots.update('snap-1', { methodology: { ...sampleSnapshot().methodology, statsDefinitions: 'later/2' } })
+    renderDetail(plan)
+
+    expect(await screen.findByText(sampleSnapshot().methodology.statsDefinitions, {}, SLOW)).toBeTruthy()
+    expect(screen.queryByText('later/2')).toBeNull()
+  })
+
+  it('edited targets are flagged', async () => {
+    const plan = await metaPlan()
+    await updatePlan(plan.id, { targets: [{ archetypeId: 'a1', archetypeName: 'Gardevoir ex', targetMatches: 6 }, { archetypeId: 'a2', archetypeName: 'Charizard ex', targetMatches: 3 }] })
+    renderDetail(plan)
+
+    expect(await screen.findByText('Targets edited after allocation', {}, SLOW)).toBeTruthy()
+  })
+
+  it('manual plan shows no origin card', async () => {
+    const plan = await createPlan(planInput())
+    renderDetail(plan)
+
+    await row('Gardevoir ex')
+    expect(screen.queryByText('Where these targets came from')).toBeNull()
   })
 })

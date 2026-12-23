@@ -1,13 +1,13 @@
 # Let's Get Serious — Data Model & Stats Reference
 
 > Working document for probability analysis and future stats features.
-> Generated from codebase audit, May 2026. Updated for M1 (Data Integrity) and M2 (Testing Lab), v1.6.0.
+> Generated from codebase audit, May 2026. Updated for M1 (Data Integrity), M2 (Testing Lab), M3 (Meta Intelligence), M4 (Connected testing), M5a (Card knowledge) and M6 (AI review foundation), v1.10.0.
 
 ---
 
 ## Storage
 
-Local-first: all data lives in **IndexedDB** via Dexie (`pokemon-tracker` database) and works fully offline. Optional Dexie Cloud sync (see `ENVIRONMENT.md`). The current schema is **v5** (`src/db/schema.ts`).
+Local-first: all data lives in **IndexedDB** via Dexie (`pokemon-tracker` database) and works fully offline. Optional Dexie Cloud sync (see `ENVIRONMENT.md`). The current schema is **v8** (`src/db/schema.ts`). Downloaded and imported tournament data lives in a second, never-synced database, `lgs-meta` (see Meta Intelligence (M3), below).
 
 | Table | Key | Indexes |
 |---|---|---|
@@ -18,8 +18,13 @@ Local-first: all data lives in **IndexedDB** via Dexie (`pokemon-tracker` databa
 | `archetypes` | `id` | `name`, `source` (v2) |
 | `series` | `id` | `sessionId`, `myDeckVersionId`, `createdAt` (v4), `testingPlanId` (v5) |
 | `testingPlans` | `id` | `status`, `deckVersionId`, `createdAt` (v5) |
+| `archetypeMappings` | `id` | `archetypeId`, `provider` (v6) |
+| `competitivePeriods` | `id` | `effectiveFrom` (v6) |
+| `tournamentPeriodOverrides` | `id` | `tournamentId` (v6) |
+| `metaSnapshots` | `id` | `createdAt` (v7) |
+| `aiReviews` | `id` | `gameId`, `seriesId`, `inputHash`, `createdAt` (v8) |
 
-Schema versions: v3 backfills `seriesId` in an `upgrade()`. **v4 and v5 only declare new indexes and tables; they have no `upgrade()` transform.** With Dexie Cloud, rows must not be rewritten during a schema upgrade, so missing links are filled afterwards by the idempotent reconciliation (see MatchLog, below).
+Schema versions: v3 backfills `seriesId` in an `upgrade()`. **v4 to v8 only declare new indexes and tables; they have no `upgrade()` transform.** With Dexie Cloud, rows must not be rewritten during a schema upgrade, so missing links are filled afterwards by the idempotent reconciliation (see MatchLog, below).
 
 ### Archetype (v2)
 
@@ -382,6 +387,199 @@ The archetype seeding fix (the hook no longer writes the bundled seed inside its
 
 ---
 
+## Meta Intelligence (M3)
+
+Tournament data from Limitless Play (downloaded) and from official datasets (imported by hand), with archetype mapping and competitive periods. Provider, queue, budget and dataset format: `LIMITLESS_INTEGRATION.md`. Routes: `/meta` (Overview), `/meta/tournaments` (Explorer), `/meta/tournaments/:id` (Detail).
+
+### Personal tables (schema v6, synced, in the backup)
+
+Ids are deterministic so two devices converge.
+
+| Table | Fields | Notes |
+|---|---|---|
+| `archetypeMappings` | `id` = `${provider}:${externalId}`, `provider`, `externalId`, `archetypeId`, `mappedBy` (`auto` \| `user`), `createdAt`, `updatedAt` | Which local archetype an external archetype counts as. Automatic sync only adds rows (exact id or exact name match); it never edits or deletes one, so a `user` mapping always wins |
+| `competitivePeriods` | `id`, `name`, `format`, `platform` (`live` \| `in_person` \| `any`), `effectiveFrom`, `effectiveTo?` (YYYY-MM-DD, inclusive), `legalExpansions[]`, `regulationMarks[]`, `source` (`bundled` \| `user`), `verification` (`verified` \| `unverified`), `version` | Seeded from `src/data/competitivePeriodSeed` at startup (`ensurePeriodSeed()`): missing bundled rows are added, bundled rows with a lower `version` are replaced, `user` rows are never touched. Editing a bundled period turns it into a `user` row with `version + 1` |
+| `tournamentPeriodOverrides` | `id` = `tournamentId`, `tournamentId`, `periodId`, `createdAt`, `updatedAt` | A period chosen by hand for one tournament. Resolution: override, else the covering period (UTC day of the start, platform that fits) with the latest start |
+
+Snapshot rule: anything personal that depends on external data stores its own copy, so clearing `lgs-meta` never changes a plan, a mapping or a period.
+
+### `lgs-meta` (separate database, never synced)
+
+A plain `Dexie('lgs-meta')` instance: never given the cloud addon and never in the backup, except the official imports the export opts into. Clearing a provider's cache drops its non-pinned tournaments, their child rows, its sync jobs and discovery runs; it keeps the rate budget, the queue pause flag, official imports and tournament links.
+
+| Table | Key | Indexes | Contents |
+|---|---|---|---|
+| `tournaments` | `id` | `provider`, `date`, `players`, `importId` | One record per source tournament (`limitless-play:<id>`, `manual-import:<source>:<externalId>`), with classification, phases, data levels held (`granularity`), provenance and `pinned` |
+| `standings` | `id` | `tournamentId` | Per-player record and archetype |
+| `decklists` | `id` | `tournamentId` | Per-player decklist |
+| `pairings` | `id` | `tournamentId` | Per-round pairings with a normalized outcome |
+| `aggregateMeta` | `id` | `tournamentId` | Archetype counts from an aggregate-only official dataset |
+| `aggregateMatchups` | `id` | `tournamentId` | Archetype-vs-archetype counts from an aggregate-only official dataset |
+| `externalArchetypes` | `id` | `provider` | External archetypes seen, for the mapping screen |
+| `syncJobs` | `id` | `status`, `[status+priority]`, `tournamentId` | Persistent queue, one job per request; holds the endpoint's status, `fetchedAt` and `lastError` |
+| `discoveryRuns` | `id` | `startedAt` | Tournament list paging runs |
+| `rateBudget` | `id` | | Request timestamps per provider and the 429 pause; never reset by reloads or cache clears |
+| `officialImports` | `id` | `importedAt` | Manual imports: source, levels, tournament ids and the validated dataset verbatim (`document`). Pinned: cache cleanup never deletes them |
+| `tournamentLinks` | `id` = sorted `${a}\|${b}` | `a`, `b`, `status` | Two records of the same event across sources; suggested, counted only once confirmed |
+| `syncState` | `id` | | Queue-wide pause flag (v2 of `lgs-meta`) |
+
+Meta filters are preferences: they live in localStorage (`lgs.meta.filters.v1`) and the URL, never in a database.
+
+---
+
+## Connected testing (M4)
+
+The meta becomes something to test against: a matchup matrix, weekly trends, an archetype page, "You vs the field" (benchmarking), saved snapshots and testing plans built from a snapshot. Every M4 view reads the local data only: it never downloads and never enqueues a download; missing data shows its coverage and links to `/meta` or `/meta/tournaments`, where the download prompts live. Routes: `/meta/matchups`, `/meta/trends`, `/meta/benchmark` (`?snapshot=`, `?archetype=`, `?version=`, `?format=bo1|bo3`), `/meta/archetypes/:id`, `/meta/snapshots`, `/meta/snapshots/:id`, `/testing/from-meta` (`?snapshot=`). The Meta overview links to them with the Matchups, Trends, You vs the field and Snapshots tiles, and its Top archetypes tile has **Save snapshot**.
+
+### Personal schema v7 (synced, in the backup)
+
+Schema v7 of `pokemon-tracker` only declares one new table, `metaSnapshots: '&id, createdAt'`, with no `upgrade()` and no data transformation (Dexie Cloud rule); versions 1 to 6 are unchanged. (v8 adds `aiReviews` for M6, documented with that milestone.) `lgs-meta` stays at v2.
+
+Two optional fields on existing rows, no migration:
+
+| Field | Meaning |
+|---|---|
+| `Deck.archetypeId?` | The competitive archetype the deck plays |
+| `DeckVersion.archetypeId?` | Overrides the deck's archetype for this version |
+
+**Effective archetype** of a version (`effectiveArchetypeId`, `src/stats/benchmark.ts`): its own `archetypeId`, else its deck's, else none. A version with none is left out of "You vs the field" and counted as unmapped.
+
+### `MetaSnapshot`
+
+A frozen copy of one meta view (`src/types/index.ts`, built by `buildSnapshot`, `src/meta/snapshotBuild.ts`, stored by `saveSnapshot`, `src/db/snapshotRepo.ts`).
+
+| Field | Content |
+|---|---|
+| `id`, `name`, `createdAt` | A UUID generated on save; a name of at most 80 characters |
+| `methodology` | The `MethodologyVersion` the figures were computed with (below) |
+| `filters` | The meta filters at save time |
+| `sources` | Every tournament counted: provider, external id, name, date, data levels held; sorted by date, then provider:externalId |
+| `period` | The current competitive period at save time (`id`, `name`, `version`) or null |
+| `coverage` | `tournaments`, `tournamentsWithData`, `totalEntries`, `classifiedEntries`, `pairingTournamentsWithData`, `totalPairings`, `validPairings`, optional `aggregateMatches`, `exclusions`, `provisional` |
+| `archetypes` | Per archetype: `entries`, the official record and its entries, and `nameAtTime` / `iconsAtTime` copied from the catalog; sorted by entries, then id |
+| `matchupCells` | The matrix cells with n > 0 |
+| `frozenMappings` | The archetype mappings in force at save time |
+| `dataRange` | UTC days: the filter window (`from`, `to`) and the first and last event in `sources` |
+
+**Immutable.** A snapshot is never edited and cannot be renamed. Rendering it never reads `lgs-meta`, the mappings or the live catalog, so clearing downloaded data, remapping an archetype or renaming a custom one leaves it exactly as saved. It cannot be deleted while a testing plan was made from it (the delete and the check share one transaction). A restore adds missing snapshots and never changes an existing one.
+
+**Exclusion keys.** `coverage.exclusions` stores prefixed keys: `pairing.*` (`multideck`, `phaseFiltered`, `bye`, `doubleLoss`, `unknownOutcome`, `unclassified`), `aggregate.*` (`mirror`, `unmapped`, `duplicate`, `phaseUnknown`) and `share.*` (`unclassified`, `multideck`). They are written and read only through `src/meta/snapshotExclusions.ts` (`snapshotExclusionsFromMatrix`, `snapshotShareExclusions`, `matrixExclusionsFromSnapshot`, `exclusionLabel`); a missing key reads as 0. The same module holds the one label table: the matrix's "Valid pairing record" sheet (`MATRIX_EXCLUSION_ROWS`) and the snapshot page name the same counts with the same words.
+
+**Size.** A snapshot syncs as one record. The save sheet shows its size; above 1 MB it warns "Large snapshot" and the button reads **Save anyway**.
+
+### Methodology versions
+
+`MethodologyVersion` (`src/meta/methodology.ts`) names the rule versions a figure was computed with (spec 6.9). A meta plan copies its snapshot's methodology. Bump a string when its rule changes.
+
+| Field | Current value |
+|---|---|
+| `statsDefinitions` | `lgs-stats-6.3/1` |
+| `aggregationRules` | `sum-then-divide/1` |
+| `exclusionRules` | `valid-pairing/2` |
+| `allocationAlgorithm` | `largest-remainder/1` |
+| `period` | `{ id, version }` of the current period, or null |
+| `mappingSet` | `ms1-` + FNV-1a 32 over the sorted `provider \t externalId \t archetypeId` lines of the frozen mappings, so the same set gives the same id in any order |
+
+### Matchup matrix
+
+Built by `buildMatrix` (`src/meta/matrix.ts`) over the deduplicated tournaments of the filters, rows in meta share order. It is the **Valid pairing record**; the official tournament record (standings) is never merged into it and never appears in a cell.
+
+- **Orientation.** Cell (A, B) holds every counted match of an A pilot against a B pilot, from A's side; each non-mirror match also adds its flip to (B, A). The rate is W / (W + L + T), so ties count in the denominator and an even matchup with ties shows both sides below 50%.
+- **Sources per tournament.** Individual pairings when held, else official aggregate matchup counts when held. A pairing counts when it has two players, both archetypes classified and a known outcome; exclusions, in precedence order: multideck event, other phase, bye, double loss, unknown outcome, unclassified archetype.
+- **Aggregate rows.** When both orientations of a pair are present, only the row whose resolved A < B counts and the other is a duplicate (each match counted once). Aggregate mirror rows and rows with an unmapped archetype are excluded and counted (the dataset's mirror semantics are unknown). Aggregate rows carry no phase: under a phase filter they are left out and counted as "without phase", and an aggregate-only tournament then has no matchup data.
+- **Mirrors.** A mirror match (A against A) with D decided and T tied matches is stored once as `{ W: D, L: D, T: 2T, n: D + T }`: the rate is 50% unless ties lower it, n is the number of mirror matches, and a mirror cell shows counts and rate with no interval.
+- **Overall rate and "Include mirrors".** An archetype's overall rate sums its non-mirror cells; the interval always uses non-mirror matches only. Mirrors are off by default (preference `lgs.meta.matrix.mirrors`, shared by the matrix, trends and archetype pages). When the Include mirrors switch is on, the rate counts each mirror match once as a win and once as a loss (a tied one twice as a tie) while n counts each mirror match once, so the rate cannot be re-derived from the line shown. One wording everywhere (`overallLine`, `src/components/meta/format.ts`): mirrors on, `4-1-1 non-mirror · n = 10` and "Includes 4 mirror matches; the interval uses non-mirror matches only"; mirrors off, `4-1-1 · n = 6` and "4 mirror matches not counted"; no mirror cell, no note. The mirror's own W-L-T are never printed.
+- **Coverage.** "Based on X of Y matching tournaments". Y = every tournament that matches the filters, **including those still waiting for details** (a setting, best-of or phase filter needs them; `buildMatrix` takes their number as `pending`), exactly as the Overview, Trends and the archetype page count them. X = tournaments with pairings, or with aggregate matchup counts when no phase filter is on. One rule for every page: the Overview, the matrix, the archetype hero and rate tile, the benchmark and the save sheet read the same line for the same filters.
+- **Provisional.** When X < Y (so whenever a tournament waits for details or has no matchup data) or a tournament is not completed. A snapshot stores `coverage.tournaments` = Y and `coverage.provisional` = the share's flag or any tournament waiting for details; its cells read provisional when that flag says so or when `pairingTournamentsWithData < tournaments`.
+- **Small sample.** n < 10.
+- **Desktop grid.** Defaults to the top 8 archetypes with chips 8 / 12 / All (preference `lgs.meta.matrix.topN`); headers stay visible while the grid scrolls. On a phone the row picker and the chosen archetype's matchups come first, and the same grid (same chips) follows in a scrollable region. Tapping a cell opens its sheet with the counts, rate, interval and coverage line.
+
+### Trends
+
+Weekly buckets start on Monday (UTC); a week clipped by the window shows its real range. Share per week = the archetype's entries / classified entries of that week. **"Small sample" also applies to weekly share cells**, with the week's classified entries as the sample (n < 10). The weekly win rate follows the matrix rules above, with the same Include mirrors switch and line.
+
+### Benchmarking ("You vs the field")
+
+`benchmark()` (`src/stats/benchmark.ts`, spec 6.10) puts my record against each opponent archetype next to the field's cell (A, B) of the matrix, where A is the archetype my version plays: never next to B's overall rate. It compares **every finalized match of the mapped versions, at any date**, with the field defined by the filters or by a snapshot (`?snapshot=`); the page states this basis. **BO1 / BO3 applies to my side only** (the field is the filtered meta). Excluded and counted, finalized series only: no version id, a version of another archetype, a version with no archetype (or no longer on this device), no opponent archetype. Not-finalized series never count. Descriptive only: no claim that a difference is significant.
+
+### Plans from the meta
+
+`/testing/from-meta` builds targets from a saved snapshot (`metaTargets`, `src/stats/metaPlan.ts`) with one of two strategies. Defaults: budget 30 matches, top 8 archetypes, at least 2% share, 1 match per target, 10 matches per cell.
+
+- **`share`**: weight = the archetype's entries.
+- **`matchup_risk`**: weight = entries × (L + T) / (W + L + T) of the cell (my deck's archetype, B), from the snapshot. A cell with fewer than the minimum matches is an **unknown matchup**: with `unknownCells: 'minimum'` it gets only the minimum, with `'exclude'` it is left out. **Unknown is never 50%.**
+
+`allocate()` (`src/stats/allocate.ts`, largest remainder): each target first gets its minimum; the rest of the budget is split by weight (weights scaled by the largest one, so no overflow or NaN); whole parts first, then the leftover matches by largest fractional remainder, ties to the smaller archetype id. Pure and deterministic, and a feasible result always sums to the budget exactly. Infeasible results are explained, never silent: `invalid_budget`, `no_candidates`, `budget_below_minimum` (with the total needed) and `zero_weight`. Unclassified entries are never allocated.
+
+The plan's targets stay editable. The plan stores `origin: { kind: 'meta', snapshotId, strategy, params, methodology }` (params: budget, topN, minShare, minPerTarget, the allocation, and for `matchup_risk` the deck archetype, minimum cell matches and unknown-cell policy). A plan whose snapshot is gone (deleted on another device, say) keeps its origin and targets and reads "Snapshot missing". Duplicating a plan keeps its meta origin; plan JSON templates carry no origin. Target names on the plan list and the plan detail come from the live archetype catalog (the stored `archetypeName` only when the archetype is gone); the origin card stays frozen to the snapshot.
+
+**Snapshot modes.** The matrix (`/meta/matchups?snapshot=`) and the benchmark (`/meta/benchmark?snapshot=`) link back to their snapshot and show opponent names as plain text, since the archetype page shows the current meta. The plan builder's back arrow returns to where it was opened from.
+
+### Preferences
+
+localStorage only: `lgs.meta.matrix.topN`, `lgs.meta.matrix.mirrors`.
+
+---
+
+## AI review foundation (M6)
+
+One imported game can be reviewed by a language model, on request, after a per-device consent. The review is stored as its own row and never changes a match, series, session, deck or plan field. How the review runs (server, limits, privacy, the owner's checklist): `AI_REVIEW.md`. Route: `/history/:id/review`; History offers **Review with AI** on games that have an imported log, and Settings has an "AI review" section (status and consent; no key field).
+
+### Personal schema v8 (synced, in the backup)
+
+Schema v8 of `pokemon-tracker` only declares `aiReviews: '&id, gameId, seriesId, inputHash, createdAt'`, with no `upgrade()` and no data transformation (Dexie Cloud rule); versions 1 to 7 are unchanged. Like every `pokemon-tracker` table, `aiReviews` syncs through Dexie Cloud when sync is on, and it is in the backup (bundle v6). Ids are `crypto.randomUUID()`. Consent is not a row: it is a per-device `localStorage` entry (`lgs.ai.consent.v1`, compared with `CONSENT_VERSION`, now 2) and never syncs, so one device never opts in another.
+
+### `AiReview`
+
+`src/ai/types.ts`. Only completed reviews are stored: a failed, refused or cancelled attempt leaves no row (a paid answer that arrives just after Cancel is still saved, and the screen says so).
+
+| Field | Meaning |
+|---|---|
+| `id` | Random UUID |
+| `kind` | `game` (M6 writes only this). `series` is reserved for the M7 synthesis and has no `gameId` |
+| `gameId?` | The reviewed game (`matchLogs.id`) |
+| `seriesId` | The game's series |
+| `inputHash` | Idempotency key: `sha256(canonicalJson({ parserVersion, promptVersion, model, tier, cardDataVersion, input }))` of what the device requested. A row with the same hash is reused instead of paying again |
+| `contentHash` | Staleness key: `sha256(canonicalJson({ parserVersion, input }))`. Ignores model, prompt, tier and card data |
+| `parserVersion` | Log parser version (2) |
+| `promptVersion`, `model`, `tier` | The server's prompt version, the model that answered, `quick` or `deep` |
+| `cardDataVersion` | `dataVersion` of the card knowledge artifact the server used (`none` while there is no artifact) |
+| `output` | The model's review: `summary`, `outcomeAssessment` (`decided_by_play` \| `decided_by_variance` \| `mixed` \| `insufficient_evidence`), up to 8 `findings` (id, turn, kind, category, severity, claim, reasoning, suggestion, basis, confidence, one to six evidence references) and `limitations` |
+| `feedback` | The player's answer per finding id: `{ verdict: 'agree' \| 'disagree' \| 'unsure', note?, at }`. Written as the key path `feedback.<id>`, so two devices answering different findings merge per property |
+| `toolCalls` | Every data request the reviewer made: tool name, who ran it (client or server), arguments, status, error code, bytes, provenance, coverage, truncation |
+| `usage` | `inputTokens`, `outputTokens`, `rounds` |
+| `droppedFindings`, `clampedFindings` | Findings the server dropped because none of their evidence exists, and findings whose `high` confidence it lowered to `medium` (an inferred basis or a cited event that was not observed). Text clamping is not counted |
+| `createdAt`, `updatedAt` | ISO timestamps; `updatedAt` moves with feedback |
+
+`canonicalJson` (`src/ai/reviews/hash.ts`) sorts keys, normalizes to NFC and refuses anything that is not plain JSON, so the same input hashes the same in every browser and in Node.
+
+### Staleness, idempotency and orphans
+
+- **Stale** is derived on read, never stored: a review is stale when the game's current `contentHash` differs from the stored one (a changed log, result or deck context). The review screen shows a banner; nothing is rewritten.
+- **Idempotency is best effort**: two devices reviewing the same game at the same time can both pay and, after sync, show two rows with one `inputHash` (the limits are listed in `AI_REVIEW.md`).
+- **Orphans**: a review whose game is not on this device (deleted on another device, say) is hidden, not deleted, so a game that arrives late or comes back through an undo or a restore finds its review again. "Clear all data" removes orphans too.
+
+### Delete cascade and undo
+
+Deleting a game, a match or a session deletes the reviews of those games (and the series reviews of a series left without games) **in the same transaction** (`src/db/seriesRepo.ts`, `src/hooks/useSessions.ts`). Undo puts them back identically, feedback included; an undo refused because the match changed since restores no review. Deleting one review on its screen offers its own undo. "Clear all data" in Settings empties `aiReviews`, and removing the sample data deletes the reviews of the sample games and series it removes.
+
+---
+
+## Card knowledge (M5a)
+
+Static card data, built by a maintainer script from TCGdex (MIT) and read by the app and by M6. It is **not in Dexie and not in the backup**: no schema change, backup bundle version unchanged. Source decision, licence, rebuild procedure and the checks still pending are in `CARD_KNOWLEDGE.md`.
+
+- **Artifact path:** `public/cards/card-knowledge.v1.json` (`format: lgs-card-knowledge`, `schemaVersion: 1`), committed, never built by `yarn build` or on Vercel. Until the owner runs the first real build the file does not exist; the Settings "Card data" section then shows its error state, and the AI review server (`server/ai/cardKnowledge.ts`) reads the same file and falls back to no card data when it is absent. Types and lookups: `src/cards/` (`src/cards/index.ts`).
+- **Record fields (`CardRecord`):** `key`, `setCode`, `number`, `name`, `supertype`, `subtypes`, `stage`, `evolvesFrom`, `hp`, `types`, `attacks {name, cost, damage, text}`, `abilities {name, type, text}`, `rulesText`, `weaknesses`, `resistances`, `retreatCost`, `regulationMark`, `legality {standard, expanded}` (`legal`, `not_legal` or `unknown`), `rarity`, `rulesId`, `gaps`, and provenance (`source`, `sourceId`, `sourceSetId`, `sourceUpdatedAt`, `retrievedAt`). Sets: `code`, `sourceId`, `name`, `series`, `releaseDate`, `total`.
+- **Key rules:** `SETCODE|number`, built from a set code and a number passed as two arguments (`cardKey`, `lookupByKey`): the set code is upper-cased, the number is trimmed with leading zeros removed from all-digit numbers and other numbers upper-cased. Set `SSP` with `076` and set `ssp` with `76` give the same key `SSP|76`; a single string such as `SSP 076` is not parsed.
+- **Name rules:** compared with accents, case, apostrophes and spacing folded; "Basic Psychic Energy" equals "Psychic Energy". A name whose prints have different rules is `ambiguous` and lists every variant; there is no fuzzy matching.
+- **Reprint rule:** same normalized name and same `rulesId` (hash of the printed gameplay fields; rarity, mark, legality, set and number excluded).
+- **Gaps:** `regulationMark`, `legality`, `text`, `hp`, `retreat`. A missing regulation mark means `regulationMark: null` and Standard legality `unknown`, never Standard `not_legal`; Expanded legality is passed through from the source, so an unmarked card can be `not_legal` in Expanded with no gap. Basic Energy is legal by game rule.
+- **Limitations:** rule-box text is not provided by TCGdex (permanent `field_not_in_source` entry); any key present more than once becomes a `key_collision` and lookups return every candidate (the planning notes expected this for `30C`, shared by the TCGdex sets `30th` and `30th-c`; whether their numbers really overlap has not been observed); the newest set may lack regulation marks; scope is TCGdex series `sv` and `me` without `mfb`.
+- **Where it is used:** the Settings "Card data" section loads the file only when tapped and shows version, source and licence, counts and gaps.
+
+---
+
 ## What the App Currently Computes
 
 ### Dashboard (Home, desktop)
@@ -576,24 +774,35 @@ Useful for prep: which decks show up at a given store or event?
 
 ### Full export (JSON bundle) — `/export`
 
-`buildExportBundle` (`src/utils/exportBundle.ts`) writes a single self-describing file, **bundle version 3**: matches grouped by series with their games inside, `seriesRows` (the raw `series` table, so zero-game series survive), `testingPlans`, decks with every version's decklist, roles, card count and a **diff against the previous version**, sessions, archetypes, and a `summary`.
+`buildExportBundle` (`src/utils/exportBundle.ts`) writes a single self-describing file, **bundle version 6**: matches grouped by series with their games inside, `seriesRows` (the raw `series` table, so zero-game series survive), `testingPlans`, decks with every version's decklist, roles, card count and a **diff against the previous version**, sessions, archetypes, the M3 personal tables (`archetypeMappings`, `competitivePeriods`, `tournamentPeriodOverrides`), the saved `metaSnapshots` (v5), the `aiReviews` (v6), optionally `officialImports`, and a `summary`.
 
 | Part | Content |
 |---|---|
 | Each `matches[]` entry | `seriesId`, `result`, `gamesWon`, `gamesLost`, `date`, opponent, my deck labels, plus `end`, `status` (`verified` \| `legacy_assumed_finalized` \| `not_finalized`), `resultOverride` `testingPlanId` when the match is in a plan, and `inconsistent: true` when the series is flagged `row_games_mismatch`; `games` is empty for a series recorded with no games |
-| `summary` | Counts of matches, games, sessions, decks, `testingPlans`, `notFinalizedMatches`, `inconsistentMatches`, `legacyAssumedMatches`; `overallWinRate` = match win rate with a Wilson 95% interval, **`null` when there are no matches** |
-| `codebook` | Defines every field and states the caveats an analysis would otherwise get wrong: which numbers are self-reported, that `primaryCause` describes the match and is empty on wins, that `unseenCards` means prized *or* still in the deck. Entries added in v2: `myDeckVersionId`, `end`, `status`, `legacy_assumed_finalized`, `resultOverride`. Added in v3: `testingPlans`, `testingPlanId`, `addedToPlanAt` |
+| `summary` | Counts of matches, games, sessions, decks, `testingPlans`, `metaSnapshots`, `aiReviews`, `notFinalizedMatches`, `inconsistentMatches`, `legacyAssumedMatches`; `overallWinRate` = match win rate with a Wilson 95% interval, **`null` when there are no matches** |
+| `codebook` | Defines every field and states the caveats an analysis would otherwise get wrong: which numbers are self-reported, that `primaryCause` describes the match and is empty on wins, that `unseenCards` means prized *or* still in the deck. Entries added in v2: `myDeckVersionId`, `end`, `status`, `legacy_assumed_finalized`, `resultOverride`. Added in v3: `testingPlans`, `testingPlanId`, `addedToPlanAt`. Added in v4: `archetypeMappings`, `competitivePeriods`, `tournamentPeriodOverrides`, `officialImports`. Added in v5: `metaSnapshots`, `archetypeId` (deck and version), `origin` (manual or meta plan). Added in v6: `aiReviews` (what a review is, that it never changes match fields, and what `toolCalls`, `feedback`, `inputHash` and `contentHash` mean) |
+| `archetypeMappings`, `competitivePeriods`, `tournamentPeriodOverrides` (v4) | The personal v6 tables, as stored. Always present (empty arrays when there is nothing) |
+| `metaSnapshots` (v5) | Every saved snapshot, as stored. Always present (empty when there is none). Deck and version rows carry their optional `archetypeId`, and plans their `origin`, as stored |
+| `aiReviews` (v6) | Every stored AI review, as stored, feedback and tool calls included, orphans included. Always present (empty when there is none). Written whatever the raw log box says: a review holds only anonymized text, never the raw log |
+| `officialImports` (v4, optional) | The stored documents of manual official imports (format `lgs-official-dataset` v1), written only when the Export page box **Include imported official datasets (N)** is ticked. The box shows only when at least one import exists and is off by default. The `lgs-meta` provider cache (tournaments, standings, pairings, decklists, jobs, budget) is never in the bundle: it can be downloaded again |
 
 Raw game logs are optional to keep the file small.
 
-`parseExportBundle` reads it back and refuses anything that is not one of our exports (wrong format, a newer bundle version, missing matches or decks). **`seriesRows` are validated on restore**: each must have string `id`, `sessionId`, `createdAt`, `updatedAt`, an object `context` and a valid `verification`; otherwise the whole restore is refused as malformed. **`testingPlans` are validated too** (string ids and labels, a targets array); malformed plans refuse the whole restore. A v1 or v2 bundle without `testingPlans` restores as before.
+The Export page refuses the full export ("Nothing to export yet") only when nothing of the user's own exists: no matches, series, sessions, decks, versions, plans, mappings, period overrides, snapshots, AI reviews or included official datasets, no user period and no custom archetype.
+
+`parseExportBundle` reads it back and refuses anything that is not one of our exports (wrong format, a newer bundle version, missing matches or decks). **`seriesRows` are validated on restore**: each must have string `id`, `sessionId`, `createdAt`, `updatedAt`, an object `context` and a valid `verification`; otherwise the whole restore is refused as malformed. **`testingPlans` are validated too** (string ids and labels, a targets array); malformed plans refuse the whole restore. A plan's `revisions`, `skillObjectives` and `origin` may be absent in an older or hand-made file: the reader leaves them absent (see the merge rule). **The v4 tables are validated the same way** (mapping `id`, `provider`, `externalId`, `archetypeId`, `mappedBy`; period fields and enums; override `id`, `tournamentId`, `periodId`), and every `officialImports` entry must pass the official dataset schema; anything malformed refuses the whole restore. A v1, v2 or v3 bundle restores as before and leaves the M3 tables and `lgs-meta` untouched. **`metaSnapshots` (v5) are validated** field by field (`SnapshotShape`, `src/meta/snapshotShape.ts`): string `id`, `name`, `createdAt`; the methodology strings and period; the filters; `sources` and `frozenMappings` rows; `period` (object or null); every coverage count, the exclusions record and the provisional flag; `dataRange.from` and `.to`; each archetype row (id, names, icons, entries, record) and each matchup cell (`a`, `b`, `W`, `L`, `T`, `n`). Unknown keys still pass. One snapshot that fails refuses the whole file with "This backup has malformed meta snapshots and was not restored", and nothing is written. A stored snapshot that fails the same check (one written before this check existed) shows on the Snapshots pages as "This snapshot cannot be read" with a confirmed Delete, instead of breaking the page; the matrix and the benchmark in snapshot mode show the same notice with a link to it, the plan builder never lists or opens it, and a plan's origin card reads it as missing. A v1 to v4 bundle restores as before and leaves the snapshots untouched. **`aiReviews` (v6) are validated** (`ReviewShape`): string `id`, `seriesId`, `inputHash`, `contentHash`, `createdAt`, `updatedAt`; `kind` `game` or `series`; an `output` object with a string `summary` and a `findings` array; a `feedback` object. Unknown keys pass. One review that fails refuses the whole file with "This backup has malformed AI reviews and was not restored", and nothing is written. A v1 to v5 bundle reads as having no reviews. A bundle with a version above 6 is refused as written by a newer app.
 
 ### Restore merge rule
 
-`restoreBundle` (`src/db/restore.ts`) runs in one transaction and merges **per row** as `{ ...local, ...backup }`: backup fields win, fields the backup does not carry stay as they are locally, missing rows are added, **nothing is deleted**. This covers `testingPlans` (a plan's `status` and `completedAt` travel as a unit, like a series' verification and end). Re-importing the same backup is a no-op only when nothing was edited locally in between; otherwise the backup's values win again for every field it carries.
+`restoreBundle` (`src/db/restore.ts`) runs in one transaction and merges **per row** as `{ ...local, ...backup }`: backup fields win, fields the backup does not carry stay as they are locally, missing rows are added, **nothing is deleted**. This covers `testingPlans` (a plan's `status` and `completedAt` travel as a unit, like a series' verification and end) and the three M3 tables. Re-importing the same backup is a no-op only when nothing was edited locally in between; otherwise the backup's values win again for every field it carries.
 
 - For `series` rows, `verification`, `end` and `resultOverride` travel **as a unit**: when the backup states a verification, its `end` and `resultOverride` replace the local ones (a `legacy_assumed` backup row drops a local `end`), so a row never ends up verified without an `end` or the reverse.
+- A plan the device does not have gets `revisions: []`, `skillObjectives: []` and `origin: { kind: 'manual' }` when the backup leaves them out. A plan that exists locally keeps its own values for any of those the backup leaves out, so restoring an older backup never wipes revision history.
+- An `archetypeMappings` row: a local `mappedBy: 'user'` row is kept as it is over a backup `auto` row. A backup `user` row replaces the local row, `auto` or `user`.
+- **Meta snapshots are never changed by a restore**: inside the same transaction, a snapshot this device lacks is added and one it has is kept exactly as it is (not even written again). An id repeated inside one file counts once (the first copy). A meta plan whose snapshot is not on the device restores with its origin and reads "Snapshot missing". The result counts the added snapshots above 1 MB (`largeSnapshots`) and the Export page warns that each syncs as one record.
+- **AI reviews** (v6), inside the same transaction: a review this device lacks is added (there are no deletion records, so a review deleted here comes back if the backup holds it, exactly like a deleted match). A review on both sides goes through `mergeReview` (`src/ai/reviews/reviewRepo.ts`): backup fields win, except `feedback`, merged per finding (the entry with the later `at` wins, the backup's on a tie, an entry only one side has is kept), and `updatedAt`, the later of the two. A v1 to v5 bundle leaves stored reviews untouched. Restoring reviews never changes a match, series, session, deck or plan field beyond the merge rule above.
 - After the merge, `reconcileLegacyLinks()` runs to link deck versions and series ids.
+- **Official datasets** are restored after the personal transaction, into `lgs-meta`, through the normal import (`importOfficialDataset`). A dataset whose tournaments are already on the device is skipped (the import refuses it without writing); the others are imported again, pinned, with their archetypes resolved as on a manual import. The restore result reports `officialImports: { added, skipped }`.
 - **Dangling plan references** (series whose plan is not in the backup nor on this device) are kept as they are and reported in the restore result (`danglingPlanRefs`).
 
 This is the only complete backup of the app.

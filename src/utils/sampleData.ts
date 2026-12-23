@@ -285,32 +285,47 @@ export async function loadSampleData(now = new Date()): Promise<SampleDataCounts
   }
 }
 
-/** Removes only what loadSampleData created, leaving real data untouched. */
+/**
+ * Removes only what loadSampleData created, leaving real data untouched. One transaction: a failure part way removes
+ * nothing.
+ */
 export async function removeSampleData(): Promise<SampleDataCounts> {
-  // Through the repository, so a real match that joined a sample plan is released, not deleted.
-  const plans = await db.testingPlans.filter(p => isSampleId(p.id)).toArray()
-  for (const plan of plans) await deletePlan(plan.id)
+  const tables = [db.testingPlans, db.series, db.sessions, db.matchLogs, db.deckVersions, db.decks, db.aiReviews]
+  return db.transaction('rw', tables, async () => {
+    // Through the repository, so a real match that joined a sample plan is released, not deleted.
+    const plans = await db.testingPlans.filter(p => isSampleId(p.id)).toArray()
+    for (const plan of plans) await deletePlan(plan.id)
 
-  const [matches, seriesRows, sessions, versions, decks] = await Promise.all([
-    db.matchLogs.filter(m => isSampleId(m.id)).toArray(),
-    db.series.filter(r => isSampleId(r.id)).toArray(),
-    db.sessions.filter(s => isSampleId(s.id)).toArray(),
-    db.deckVersions.filter(v => isSampleId(v.id)).toArray(),
-    db.decks.filter(d => isSampleId(d.id)).toArray(),
-  ])
+    const [matches, seriesRows, sessions, versions, decks] = await Promise.all([
+      db.matchLogs.filter(m => isSampleId(m.id)).toArray(),
+      db.series.filter(r => isSampleId(r.id)).toArray(),
+      db.sessions.filter(s => isSampleId(s.id)).toArray(),
+      db.deckVersions.filter(v => isSampleId(v.id)).toArray(),
+      db.decks.filter(d => isSampleId(d.id)).toArray(),
+    ])
 
-  await db.matchLogs.bulkDelete(matches.map(m => m.id))
-  await db.series.bulkDelete(seriesRows.map(r => r.id))
-  await db.sessions.bulkDelete(sessions.map(s => s.id))
-  await db.deckVersions.bulkDelete(versions.map(v => v.id))
-  await db.decks.bulkDelete(decks.map(d => d.id))
+    // Reviews of the removed games and series go with them, so no orphan review keeps syncing; so do sample reviews
+    // whose game or series was already gone.
+    const removedSeries = [...new Set([...seriesRows.map(r => r.id), ...matches.flatMap(m => (m.seriesId ? [m.seriesId] : []))])]
+    const reviews = await Promise.all([
+      db.aiReviews.where('gameId').anyOf(matches.map(m => m.id)).primaryKeys(),
+      db.aiReviews.where('seriesId').anyOf(removedSeries).primaryKeys(),
+      db.aiReviews.filter(r => (r.gameId !== undefined && isSampleId(r.gameId)) || isSampleId(r.seriesId)).primaryKeys(),
+    ])
+    await db.aiReviews.bulkDelete([...new Set(reviews.flat())])
+    await db.matchLogs.bulkDelete(matches.map(m => m.id))
+    await db.series.bulkDelete(seriesRows.map(r => r.id))
+    await db.sessions.bulkDelete(sessions.map(s => s.id))
+    await db.deckVersions.bulkDelete(versions.map(v => v.id))
+    await db.decks.bulkDelete(decks.map(d => d.id))
 
-  return {
-    decks: decks.length,
-    versions: versions.length,
-    sessions: sessions.length,
-    plans: plans.length,
-    matches: new Set(matches.map(m => m.seriesId)).size,
-    games: matches.length,
-  }
+    return {
+      decks: decks.length,
+      versions: versions.length,
+      sessions: sessions.length,
+      plans: plans.length,
+      matches: new Set(matches.map(m => m.seriesId)).size,
+      games: matches.length,
+    }
+  })
 }

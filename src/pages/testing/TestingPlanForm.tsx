@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { toast } from 'sonner'
 import { v4 as uuidv4 } from 'uuid'
@@ -14,11 +14,12 @@ import { useDecks } from '@/hooks/useDecks'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { db } from '@/db/database'
 import {
-  PlanLockedError, PlanValidationError, createPlan, deletePlan, duplicatePlan, restorePlan, setPlanStatus,
+  PlanLockedError, PlanValidationError, SNAPSHOT_GONE_MESSAGE, createPlan, deletePlan, duplicatePlan, restorePlan, setPlanStatus,
   type DeletedPlan,
   updatePlan, validatePlanInput, validateTargets, type PlanInput, type PlanPatch,
 } from '@/db/testingPlanRepo'
 import { exportPlanTemplate } from '@/utils/planJson'
+import type { MetaPlanDraftState } from './MetaPlanBuilder'
 import { cn } from '@/lib/utils'
 import type { DeckVersion, PlanFormat, PlanRevision, PlanStatus, PlanTarget, TestingPlan } from '@/types'
 
@@ -174,12 +175,23 @@ function formErrors({ name, input, incompleteRows, identityKept }: FormValues, a
   return list
 }
 
+type MetaDraft = MetaPlanDraftState['metaDraft']
+
+/** Router state is untyped, so the builder's hand-off is checked before it prefills anything. */
+function metaDraftFrom(state: unknown): MetaDraft | undefined {
+  if (typeof state !== 'object' || state === null || !('metaDraft' in state)) return undefined
+  const draft = state.metaDraft as Partial<MetaDraft> | null
+  if (!draft || !Array.isArray(draft.targets) || draft.origin?.kind !== 'meta' || typeof draft.snapshotName !== 'string') return undefined
+  return draft as MetaDraft
+}
+
 interface PlanFormBodyProps {
   plan?: TestingPlan
   locked: boolean
+  metaDraft?: MetaDraft
 }
 
-function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
+function PlanFormBody({ plan, locked, metaDraft }: PlanFormBodyProps) {
   const navigate = useNavigate()
   const desktop = useIsDesktop()
   const { decks, versions, versionsForDeck } = useDecks()
@@ -190,7 +202,7 @@ function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
   const [baselineId, setBaselineId] = useState(plan?.baselineVersionId ?? '')
   const [hypothesis, setHypothesis] = useState(plan?.hypothesis ?? '')
   const [format, setFormat] = useState<PlanFormat>(plan?.format ?? 'mixed')
-  const [rows, setRows] = useState<TargetRow[]>(() => rowsFrom(plan?.targets ?? []))
+  const [rows, setRows] = useState<TargetRow[]>(() => rowsFrom(plan?.targets ?? metaDraft?.targets ?? []))
   const [notes, setNotes] = useState(plan?.notes ?? '')
   const [copyVersionId, setCopyVersionId] = useState('')
   const [errors, setErrors] = useState<string[]>([])
@@ -200,6 +212,8 @@ function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
   const deckVersions = deckId ? versionsForDeck(deckId) : []
   const baselineOptions = deckVersions.filter(v => v.id !== versionId || v.id === baselineId)
   const copyOptions = plan ? versionsForDeck(plan.deckId).filter(v => v.id !== plan.deckVersionId) : []
+
+  const snapshotGone = errors.includes(SNAPSHOT_GONE_MESSAGE)
 
   function showErrors(list: string[]) {
     setErrors(list)
@@ -218,7 +232,8 @@ function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
     setRows(current => current.map(r => (r.key === key ? { ...r, ...change } : r)))
   }
 
-  async function handleSave() {
+  /** `manual` drops the snapshot origin, keeping the targets exactly as typed. */
+  async function handleSave(manual = false) {
     if (busy) return
     const { status, ...fields } = {
       name: name.trim(),
@@ -246,7 +261,7 @@ function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
         toast.success('Plan saved')
         navigate(`/testing/${plan.id}`)
       } else {
-        const created = await createPlan(input)
+        const created = await createPlan(input, manual ? undefined : metaDraft?.origin)
         toast.success('Plan created')
         navigate(`/testing/${created.id}`)
       }
@@ -310,6 +325,12 @@ function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
       <main className={cn('flex flex-1 flex-col gap-3 px-4 py-4', desktop && 'mx-auto w-full max-w-2xl')}>
         {plan && <EditedHistory revisions={plan.revisions} />}
 
+        {!plan && metaDraft && (
+          <p role="note" className="rounded-xl border border-border bg-muted px-4 py-3 text-sm">
+            {`Targets from snapshot ${metaDraft.snapshotName}. Edit them freely; the original allocation is kept with the plan.`}
+          </p>
+        )}
+
         {errors.length > 0 && (
           <div
             ref={errorRef}
@@ -320,6 +341,11 @@ function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
             <ul className="flex flex-col gap-1">
               {errors.map(message => <li key={message}>{message}</li>)}
             </ul>
+            {snapshotGone && (
+              <Button type="button" variant="outline" className="mt-3 h-11" disabled={busy} onClick={() => handleSave(true)}>
+                Save as manual plan
+              </Button>
+            )}
           </div>
         )}
 
@@ -555,7 +581,7 @@ function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
         <Button type="button" variant="outline" className="h-12 flex-1 text-[15px]" onClick={() => navigate('/testing')}>
           Cancel
         </Button>
-        <Button type="button" className="h-12 flex-1 text-[15px]" disabled={busy} onClick={handleSave}>
+        <Button type="button" className="h-12 flex-1 text-[15px]" disabled={busy} onClick={() => handleSave()}>
           Save plan
         </Button>
       </footer>
@@ -565,13 +591,14 @@ function PlanFormBody({ plan, locked }: PlanFormBodyProps) {
 
 export default function TestingPlanForm() {
   const { planId } = useParams()
+  const metaDraft = metaDraftFrom(useLocation().state)
   const loaded = useLiveQuery(async () => {
     if (!planId) return { plan: undefined, members: 0 }
     const [plan, members] = await Promise.all([db.testingPlans.get(planId), db.series.where('testingPlanId').equals(planId).count()])
     return { plan: plan ?? null, members }
   }, [planId])
 
-  if (!planId) return <PlanFormBody locked={false} />
+  if (!planId) return <PlanFormBody locked={false} metaDraft={metaDraft} />
   if (loaded === undefined) return <p className="p-8 text-center text-sm text-muted-foreground" aria-label="Loading plan">Loading...</p>
   if (!loaded.plan) {
     return (

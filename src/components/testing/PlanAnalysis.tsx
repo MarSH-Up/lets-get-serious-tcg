@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { toast } from 'sonner'
+import { PRIMARY_CAUSES } from '@/constants/enums'
 import { db } from '@/db/database'
 import { updatePlan } from '@/db/testingPlanRepo'
 import { useArchetypes } from '@/hooks/useArchetypes'
@@ -25,6 +26,8 @@ export interface PlanAnalysisProps {
 /** Same threshold as `small` in winRate: below ten matches a rate is a headline, not a finding. */
 const SMALL_SAMPLE = 10
 const TOP_CAUSES = 3
+/** The log form's labels for the loss causes it offers; anything else was typed and is shown as is. */
+const CAUSE_LABEL = new Map<string, string>(PRIMARY_CAUSES.map(c => [c.value, c.label]))
 const TOUCH = { minHeight: 40 }
 const FORMATS: { value: BaselineFilter['format']; label: string }[] = [
   { value: undefined, label: 'All' },
@@ -201,7 +204,7 @@ function LossCausesTile({ causes, record }: { causes: Analysis['lossCauses']; re
           <ul className="flex flex-col gap-1 text-sm">
             {causes.slice(0, TOP_CAUSES).map(c => (
               <li key={c.cause} className="flex min-w-0 justify-between gap-3">
-                <span className="min-w-0 break-words">{c.cause}</span>
+                <span className="min-w-0 break-words">{CAUSE_LABEL.get(c.cause) ?? c.cause}</span>
                 <span className="shrink-0 font-mono tabular-nums">{`${c.count} of ${notWon}`}</span>
               </li>
             ))}

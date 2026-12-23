@@ -123,6 +123,7 @@ export interface Pairing {
 export interface TournamentQuery {
   since?: string
   limit?: number
+  page?: number
 }
 
 /** One optional method per capability. A provider implements the ones its capabilities declare. */

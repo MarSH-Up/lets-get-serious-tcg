@@ -279,6 +279,23 @@ describe('Plan analysis on a phone', () => {
     expect(screen.getByText('Intervals are descriptive and assume independent matches.')).toBeTruthy()
   })
 
+  it('names logged loss causes with the labels of the log form, keeping free text as typed', async () => {
+    const plan = await createPlan(planInput({ targets: [{ archetypeId: 'a1', archetypeName: 'Gardevoir ex', targetMatches: 4 }] }))
+    const s = await addSession('s1', V1)
+    await logMatch({ session: s, version: V1, archetypeId: 'a1', results: ['loss'], plan, cause: 'setup_brick' })
+    await logMatch({ session: s, version: V1, archetypeId: 'a1', results: ['loss'], plan, cause: 'setup_brick' })
+    await logMatch({ session: s, version: V1, archetypeId: 'a1', results: ['loss'], plan, cause: 'outpaced' })
+    await logMatch({ session: s, version: V1, archetypeId: 'a1', results: ['loss'], plan, cause: 'Prized Dreepy' })
+    renderAnalysis(plan)
+
+    const causes = await figure('Top loss causes')
+    expect(causes.textContent).toContain('Setup brick2 of 4')
+    expect(causes.textContent).toContain('Opponent was faster1 of 4')
+    expect(causes.textContent).toContain('Prized Dreepy1 of 4')
+    expect(causes.textContent).not.toContain('setup_brick')
+    expect(causes.textContent).not.toContain('outpaced')
+  })
+
   it('footnotes count retroactive, not finalized, legacy-assumed and needs-attention matches', async () => {
     const legacy: MatchLog = {
       id: 'old', seriesId: 'old', sessionId: 's0', sessionDate: '2026-08-10', sessionType: 'testing', location: 'store',

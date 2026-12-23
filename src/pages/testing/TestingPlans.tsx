@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { FlaskConical, Plus, Upload } from 'lucide-react'
+import { BarChart3, FlaskConical, Plus, Upload } from 'lucide-react'
 import { BentoGrid, BentoTile } from '@/components/bento'
 import { ArchetypeSprite } from '@/components/ArchetypeSprite'
 import { PlanImportDialog } from '@/components/testing/PlanImportDialog'
 import { SegmentedResultBar } from '@/components/testing/SegmentedResultBar'
 import { useArchetypes } from '@/hooks/useArchetypes'
+import { META_PATHS } from '@/meta/paths'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { usePlanSeries, useTestingPlans } from '@/hooks/useTestingPlans'
 import { planProgress, type PlanProgress } from '@/stats/planStats'
@@ -38,11 +39,13 @@ function Figure({ label, children }: { label: string; children: React.ReactNode 
 function TargetRow({ progress, getArchetype }: { progress: PlanProgress['targets'][number]; getArchetype: GetArchetype }) {
   const { target, record, counted, completed } = progress
   const archetype = getArchetype(target.archetypeId)
+  // The live catalog name, as on the plan detail; the stored name only when the archetype is gone.
+  const name = archetype?.name ?? target.archetypeName
   return (
     <span className="flex flex-col gap-1">
       <span className="flex items-center gap-2 text-xs">
-        <ArchetypeSprite icons={archetype?.icons ?? []} name={target.archetypeName} size={18} />
-        <span className="min-w-0 flex-1 truncate">{target.archetypeName}</span>
+        <ArchetypeSprite icons={archetype?.icons ?? []} name={name} size={18} />
+        <span className="min-w-0 flex-1 truncate">{name}</span>
         <span className="font-mono tabular-nums text-muted-foreground">{counted} of {target.targetMatches}</span>
       </span>
       <SegmentedResultBar
@@ -50,7 +53,7 @@ function TargetRow({ progress, getArchetype }: { progress: PlanProgress['targets
         losses={record.losses}
         ties={record.ties}
         total={target.targetMatches}
-        label={`${target.archetypeName}: ${completed} of ${target.targetMatches} matches`}
+        label={`${name}: ${completed} of ${target.targetMatches} matches`}
       />
     </span>
   )
@@ -193,7 +196,7 @@ export default function TestingPlans() {
     <div className={cn('min-h-svh bg-background', desktop ? 'mx-auto max-w-6xl px-8 py-6' : 'px-4 pb-6')}>
       <header className={cn('flex flex-wrap items-center justify-between gap-3', desktop ? 'pb-5' : 'pt-2.5 pb-3')}>
         <h1 className="text-xl font-semibold tracking-tight">Testing Lab</h1>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setImportOpen(true)}
@@ -202,6 +205,13 @@ export default function TestingPlans() {
             <Upload aria-hidden className="size-4" />
             Import template
           </button>
+          <Link
+            to={META_PATHS.metaPlan}
+            className="inline-flex h-11 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-sm font-medium text-foreground no-underline"
+          >
+            <BarChart3 aria-hidden className="size-4" />
+            From meta
+          </Link>
           <Link
             to="/testing/new"
             className="inline-flex h-11 items-center gap-1.5 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground no-underline"

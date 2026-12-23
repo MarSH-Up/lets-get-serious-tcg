@@ -1,0 +1,15 @@
+{
+  "category": "Energy",
+  "id": "sv08-191",
+  "illustrator": "Fixture Artist",
+  "image": "https://assets.tcgdex.net/en/sv/sv08/191",
+  "localId": "191",
+  "name": "Enriching Energy",
+  "rarity": "ACE SPEC Rare",
+  "set": { "cardCount": { "official": 191, "total": 252 }, "id": "sv08", "name": "Surging Sparks" },
+  "effect": "This card provides Colorless Energy. When you attach this card from your hand to 1 of your Pokémon, draw 4 cards.",
+  "energyType": "Special",
+  "regulationMark": "H",
+  "legal": { "standard": true, "expanded": true },
+  "updated": "2026-02-14T10:00:00+00:00"
+}

@@ -1,7 +1,14 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { buildExportBundle, parseExportBundle, diffDeckCards, BUNDLE_FORMAT, BUNDLE_VERSION, CODEBOOK } from './exportBundle'
+import type { BundleInput } from './exportBundle'
+import officialDataset from '../meta/__fixtures__/official-dataset.v1.json'
+import { sampleSnapshot } from '../meta/__fixtures__/snapshot'
+import { sampleReview } from '../ai/reviews/__fixtures__/review'
+import bundleV1 from './__fixtures__/bundle-v1.json'
 import { buildCsv } from './exportCsv'
-import type { Deck, DeckCard, DeckVersion, MatchLog, SeriesRow, Session, TestingPlan } from '../types'
+import type {
+  ArchetypeMapping, CompetitivePeriod, Deck, DeckCard, DeckVersion, MatchLog, SeriesRow, Session, TestingPlan, TournamentPeriodOverride,
+} from '../types'
 
 function card(name: string, quantity: number): DeckCard {
   return { pokewalletId: name, name, setCode: 'SV', setName: 'Set', cardNumber: '1', quantity }
@@ -67,7 +74,7 @@ function seriesRowOf(overrides: Partial<SeriesRow> = {}): SeriesRow {
   }
 }
 
-function bundleOf(matches: MatchLog[], options: { includeGameLogs?: boolean; seriesRows?: SeriesRow[]; testingPlans?: TestingPlan[] } = {}) {
+function bundleOf(matches: MatchLog[], options: Partial<Omit<BundleInput, 'matches'>> = {}) {
   return buildExportBundle({
     matches,
     sessions: [SESSION],
@@ -321,8 +328,8 @@ describe('bundle v2', () => {
     expect(row.split(',')[header.split(',').indexOf('series_end')]).toBe('')
   })
 
-  it('refuses a version 4 bundle', () => {
-    const future = JSON.stringify({ format: BUNDLE_FORMAT, version: 4, matches: [], decks: [] })
+  it('a bundle with version 7 is refused as newer', () => {
+    const future = JSON.stringify({ format: BUNDLE_FORMAT, version: 7, matches: [], decks: [] })
     expect(() => parseExportBundle(future)).toThrow(/newer version/)
   })
 
@@ -394,8 +401,6 @@ describe('bundle v3', () => {
     const row = seriesRowOf({ id: 'in-plan', testingPlanId: 'plan1', addedToPlanAt: '2026-08-19T10:00:00.000Z' })
     const bundle = bundleOf([game({ seriesId: 'in-plan' })], { seriesRows: [row], testingPlans: [PLAN] })
 
-    expect(BUNDLE_VERSION).toBe(3)
-    expect(bundle.version).toBe(3)
     expect(bundle.testingPlans).toEqual([PLAN])
     expect(bundle.summary.testingPlans).toBe(1)
     expect(bundle.matches[0].testingPlanId).toBe('plan1')
@@ -433,15 +438,15 @@ describe('bundle v3', () => {
       expect(parseWith([{ ...PLAN, futureField: 1 }]).testingPlans[0]).toHaveProperty('futureField', 1)
     })
 
-    it('defaults revisions, skill objectives and origin on a plan that lacks them', () => {
+    it('leaves revisions, skill objectives and origin absent on a plan that lacks them, so restore can keep the local ones', () => {
       const bare: Partial<TestingPlan> = { ...PLAN }
       delete bare.revisions
       delete bare.skillObjectives
       delete bare.origin
       const [plan] = parseWith([bare]).testingPlans
-      expect(plan.revisions).toEqual([])
-      expect(plan.skillObjectives).toEqual([])
-      expect(plan.origin).toEqual({ kind: 'manual' })
+      expect(plan).not.toHaveProperty('revisions')
+      expect(plan).not.toHaveProperty('skillObjectives')
+      expect(plan).not.toHaveProperty('origin')
       expect(plan).toMatchObject({ id: 'plan1', name: 'Gardevoir test' })
     })
 
@@ -464,6 +469,261 @@ describe('bundle v3', () => {
       ['a target without an archetype id', [{ ...PLAN, targets: [{ archetypeName: 'x', targetMatches: 1 }] }]],
     ])('refuses %s with a friendly error', (_label, value) => {
       expect(() => parseWith(value)).toThrow('This backup has malformed testing plans and was not restored')
+    })
+  })
+})
+
+const MAPPING: ArchetypeMapping = {
+  id: 'limitless-play:gardevoir', provider: 'limitless-play', externalId: 'gardevoir', archetypeId: 'gardevoir-ex',
+  mappedBy: 'user', createdAt: '2026-11-20T10:00:00.000Z', updatedAt: '2026-11-21T10:00:00.000Z',
+}
+const PERIOD: CompetitivePeriod = {
+  id: 'user-period-1', name: 'Sample period', format: 'STANDARD', platform: 'any', effectiveFrom: '2026-09-01',
+  legalExpansions: ['SVI'], regulationMarks: ['G', 'H'], source: 'user', verification: 'unverified', version: 2,
+}
+const OVERRIDE: TournamentPeriodOverride = {
+  id: 'limitless-play:t1', tournamentId: 'limitless-play:t1', periodId: 'user-period-1',
+  createdAt: '2026-11-22T10:00:00.000Z', updatedAt: '2026-11-22T10:00:00.000Z',
+}
+const META = { archetypeMappings: [MAPPING], competitivePeriods: [PERIOD], tournamentPeriodOverrides: [OVERRIDE] }
+
+describe('bundle v4', () => {
+  beforeEach(() => { n = 0 })
+
+  it('bundle v4 includes the personal meta tables', () => {
+    const bundle = bundleOf([game()], META)
+
+    expect(bundle.archetypeMappings).toEqual([MAPPING])
+    expect(bundle.competitivePeriods).toEqual([PERIOD])
+    expect(bundle.tournamentPeriodOverrides).toEqual([OVERRIDE])
+
+    const restored = parseExportBundle(JSON.stringify(bundle))
+    expect(restored.archetypeMappings).toEqual([MAPPING])
+    expect(restored.competitivePeriods).toEqual([PERIOD])
+    expect(restored.tournamentPeriodOverrides).toEqual([OVERRIDE])
+  })
+
+  it('defaults the meta tables to none', () => {
+    const bundle = bundleOf([game()])
+    expect(bundle.archetypeMappings).toEqual([])
+    expect(bundle.competitivePeriods).toEqual([])
+    expect(bundle.tournamentPeriodOverrides).toEqual([])
+  })
+
+  it('official imports only when included', () => {
+    const left = bundleOf([game()], { officialImports: [officialDataset] })
+    expect(left).not.toHaveProperty('officialImports')
+    expect(parseExportBundle(JSON.stringify(left)).officialImports).toEqual([])
+
+    const included = bundleOf([game()], { officialImports: [officialDataset], includeOfficialImports: true })
+    expect(included.officialImports).toEqual([officialDataset])
+    expect(parseExportBundle(JSON.stringify(included)).officialImports).toEqual([officialDataset])
+  })
+
+  it('lgs-meta provider cache never in the bundle', () => {
+    const bundle = bundleOf([game()], { ...META, officialImports: [officialDataset], includeOfficialImports: true })
+    for (const key of ['tournaments', 'standings', 'pairings', 'decklists', 'aggregateMeta', 'aggregateMatchups', 'syncJobs', 'discoveryRuns', 'externalArchetypes', 'tournamentLinks']) {
+      expect(bundle).not.toHaveProperty(key)
+    }
+  })
+
+  it('documents the meta tables and official imports in the codebook', () => {
+    for (const key of ['archetypeMappings', 'competitivePeriods', 'tournamentPeriodOverrides', 'officialImports']) {
+      expect(CODEBOOK.fields).toHaveProperty(key)
+    }
+  })
+
+  it('treats a v3 bundle as having no meta tables and no official imports', () => {
+    const v3 = JSON.stringify({ format: BUNDLE_FORMAT, version: 3, matches: [], decks: [], testingPlans: [] })
+    expect(parseExportBundle(v3)).toMatchObject({
+      archetypeMappings: [], competitivePeriods: [], tournamentPeriodOverrides: [], officialImports: [],
+    })
+  })
+
+  describe('meta validation', () => {
+    const parseWith = (extra: Record<string, unknown>) =>
+      parseExportBundle(JSON.stringify({ ...bundleOf([game()], META), ...extra }))
+
+    it.each([
+      ['archetypeMappings', { id: 'x' }],
+      ['archetypeMappings', [{ ...MAPPING, mappedBy: 'robot' }]],
+      ['archetypeMappings', [null]],
+      ['competitivePeriods', [{ ...PERIOD, id: 7 }]],
+      ['competitivePeriods', [{ ...PERIOD, effectiveFrom: undefined }]],
+      ['tournamentPeriodOverrides', [{ ...OVERRIDE, periodId: undefined }]],
+      ['officialImports', [{ kind: 'something-else' }]],
+      ['officialImports', 'nope'],
+    ])('refuses malformed %s with a friendly error', (key, value) => {
+      expect(() => parseWith({ [key]: value })).toThrow(/This backup has malformed .* and was not restored/)
+    })
+
+    it('keeps fields the reader does not know about', () => {
+      const parsed = parseWith({ archetypeMappings: [{ ...MAPPING, futureField: 1 }] })
+      expect(parsed.archetypeMappings[0]).toHaveProperty('futureField', 1)
+    })
+  })
+})
+
+describe('bundle v5', () => {
+  beforeEach(() => { n = 0 })
+
+  const SNAPSHOT = sampleSnapshot()
+  const META_PLAN: TestingPlan = {
+    ...PLAN,
+    id: 'meta-plan',
+    origin: {
+      kind: 'meta',
+      snapshotId: SNAPSHOT.id,
+      strategy: 'share',
+      params: { budget: 30, topN: 8, minShare: 0.02, minPerTarget: 1, allocation: [{ archetypeId: 'dragapult-ex', matches: 12 }] },
+      methodology: SNAPSHOT.methodology,
+    },
+  }
+
+  it('bundle v5 includes meta snapshots', () => {
+    const bundle = bundleOf([game()], { metaSnapshots: [SNAPSHOT] })
+
+    expect(bundle.metaSnapshots).toEqual([SNAPSHOT])
+    expect(bundle.summary.metaSnapshots).toBe(1)
+    expect(parseExportBundle(JSON.stringify(bundle)).metaSnapshots).toEqual([SNAPSHOT])
+  })
+
+  it('defaults snapshots to none and reads a v4 bundle as having none', () => {
+    expect(bundleOf([game()]).metaSnapshots).toEqual([])
+    const v4 = JSON.stringify({ format: BUNDLE_FORMAT, version: 4, matches: [], decks: [], testingPlans: [] })
+    expect(parseExportBundle(v4).metaSnapshots).toEqual([])
+  })
+
+  it('deck and version archetypeId and a meta origin round-trip', () => {
+    const bundle = bundleOf([game()], {
+      decks: [{ ...DECK, archetypeId: 'dragapult-ex' }],
+      versions: [{ ...V1, archetypeId: 'dragapult-charizard' }, V2],
+      testingPlans: [META_PLAN],
+      metaSnapshots: [SNAPSHOT],
+    })
+    const restored = parseExportBundle(JSON.stringify(bundle))
+    expect(restored.decks[0].archetypeId).toBe('dragapult-ex')
+    expect(restored.versions.find(v => v.id === 'v1')?.archetypeId).toBe('dragapult-charizard')
+    expect(restored.versions.find(v => v.id === 'v2')).not.toHaveProperty('archetypeId')
+    expect(restored.testingPlans[0].origin).toEqual(META_PLAN.origin)
+  })
+
+  it('documents snapshots, deck archetypes and the meta origin in the codebook', () => {
+    for (const key of ['metaSnapshots', 'archetypeId', 'origin']) expect(CODEBOOK.fields).toHaveProperty(key)
+  })
+
+  describe('snapshot validation', () => {
+    const parseWith = (metaSnapshots: unknown) =>
+      parseExportBundle(JSON.stringify({ ...bundleOf([game()]), metaSnapshots }))
+
+    it.each([
+      ['not an array', { id: 'x' }],
+      ['a null element', [SNAPSHOT, null]],
+      ['a snapshot without an id', [{ ...SNAPSHOT, id: undefined }]],
+      ['a snapshot without a name', [{ ...SNAPSHOT, name: 3 }]],
+      ['a createdAt that is not a string', [{ ...SNAPSHOT, createdAt: 1 }]],
+      ['a missing methodology', [{ ...SNAPSHOT, methodology: undefined }]],
+      ['archetypes that are not an array', [{ ...SNAPSHOT, archetypes: {} }]],
+      ['matchup cells that are not an array', [{ ...SNAPSHOT, matchupCells: 'x' }]],
+      ['a snapshot without coverage', [{ ...SNAPSHOT, coverage: undefined }]],
+      ['a snapshot without a data range', [{ ...SNAPSHOT, dataRange: undefined }]],
+      ['archetypes that are not archetype rows', [{ ...SNAPSHOT, archetypes: [1] }]],
+      ['a null matchup cell', [{ ...SNAPSHOT, matchupCells: [null] }]],
+      ['a snapshot without filters', [{ ...SNAPSHOT, filters: undefined }]],
+      ['sources that are not an array', [{ ...SNAPSHOT, sources: {} }]],
+      ['a snapshot without frozen mappings', [{ ...SNAPSHOT, frozenMappings: undefined }]],
+      ['a period that is not an object or null', [{ ...SNAPSHOT, period: 'current' }]],
+      ['a coverage count as text', [{ ...SNAPSHOT, coverage: { ...SNAPSHOT.coverage, classifiedEntries: '100' } }]],
+      ['a data range without its start', [{ ...SNAPSHOT, dataRange: { ...SNAPSHOT.dataRange, from: undefined } }]],
+      ['a cell with a text count', [{ ...SNAPSHOT, matchupCells: [{ ...SNAPSHOT.matchupCells[0], n: '8' }] }]],
+      ['an archetype without its id', [{ ...SNAPSHOT, archetypes: [{ ...SNAPSHOT.archetypes[0], archetypeId: undefined }] }]],
+    ])('malformed snapshots refuse the file: %s', (_label, value) => {
+      expect(() => parseWith(value)).toThrow('This backup has malformed meta snapshots and was not restored')
+    })
+
+    it('keeps fields the reader does not know about', () => {
+      expect(parseWith([{ ...SNAPSHOT, futureField: 1 }]).metaSnapshots[0]).toHaveProperty('futureField', 1)
+    })
+  })
+})
+
+describe('bundle v6', () => {
+  beforeEach(() => { n = 0 })
+
+  const REVIEW = sampleReview()
+
+  it('bundle v6 includes aiReviews with feedback and tool calls', () => {
+    const bundle = bundleOf([game()], { aiReviews: [REVIEW] })
+
+    expect(BUNDLE_VERSION).toBe(6)
+    expect(bundle.version).toBe(6)
+    expect(bundle.aiReviews).toEqual([REVIEW])
+    expect(bundle.aiReviews[0].feedback.f1.verdict).toBe('agree')
+    expect(bundle.aiReviews[0].toolCalls[0].name).toBe('get_my_matches')
+    expect(bundle.summary.aiReviews).toBe(1)
+    expect(CODEBOOK.fields).toHaveProperty('aiReviews')
+    for (const term of ['toolCalls', 'feedback', 'inputHash', 'contentHash']) expect(CODEBOOK.fields.aiReviews).toContain(term)
+  })
+
+  it('round trip: export then parse returns identical reviews', () => {
+    const other = sampleReview({ id: 'review-2', gameId: 'g2', inputHash: 'input-hash-2', feedback: {} })
+    const restored = parseExportBundle(JSON.stringify(bundleOf([game()], { aiReviews: [REVIEW, other] })))
+    expect(restored.aiReviews).toEqual([REVIEW, other])
+  })
+
+  it('defaults reviews to none', () => {
+    expect(bundleOf([game()]).aiReviews).toEqual([])
+  })
+
+  it('bundles v1 to v5 parse with aiReviews = []', () => {
+    expect(parseExportBundle(JSON.stringify(bundleV1)).aiReviews).toEqual([])
+    for (const version of [2, 3, 4, 5]) {
+      const older = JSON.stringify({ format: BUNDLE_FORMAT, version, matches: [], decks: [], testingPlans: [] })
+      expect(parseExportBundle(older).aiReviews, `v${version}`).toEqual([])
+    }
+  })
+
+  describe('review validation', () => {
+    const parseWith = (aiReviews: unknown) =>
+      parseExportBundle(JSON.stringify({ ...bundleOf([game()]), aiReviews }))
+
+    it.each([
+      ['not an array', { id: 'x' }],
+      ['a null element', [REVIEW, null]],
+      ['a review without an id', [{ ...REVIEW, id: undefined }]],
+      ['an unknown kind', [{ ...REVIEW, kind: 'deck' }]],
+      ['a seriesId that is not a string', [{ ...REVIEW, seriesId: 1 }]],
+      ['a missing inputHash', [{ ...REVIEW, inputHash: undefined }]],
+      ['a missing contentHash', [{ ...REVIEW, contentHash: undefined }]],
+      ['an output without findings', [{ ...REVIEW, output: { summary: 'x' } }]],
+      ['an output summary that is not a string', [{ ...REVIEW, output: { ...REVIEW.output, summary: 2 } }]],
+      ['feedback that is not an object', [{ ...REVIEW, feedback: [] }]],
+      ['a createdAt that is not a string', [{ ...REVIEW, createdAt: 1 }]],
+      ['a missing updatedAt', [{ ...REVIEW, updatedAt: undefined }]],
+      ['a null finding', [{ ...REVIEW, output: { ...REVIEW.output, findings: [null] } }]],
+      ['a finding without evidence', [{ ...REVIEW, output: { ...REVIEW.output, findings: [{ ...REVIEW.output.findings[0], evidence: undefined }] } }]],
+      ['a finding whose id is not a finding id', [{ ...REVIEW, output: { ...REVIEW.output, findings: [{ ...REVIEW.output.findings[0], id: '__proto__' }] } }]],
+      ['a finding whose claim is not a string', [{ ...REVIEW, output: { ...REVIEW.output, findings: [{ ...REVIEW.output.findings[0], claim: 3 }] } }]],
+      ['limitations that are not a list', [{ ...REVIEW, output: { ...REVIEW.output, limitations: 'none' } }]],
+      ['a null feedback entry', [{ ...REVIEW, feedback: { f1: null } }]],
+      ['a feedback entry without its time', [{ ...REVIEW, feedback: { f1: { verdict: 'agree' } } }]],
+      ['a feedback entry with an unknown verdict', [{ ...REVIEW, feedback: { f1: { verdict: 'maybe', at: '2026-11-30T10:00:00.000Z' } } }]],
+      ['a game review without a gameId', [{ ...REVIEW, gameId: undefined }]],
+      ['a game review whose gameId is not a string', [{ ...REVIEW, gameId: 7 }]],
+      ['a null tool call record', [{ ...REVIEW, toolCalls: [null] }]],
+      ['missing usage', [{ ...REVIEW, usage: undefined }]],
+      ['an unknown tier', [{ ...REVIEW, tier: 'max' }]],
+    ])('malformed aiReviews refuse the file: %s', (_label, value) => {
+      expect(() => parseWith(value)).toThrow('This backup has malformed AI reviews and was not restored')
+    })
+
+    it('keeps fields the reader does not know about', () => {
+      expect(parseWith([{ ...REVIEW, futureField: 1 }]).aiReviews[0]).toHaveProperty('futureField', 1)
+    })
+
+    it('a series review needs no gameId', () => {
+      const series = { ...REVIEW, kind: 'series', gameId: undefined }
+      expect(parseWith([series]).aiReviews).toHaveLength(1)
     })
   })
 })

@@ -109,7 +109,33 @@ function expectLinks(links: Array<[string, string]>) {
   }
 }
 
+const CELLS: Record<string, number> = { '1x1': 1, '2x1': 2, '2x2': 4 }
+
+/** The grid holding the Meta tile fills every row: its tiles add up to an even number of cells. */
+function expectMetaTileInFullRows() {
+  const meta = screen.getByRole('link', { name: 'Meta' })
+  expect(meta.className).toContain('min-h-[104px]')
+  expect(meta.querySelector('svg')).not.toBeNull()
+  const tiles = [...(meta.parentElement as HTMLElement).children].filter(el => el.hasAttribute('data-size'))
+  const cells = tiles.reduce((sum, el) => sum + CELLS[el.getAttribute('data-size') ?? ''], 0)
+  expect(cells % 2).toBe(0)
+}
+
 describe('Home without a session, bento on a phone', () => {
+  it('opens Meta from its tile, with or without matches, without leaving a gap in the grid', async () => {
+    renderAt(<Home />)
+    await screen.findByText('No matches logged yet')
+    expectMetaTileInFullRows()
+    cleanup()
+
+    await seedThreeMatches()
+    renderAt(<Home />)
+    await screen.findByText('Top matchups')
+    expectMetaTileInFullRows()
+    fireEvent.click(screen.getByRole('link', { name: 'Meta' }))
+    expect(screen.getByTestId('where').textContent).toBe('/meta')
+  })
+
   it('makes the win rate the 2×2 hero with the same figures as before', async () => {
     await seedThreeMatches()
     renderAt(<Home />)
@@ -143,6 +169,7 @@ describe('Home without a session, bento on a phone', () => {
       ['Match History', '/history'],
       ['Deck Versions', '/decks'],
       ['Testing Lab', '/testing'],
+      ['Meta', '/meta'],
       ['Import game log', '/import-log'],
       ['Export data', '/export'],
       ['Settings', '/settings'],
@@ -166,6 +193,7 @@ describe('Home without a session, bento on a phone', () => {
       ['Match History', '/history'],
       ['Deck Versions', '/decks'],
       ['Testing Lab', '/testing'],
+      ['Meta', '/meta'],
       ['Import game log', '/import-log'],
       ['Export data', '/export'],
       ['Settings', '/settings'],
@@ -208,12 +236,14 @@ describe('Home with an active session, bento on a phone', () => {
       ['Decks', '/decks'],
       ['Stats', '/stats'],
       ['Testing Lab', '/testing'],
+      ['Meta', '/meta'],
       ['Import game log', '/import-log'],
       ['Export', '/export'],
       ['Settings', '/settings'],
       ['New session', '/create-session'],
     ])
     expect(screen.getByRole('button', { name: 'End session' }).getAttribute('data-size')).toBe('1x1')
+    expectMetaTileInFullRows()
   })
 
   it('ends the session from its tile', async () => {

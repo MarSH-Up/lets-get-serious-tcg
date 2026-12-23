@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid'
 import { db } from './database'
+import type { AiReview } from '../ai/types'
 import { contextFromGame, gamesDecideMatch, inPlayOrder } from '../utils/series'
 import { checkPlanCompatibility, type Incompatibility } from './testingPlanRepo'
 import type {
@@ -65,6 +66,8 @@ export interface SeriesSnapshot {
 export interface Mutation {
   before: SeriesSnapshot
   after: SeriesSnapshot
+  /** AI reviews deleted with the games by this mutation; absent when it deleted none. */
+  reviews?: AiReview[]
 }
 
 export class SeriesValidationError extends Error {
@@ -125,7 +128,7 @@ function definedKeys(value: object): string[] {
 }
 
 /** Structural equality where a missing key and an undefined value are the same. */
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
   if (Array.isArray(a) !== Array.isArray(b)) return false
@@ -238,6 +241,24 @@ function sameSnapshot(a: SeriesSnapshot, b: SeriesSnapshot): boolean {
 async function linkGamesToRow(seriesId: string, games: MatchLog[]): Promise<void> {
   const unlinked = games.filter(g => g.seriesId === undefined)
   if (unlinked.length > 0) await db.matchLogs.bulkUpdate(unlinked.map(g => ({ key: g.id, changes: { seriesId } })))
+}
+
+/**
+ * Deletes, inside the caller's transaction, the AI reviews of the given games and,
+ * when a series is named, every review of that series. Returns the deleted rows.
+ */
+async function deleteReviews(gameIds: string[], seriesId?: string): Promise<AiReview[]> {
+  const [ofGames, ofSeries] = await Promise.all([
+    gameIds.length > 0 ? db.aiReviews.where('gameId').anyOf(gameIds).toArray() : [],
+    seriesId !== undefined ? db.aiReviews.where('seriesId').equals(seriesId).toArray() : [],
+  ])
+  const found = [...new Map([...ofGames, ...ofSeries].map(r => [r.id, r])).values()]
+  if (found.length > 0) await db.aiReviews.bulkDelete(found.map(r => r.id))
+  return found
+}
+
+function withReviews(mutation: Mutation, reviews: AiReview[]): Mutation {
+  return reviews.length > 0 ? { ...mutation, reviews } : mutation
 }
 
 /** Identity of a row built for a series that only had games. */
@@ -385,7 +406,7 @@ export async function updateSeriesAssessment(seriesId: string, edit: SeriesAsses
  * match ended in a way whose result stands without games.
  */
 export async function deleteGame(id: string): Promise<Mutation> {
-  return db.transaction('rw', db.series, db.matchLogs, async () => {
+  return db.transaction('rw', db.series, db.matchLogs, db.aiReviews, async () => {
     const game = await db.matchLogs.get(id)
     if (!game) throw new SeriesValidationError('Game not found')
     const before = await readSeries(game.seriesId ?? game.id)
@@ -400,17 +421,22 @@ export async function deleteGame(id: string): Promise<Mutation> {
     if (row && lastGame && !(row.end && OVERRIDE_RESULTS[row.end])) {
       await db.series.delete(row.id)
     }
-    return { before, after: await readSeries(before.seriesId) }
+    const after = await readSeries(before.seriesId)
+    // Series-level reviews go only once nothing is left of the series.
+    const seriesGone = after.row === null && after.games.length === 0
+    const reviews = await deleteReviews([id], seriesGone ? before.seriesId : undefined)
+    return withReviews({ before, after }, reviews)
   })
 }
 
 export async function deleteSeries(seriesId: string): Promise<Mutation> {
-  return db.transaction('rw', db.series, db.matchLogs, async () => {
+  return db.transaction('rw', db.series, db.matchLogs, db.aiReviews, async () => {
     const before = await readSeries(seriesId)
     if (!before.row && before.games.length === 0) throw new SeriesValidationError('Match not found')
     await db.series.delete(seriesId)
     await db.matchLogs.bulkDelete(before.games.map(g => g.id))
-    return { before, after: { seriesId, row: null, games: [] } }
+    const reviews = await deleteReviews(before.games.map(g => g.id), seriesId)
+    return withReviews({ before, after: { seriesId, row: null, games: [] } }, reviews)
   })
 }
 
@@ -420,7 +446,7 @@ export async function correctLegacySeries(
   fix: { end: SeriesEnd; resultOverride?: MatchResult; removeGameIds?: string[] },
 ): Promise<Mutation> {
   assertOnlyKeys(fix, LEGACY_FIX_KEYS, 'A correction')
-  return db.transaction('rw', db.series, db.matchLogs, async () => {
+  return db.transaction('rw', db.series, db.matchLogs, db.aiReviews, async () => {
     const before = await readSeries(seriesId)
     if (before.row?.verification === 'verified') throw new SeriesValidationError('Only legacy matches can be corrected')
     if (before.games.length === 0) throw new SeriesValidationError('Match not found')
@@ -445,7 +471,8 @@ export async function correctLegacySeries(
     if (removeIds.length > 0) await db.matchLogs.bulkDelete(removeIds)
     await db.series.put(row)
     await linkGamesToRow(seriesId, remaining)
-    return { before, after: await readSeries(seriesId) }
+    const reviews = await deleteReviews(removeIds)
+    return withReviews({ before, after: await readSeries(seriesId) }, reviews)
   })
 }
 
@@ -535,7 +562,7 @@ export async function linkOpponentArchetype(text: string, archetypeId: string): 
 export async function undo(m: Mutation): Promise<void> {
   const { seriesId } = m.after
   if (m.before.seriesId !== seriesId) throw new SeriesValidationError('Invalid undo')
-  await db.transaction('rw', db.series, db.matchLogs, async () => {
+  await db.transaction('rw', db.series, db.matchLogs, db.aiReviews, async () => {
     const current = await readSeries(seriesId)
     if (!sameSnapshot(current, m.after)) throw new UndoConflictError()
 
@@ -544,7 +571,13 @@ export async function undo(m: Mutation): Promise<void> {
 
     const restoredIds = new Set(m.before.games.map(g => g.id))
     const extra = current.games.filter(g => !restoredIds.has(g.id)).map(g => g.id)
-    if (extra.length > 0) await db.matchLogs.bulkDelete(extra)
+    if (extra.length > 0) {
+      await db.matchLogs.bulkDelete(extra)
+      // A review of a game created by the undone mutation goes with it, so no orphan stays.
+      // Practically reachable only inside the undo window: a review cannot finish that fast.
+      await deleteReviews(extra)
+    }
     if (m.before.games.length > 0) await db.matchLogs.bulkPut(m.before.games)
+    if (m.reviews && m.reviews.length > 0) await db.aiReviews.bulkPut(m.reviews)
   })
 }

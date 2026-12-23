@@ -2,8 +2,11 @@
   "buildCommand": "yarn build",
   "outputDirectory": "dist",
   "installCommand": "yarn install",
+  "functions": {
+    "api/**/*.ts": { "includeFiles": "public/cards/**", "maxDuration": 300 }
+  },
   "rewrites": [
     { "source": "/api/limitless/:path*", "destination": "https://play.limitlesstcg.com/api/:path*" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]
 }

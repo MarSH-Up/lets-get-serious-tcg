@@ -1,14 +1,16 @@
 {
   "name": "lets-get-serious",
   "private": true,
-  "version": "1.6.0",
+  "version": "1.10.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test": "vitest run",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "cards:build": "node scripts/cards/build-card-knowledge.ts",
+    "cards:probe": "node scripts/cards/probe-tcgdex.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.2.8",

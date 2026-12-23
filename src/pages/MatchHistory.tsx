@@ -17,6 +17,7 @@ import { correctLegacySeries, SeriesValidationError, UndoConflictError, type Mut
 import { assignSeriesToPlan, checkPlanCompatibility } from '@/db/testingPlanRepo'
 import { useTestingPlans } from '@/hooks/useTestingPlans'
 import { db } from '@/db/database'
+import { gameReviewHref } from '@/pages/ai/GameReview'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
@@ -423,6 +424,7 @@ export default function MatchHistory() {
                       key={s.seriesId}
                       series={s}
                       onEditGame={(gameId) => navigate(`/history/${gameId}/edit`)}
+                      onReviewGame={(gameId) => navigate(gameReviewHref(gameId))}
                       onDeleteSeries={() => handleDeleteSeries(s)}
                       onCorrect={() => setCorrecting(s.seriesId)}
                       {...planProps(s)}
@@ -526,6 +528,7 @@ export default function MatchHistory() {
                   series={s}
                   compact
                   onEditGame={(gameId) => navigate(`/history/${gameId}/edit`)}
+                  onReviewGame={(gameId) => navigate(gameReviewHref(gameId))}
                   onDeleteSeries={() => handleDeleteSeries(s)}
                   onCorrect={() => setCorrecting(s.seriesId)}
                   {...planProps(s)}

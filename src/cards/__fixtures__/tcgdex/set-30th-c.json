@@ -1,0 +1,13 @@
+{
+  "id": "30th-c",
+  "name": "30th Celebration Classic Collection",
+  "abbreviation": { "official": "30C" },
+  "cardCount": { "total": 40, "official": 40 },
+  "releaseDate": "2026-09-16",
+  "serie": { "id": "me", "name": "Mega Evolution" },
+  "cards": [
+    { "id": "30th-c-001", "localId": "001", "name": "Fixture Delta" },
+    { "id": "30th-c-002", "localId": "002", "name": "Fixture Epsilon" },
+    { "id": "30th-c-003", "localId": "003", "name": "Fixture Zeta" }
+  ]
+}
