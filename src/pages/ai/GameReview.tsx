@@ -7,16 +7,17 @@ import type { AiStatus } from '../../../shared/ai/protocol.ts'
 import { defaultRunDeps, LOCAL_PREVIEW_STATUS } from '@/ai/client/defaultDeps'
 import { giveConsent, hasCurrentConsent } from '@/ai/client/consent'
 import { describeRunFailure, previewReview, ReviewRunError, runGameReview, saveUnsavedReview, type ReviewPreview, type RunDeps, type RunFailure, type RunProgress, type UnsavedReview } from '@/ai/client/runReview'
-import { useAiStatus } from '@/ai/client/useAiStatus'
+import { useAiStatus, type AiAvailability } from '@/ai/client/useAiStatus'
 import { deleteReview, feedbackFor, isStale, restoreReview, setFindingFeedback } from '@/ai/reviews/reviewRepo'
 import { useGameReviews } from '@/ai/reviews/useReviews'
 import type { AiReview, ReviewTier } from '@/ai/types'
-import { AVAILABILITY_HELP, AVAILABILITY_TEXT, CANCELLED_AFTER_PAID_TEXT, failedBeforeAnyStep, OUTCOME_LABEL, failureText, RETRY_REASONS, SETTINGS_REASONS, SIGN_IN_REASONS, toolLabel } from '@/components/ai/copy'
+import { AVAILABILITY_HELP, AVAILABILITY_TEXT, CANCELLED_AFTER_PAID_TEXT, failedBeforeAnyStep, OUTCOME_LABEL, failureText, PAUSED_TEXT, RETRY_REASONS, SETTINGS_REASONS, SIGN_IN_REASONS, toolLabel } from '@/components/ai/copy'
 import { ConsentSheet } from '@/components/ai/ConsentSheet'
 import { FindingTile, type EventsStatus } from '@/components/ai/FindingTile'
 import { ToolCallList } from '@/components/ai/ToolCallList'
 import { BentoGrid, BentoTile } from '@/components/bento'
 import { Button } from '@/components/ui/button'
+import { AI_REVIEW_PAUSED } from '@/constants/features'
 import { db } from '@/db/database'
 import { signIn } from '@/hooks/useCloudSync'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
@@ -203,15 +204,29 @@ interface GameReviewProps {
 /** Keyed by the game, so another game never inherits a run or a notice. */
 export function GameReview(props?: GameReviewProps): JSX.Element {
   const { id = '' } = useParams<{ id: string }>()
-  return <GameReviewScreen key={id} {...props} />
+  if (AI_REVIEW_PAUSED) return <GameReviewScreen key={id} {...props} availability={null} />
+  return <LiveGameReview key={id} {...props} />
 }
 
-function GameReviewScreen(props: GameReviewProps): JSX.Element {
-  const { id = '' } = useParams<{ id: string }>()
-  const isDesktop = useIsDesktop()
+/** Asks the server whether a review can run. Never mounted while AI review is paused. */
+function LiveGameReview(props: GameReviewProps): JSX.Element {
   const [refreshKey, setRefreshKey] = useState(0)
   const availability = useAiStatus({ fetch: props.statusDeps?.fetch, refreshKey })
-  const status = availability.state === 'ready' ? availability.status : null
+  return <GameReviewScreen {...props} availability={availability} onRecheck={() => setRefreshKey(key => key + 1)} />
+}
+
+interface GameReviewScreenProps extends GameReviewProps {
+  /** Null while AI review is paused: stored reviews are shown and nothing can be started. */
+  availability: AiAvailability | null
+  onRecheck?: () => void
+}
+
+function GameReviewScreen(props: GameReviewScreenProps): JSX.Element {
+  const { id = '' } = useParams<{ id: string }>()
+  const isDesktop = useIsDesktop()
+  const { availability, onRecheck } = props
+  const paused = availability === null
+  const status = availability?.state === 'ready' ? availability.status : null
   const makeDeps = props.runDeps ?? defaultRunDeps
   const deps = useMemo(() => (status === null ? null : makeDeps(status)), [status, makeDeps])
   // Without a ready status the preview still reads the game (for staleness and evidence), with a placeholder status.
@@ -243,9 +258,12 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
   const tierPreview: ReviewPreview | null = loadedPreview?.tier === activeTier && loadedPreview.deps === previewDeps ? preview : null
   const events = useMemo(() => (preview !== null && preview.ok ? new Map(preview.events.map(event => [event.id, event])) : NO_EVENTS), [preview])
   const hasUnsaved = failure?.unsaved != null
+  // The local read of the game gives a stored review its evidence and staleness. It sends nothing.
+  // While paused there is nothing else to read it for.
+  const needsPreview = hasLog && (!paused || (reviews?.length ?? 0) > 0)
 
   useEffect(() => {
-    if (!hasLog) return
+    if (!needsPreview) return
     let current = true
     void previewReview({ gameId: id, tier: activeTier }, previewDeps).then(result => {
       if (current) setPreview({ gameId: id, tier: activeTier, deps: previewDeps, result })
@@ -253,7 +271,7 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
     return () => {
       current = false
     }
-  }, [id, game, previewDeps, activeTier, hasLog])
+  }, [id, game, previewDeps, activeTier, needsPreview])
 
   // Leaving the screen cancels a review that is still running, as the tile says.
   useEffect(
@@ -330,7 +348,7 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
       setFinishedId(outcome.review.id)
       setAnnouncement(outcome.reused ? 'A review of this exact game was already saved and is shown.' : 'The review is ready.')
       if (outcome.savedAfterCancel) setSavedAfterCancel(true)
-      if (outcome.statusMismatch) setRefreshKey(key => key + 1)
+      if (outcome.statusMismatch) onRecheck?.()
     } catch (error) {
       const reason: RunFailure = error instanceof ReviewRunError ? error.reason : 'unavailable'
       if (reason === 'cancelled') {
@@ -362,7 +380,7 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
       setFailure(null)
       setFinishedId(outcome.review.id)
       setAnnouncement('The review was saved.')
-      if (outcome.statusMismatch) setRefreshKey(key => key + 1)
+      if (outcome.statusMismatch) onRecheck?.()
     } catch {
       toast.error('Could not save the review')
     }
@@ -434,7 +452,15 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
     )
   }
 
-  if (!hasLog) {
+  if (availability === null) {
+    controls.push(
+      <BentoTile key="paused" size="2x1" title="AI review">
+        <p role="status" className="text-sm">
+          {PAUSED_TEXT}
+        </p>
+      </BentoTile>,
+    )
+  } else if (!hasLog) {
     controls.push(
       <BentoTile key="nolog" size="2x1" title="No imported log">
         <p className="text-sm">This game has no imported log. Reviews need a PTCG Live log.</p>
@@ -521,7 +547,7 @@ function GameReviewScreen(props: GameReviewProps): JSX.Element {
           )}
           {availability.state === 'sign_in_required' && <SignInButton />}
           {(availability.state === 'access_unchecked' || availability.state === 'unavailable') && (
-            <Button variant="outline" className="mt-2 h-auto min-h-10 self-start" onClick={() => setRefreshKey(key => key + 1)}>
+            <Button variant="outline" className="mt-2 h-auto min-h-10 self-start" onClick={onRecheck}>
               Check again
             </Button>
           )}

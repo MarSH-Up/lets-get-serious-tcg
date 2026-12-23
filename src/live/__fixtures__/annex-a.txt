@@ -1,0 +1,422 @@
+**Log 1&#x20;**\
+**&#x20;Setup**
+
+**PlayerAlpha chose heads for the opening coin flip.**
+
+**PlayerAlpha won the coin toss.**
+
+**PlayerAlpha decided to go second.**
+
+**PlayerAlpha drew 7 cards for the opening hand.**
+
+**- 7 drawn cards.**
+
+**&#xA0;  • Black Belt's Training, N's Zekrom, N's PP Up, N's Zorua, Boss's Orders, N's PP Up, Lillie's Determination**
+
+**OpponentAlpha drew 7 cards for the opening hand.**
+
+**- 7 drawn cards.**
+
+**PlayerAlpha played N's Zorua to the Active Spot.**
+
+**OpponentAlpha played Yveltal to the Active Spot.**
+
+
+
+**OpponentAlpha's Turn**
+
+**OpponentAlpha drew a card.**
+
+**OpponentAlpha attached Punk Helmet to Yveltal in the Active Spot.**
+
+**OpponentAlpha played Poké Pad.**
+
+**- OpponentAlpha drew Scraggy.**
+
+**- OpponentAlpha shuffled their deck.**
+
+**OpponentAlpha played Scraggy to the Bench.**
+
+**OpponentAlpha ended their turn.**
+
+
+
+**PlayerAlpha's Turn**
+
+**PlayerAlpha drew Special Red Card.**
+
+**PlayerAlpha played N's Zekrom to the Bench.**
+
+**PlayerAlpha played Lillie's Determination.**
+
+**- PlayerAlpha shuffled 5 cards into their deck.**
+
+**&#xA0;  • Black Belt's Training, N's PP Up, Boss's Orders, N's PP Up, Special Red Card**
+
+**- PlayerAlpha drew 8 cards.**
+
+**&#xA0;  • Babiri Berry, N's Zoroark ex, Meowth ex, Basic Darkness Energy, Cyrano, N's Castle, Munkidori, Lillie's Determination**
+
+**PlayerAlpha played N's Castle to the Stadium spot.**
+
+**PlayerAlpha retreated N's Zorua to the Bench.**
+
+**PlayerAlpha's N's Zekrom is now in the Active Spot.**
+
+**PlayerAlpha attached Basic Darkness Energy to N's Zorua on the Bench.**
+
+**PlayerAlpha ended their turn.**
+
+
+
+**OpponentAlpha's Turn**
+
+**OpponentAlpha drew a card.**
+
+**OpponentAlpha evolved Scraggy to Mega Scrafty ex on the Bench.**
+
+**OpponentAlpha played Lillie's Determination.**
+
+**- OpponentAlpha shuffled 4 cards into their deck.**
+
+**- OpponentAlpha drew 8 cards.**
+
+**OpponentAlpha attached Basic Darkness Energy to Yveltal in the Active Spot.**
+
+**OpponentAlpha played Munkidori to the Bench.**
+
+**OpponentAlpha played Pecharunt ex to the Bench.**
+
+**OpponentAlpha played Poké Pad.**
+
+**- OpponentAlpha drew Toxel.**
+
+**- OpponentAlpha shuffled their deck.**
+
+**OpponentAlpha played Toxel to the Bench.**
+
+**OpponentAlpha's Yveltal used Clutch on PlayerAlpha’s N's Zekrom for 20 damage.**
+
+
+
+**PlayerAlpha's Turn**
+
+**PlayerAlpha drew Poké Pad.**
+
+**PlayerAlpha evolved N's Zorua to N's Zoroark ex on the Bench.**
+
+**PlayerAlpha's N's Zoroark ex used Trade.**
+
+**- PlayerAlpha discarded Babiri Berry.**
+
+**- PlayerAlpha drew 2 cards.**
+
+**&#xA0;  • N's Zoroark ex, N's Zorua**
+
+**PlayerAlpha played N's Zorua to the Bench.**
+
+**PlayerAlpha played Poké Pad.**
+
+**- PlayerAlpha drew N's Zorua.**
+
+**- PlayerAlpha shuffled their deck.**
+
+**PlayerAlpha played N's Zorua to the Bench.**
+
+**PlayerAlpha played Cyrano.**
+
+**- PlayerAlpha drew 3 cards.**
+
+**&#xA0;  • N's Zoroark ex, N's Zoroark ex, Pecharunt ex**
+
+**- PlayerAlpha shuffled their deck.**
+
+**PlayerAlpha ended their turn.**
+
+
+
+**OpponentAlpha's Turn**
+
+**OpponentAlpha drew a card.**
+
+**OpponentAlpha attached Basic Darkness Energy to Mega Scrafty ex on the Bench.**
+
+**OpponentAlpha played Janine's Secret Art.**
+
+**- OpponentAlpha attached Basic Darkness Energy to Pecharunt ex on the Bench.**
+
+**- OpponentAlpha attached Basic Darkness Energy to Mega Scrafty ex on the Bench.**
+
+**- OpponentAlpha shuffled their deck.**
+
+**OpponentAlpha's Yveltal used Clutch on PlayerAlpha’s N's Zekrom for 20 damage.**
+
+
+
+**PlayerAlpha's Turn**
+
+**PlayerAlpha drew Cyrano.**
+
+**PlayerAlpha evolved N's Zorua to N's Zoroark ex on the Bench.**
+
+**PlayerAlpha evolved N's Zorua to N's Zoroark ex on the Bench.**
+
+**PlayerAlpha's N's Zoroark ex used Trade.**
+
+**- PlayerAlpha discarded Cyrano.**
+
+**- PlayerAlpha drew 2 cards.**
+
+**&#xA0;  • Buddy-Buddy Poffin, Punk Helmet**
+
+**PlayerAlpha's N's Zoroark ex used Trade.**
+
+**- PlayerAlpha discarded Buddy-Buddy Poffin.**
+
+**- PlayerAlpha drew 2 cards.**
+
+**&#xA0;  • N's PP Up, Lillie's Determination**
+
+**PlayerAlpha attached Punk Helmet to N's Zoroark ex on the Bench.**
+
+**PlayerAlpha played Pecharunt ex to the Bench.**
+
+**PlayerAlpha played Lillie's Determination.**
+
+**- PlayerAlpha shuffled 5 cards into their deck.**
+
+**&#xA0;  • Meowth ex, Munkidori, Lillie's Determination, N's Zoroark ex, N's PP Up**
+
+**- PlayerAlpha drew 8 cards.**
+
+**&#xA0;  • Basic Darkness Energy, Basic Darkness Energy, Night Stretcher, Buddy-Buddy Poffin, Basic Darkness Energy, Basic Darkness Energy, Boss's Orders, N's PP Up**
+
+**PlayerAlpha's N's Zoroark ex used Trade.**
+
+**- PlayerAlpha discarded Basic Darkness Energy.**
+
+**- PlayerAlpha drew 2 cards.**
+
+**&#xA0;  • Munkidori, Ultra Ball**
+
+**PlayerAlpha played Munkidori to the Bench.**
+
+**PlayerAlpha played N's PP Up.**
+
+**- PlayerAlpha attached Basic Darkness Energy to N's Zoroark ex on the Bench.**
+
+**PlayerAlpha attached Basic Darkness Energy to Munkidori on the Bench.**
+
+**PlayerAlpha's Munkidori used Adrena-Brain.**
+
+**- PlayerAlpha moved 3 damage counters from PlayerAlpha's N's Zekrom to PlayerAlpha's Mega Scrafty ex.**
+
+**PlayerAlpha's Pecharunt ex used Subjugating Chains.**
+
+**- PlayerAlpha's N's Zoroark ex was switched with PlayerAlpha's N's Zekrom to become the Active Pokémon.**
+
+**- PlayerAlpha's N's Zoroark ex is now Poisoned.**
+
+**PlayerAlpha's N's Zoroark ex is now in the Active Spot.**
+
+**PlayerAlpha's N's Zoroark ex used Night Joker on OpponentAlpha’s Yveltal for 250 damage.**
+
+**- PlayerAlpha chose Rampaging Thunder**
+
+**OpponentAlpha's Yveltal was Knocked Out!**
+
+**- 2 cards were discarded from OpponentAlpha's Yveltal.**
+
+**&#xA0;  • Basic Darkness Energy, Punk Helmet**
+
+**Punk Helmet was activated.**
+
+**- PlayerAlpha put 4 damage counters on OpponentAlpha's N's Zoroark ex.**
+
+**PlayerAlpha took a Prize card.**
+
+**Yveltal was added to PlayerAlpha's hand.**
+
+**OpponentAlpha's Munkidori is now in the Active Spot.**
+
+
+
+**Pokémon Checkup**
+
+**1 damage counter was placed on PlayerAlpha's N's Zoroark ex for the Special Condition Poisoned.**
+
+
+
+**OpponentAlpha's Turn**
+
+**OpponentAlpha drew a card.**
+
+**OpponentAlpha attached Basic Darkness Energy to Mega Scrafty ex on the Bench.**
+
+**OpponentAlpha attached Air Balloon to Munkidori in the Active Spot.**
+
+**OpponentAlpha retreated Munkidori to the Bench.**
+
+**OpponentAlpha's Mega Scrafty ex is now in the Active Spot.**
+
+**OpponentAlpha's Mega Scrafty ex used Outlaw Leg on PlayerAlpha’s N's Zoroark ex for 160 damage.**
+
+**- PlayerAlpha discarded Night Stretcher.**
+
+**- PlayerAlpha discarded Energy Switch.**
+
+**Punk Helmet was activated.**
+
+**- OpponentAlpha put 4 damage counters on PlayerAlpha's Mega Scrafty ex.**
+
+
+
+**Pokémon Checkup**
+
+**1 damage counter was placed on PlayerAlpha's N's Zoroark ex for the Special Condition Poisoned.**
+
+
+
+**PlayerAlpha's Turn**
+
+**PlayerAlpha drew Munkidori.**
+
+**PlayerAlpha's N's Zoroark ex used Trade.**
+
+**- PlayerAlpha discarded Buddy-Buddy Poffin.**
+
+**- PlayerAlpha drew 2 cards.**
+
+**&#xA0;  • N's Zoroark ex, Budew**
+
+**PlayerAlpha's N's Zoroark ex used Trade.**
+
+**- PlayerAlpha discarded Budew.**
+
+**- PlayerAlpha drew 2 cards.**
+
+**&#xA0;  • Basic Darkness Energy, N's Reshiram**
+
+**PlayerAlpha attached Basic Darkness Energy to N's Zoroark ex on the Bench.**
+
+**PlayerAlpha's N's Zoroark ex used Trade.**
+
+**- PlayerAlpha discarded Ultra Ball.**
+
+**- PlayerAlpha drew 2 cards.**
+
+**&#xA0;  • Basic Darkness Energy, Boss's Orders**
+
+**PlayerAlpha's Munkidori used Adrena-Brain.**
+
+**- PlayerAlpha moved 3 damage counters from PlayerAlpha's N's Zoroark ex to PlayerAlpha's Mega Scrafty ex.**
+
+**PlayerAlpha retreated N's Zoroark ex to the Bench.**
+
+**PlayerAlpha's N's Zoroark ex is now in the Active Spot.**
+
+**PlayerAlpha's Pecharunt ex used Subjugating Chains.**
+
+**- PlayerAlpha's N's Zoroark ex was switched with PlayerAlpha's N's Zoroark ex to become the Active Pokémon.**
+
+**- PlayerAlpha's N's Zoroark ex is now Poisoned.**
+
+**PlayerAlpha's N's Zoroark ex is now in the Active Spot.**
+
+**PlayerAlpha's N's Zoroark ex used Night Joker on OpponentAlpha’s Mega Scrafty ex for 250 damage.**
+
+**- PlayerAlpha chose Rampaging Thunder**
+
+**OpponentAlpha's Mega Scrafty ex was Knocked Out!**
+
+**- 4 cards were discarded from OpponentAlpha's Mega Scrafty ex.**
+
+**&#xA0;  • Basic Darkness Energy, Basic Darkness Energy, Basic Darkness Energy, Scraggy**
+
+**OpponentAlpha's Mega Scrafty ex used Counterattacking Crest.**
+
+**- PlayerAlpha put 5 damage counters on OpponentAlpha's N's Zoroark ex.**
+
+**PlayerAlpha took 3 Prize cards.**
+
+**Ultra Ball was added to PlayerAlpha's hand.**
+
+**Night Stretcher was added to PlayerAlpha's hand.**
+
+**Buddy-Buddy Poffin was added to PlayerAlpha's hand.**
+
+**OpponentAlpha's Munkidori is now in the Active Spot.**
+
+
+
+**Pokémon Checkup**
+
+**1 damage counter was placed on PlayerAlpha's N's Zoroark ex for the Special Condition Poisoned.**
+
+
+
+**OpponentAlpha's Turn**
+
+**OpponentAlpha drew a card.**
+
+**OpponentAlpha played Poké Pad.**
+
+**- OpponentAlpha drew Toxtricity.**
+
+**- OpponentAlpha shuffled their deck.**
+
+**OpponentAlpha evolved Toxel to Toxtricity on the Bench.**
+
+**OpponentAlpha played Energy Recycler.**
+
+**- OpponentAlpha shuffled 4 cards into their deck.**
+
+**&#xA0;  • Basic Darkness Energy, Basic Darkness Energy, Basic Darkness Energy, Basic Darkness Energy**
+
+**OpponentAlpha's Toxtricity used Sinister Surge.**
+
+**- OpponentAlpha attached Basic Darkness Energy to Pecharunt ex on the Bench.**
+
+**- OpponentAlpha shuffled their deck.**
+
+**- OpponentAlpha put 2 damage counters on OpponentAlpha's Pecharunt ex.**
+
+**OpponentAlpha retreated Munkidori to the Bench.**
+
+**OpponentAlpha's Pecharunt ex is now in the Active Spot.**
+
+**OpponentAlpha's Pecharunt ex used Irritated Outburst on PlayerAlpha’s N's Zoroark ex for 240 damage.**
+
+**- Damage breakdown:**
+
+**&#xA0;  • 4 Prize cards: 240 damage**
+
+
+
+**PlayerAlpha's N's Zoroark ex was Knocked Out!**
+
+**- 4 cards were discarded from PlayerAlpha's N's Zoroark ex.**
+
+**&#xA0;  • Basic Darkness Energy, Basic Darkness Energy, N's Zorua, Punk Helmet**
+
+**Punk Helmet was activated.**
+
+**- OpponentAlpha put 4 damage counters on PlayerAlpha's Pecharunt ex.**
+
+**OpponentAlpha took 2 Prize cards.**
+
+**A card was added to OpponentAlpha's hand.**
+
+**A card was added to OpponentAlpha's hand.**
+
+**PlayerAlpha's N's Zoroark ex is now in the Active Spot.**
+
+
+
+**PlayerAlpha's Turn**
+
+**PlayerAlpha drew Secret Box.**
+
+**PlayerAlpha attached Basic Darkness Energy to N's Zoroark ex in the Active Spot.**
+
+**Opponent conceded. PlayerAlpha wins.**

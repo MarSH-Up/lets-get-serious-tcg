@@ -1,0 +1,350 @@
+Setup
+PlayerBeta chose heads for the opening coin flip.
+PlayerBeta won the coin toss.
+PlayerBeta decided to go first.
+PlayerBeta drew 7 cards for the opening hand.
+•⁠  ⁠7 drawn cards.
+   • Crispin, Ultra Ball, Teal Mask Ogerpon ex, Basic Water Energy, Energy Switch, Area Zero Underdepths, Cyrano
+OpponentBeta drew 7 cards for the opening hand.
+•⁠  ⁠7 drawn cards.
+PlayerBeta played Teal Mask Ogerpon ex to the Active Spot.
+OpponentBeta played Fezandipiti ex to the Active Spot.
+
+PlayerBeta's Turn
+PlayerBeta drew Latias ex.
+PlayerBeta played Latias ex to the Bench.
+PlayerBeta played Ultra Ball.
+•⁠  ⁠PlayerBeta discarded 2 cards.
+   • Area Zero Underdepths, Crispin
+•⁠  ⁠PlayerBeta drew Mega Kangaskhan ex.
+•⁠  ⁠PlayerBeta shuffled their deck.
+PlayerBeta played Mega Kangaskhan ex to the Bench.
+PlayerBeta retreated Teal Mask Ogerpon ex to the Bench.
+PlayerBeta's Mega Kangaskhan ex is now in the Active Spot.
+PlayerBeta's Mega Kangaskhan ex used Run Errand.
+•⁠  ⁠PlayerBeta drew 2 cards.
+   • Meowth ex, Area Zero Underdepths
+PlayerBeta attached Basic Water Energy to Mega Kangaskhan ex in the Active Spot.
+PlayerBeta ended their turn.
+
+OpponentBeta's Turn
+OpponentBeta drew a card.
+OpponentBeta played Buddy-Buddy Poffin.
+•⁠  ⁠OpponentBeta drew 2 cards and played them to the Bench.
+   • Abra, Abra
+•⁠  ⁠OpponentBeta shuffled their deck.
+OpponentBeta played Buddy-Buddy Poffin.
+•⁠  ⁠OpponentBeta drew 2 cards and played them to the Bench.
+   • Dunsparce, Dunsparce
+•⁠  ⁠OpponentBeta shuffled their deck.
+OpponentBeta attached Telepathic Psychic Energy to Abra on the Bench.
+Telepathic Psychic Energy was activated.
+•⁠  ⁠OpponentBeta drew Abra and played it to the Bench.
+•⁠  ⁠OpponentBeta shuffled their deck.
+OpponentBeta ended their turn.
+
+PlayerBeta's Turn
+PlayerBeta drew Lillie's Pearl.
+PlayerBeta's Mega Kangaskhan ex used Run Errand.
+•⁠  ⁠PlayerBeta drew 2 cards.
+   • Area Zero Underdepths, Boss's Orders
+PlayerBeta played Meowth ex to the Bench.
+PlayerBeta's Meowth ex used Last-Ditch Catch.
+•⁠  ⁠PlayerBeta drew Crispin.
+•⁠  ⁠PlayerBeta shuffled their deck.
+PlayerBeta played Crispin.
+•⁠  ⁠PlayerBeta drew Basic Grass Energy.
+•⁠  ⁠PlayerBeta attached Basic Lightning Energy to Mega Kangaskhan ex in the Active Spot.
+•⁠  ⁠PlayerBeta shuffled their deck.
+PlayerBeta's Teal Mask Ogerpon ex used Teal Dance.
+•⁠  ⁠PlayerBeta attached Basic Grass Energy to Teal Mask Ogerpon ex on the Bench.
+•⁠  ⁠PlayerBeta drew Boss's Orders.
+PlayerBeta played Energy Switch.
+•⁠  ⁠PlayerBeta attached Basic Grass Energy to Mega Kangaskhan ex in the Active Spot.
+PlayerBeta's Mega Kangaskhan ex used Rapid-Fire Combo on OpponentBeta’s Fezandipiti ex for 200 damage.
+•⁠  ⁠Damage breakdown:
+   • Base damage: 200 damage
+   • 0 heads: 0 damage
+   • Total damage: 200 damage
+
+•⁠  ⁠PlayerBeta flipped a coin and it landed on tails.
+
+OpponentBeta's Turn
+OpponentBeta drew a card.
+OpponentBeta played Poké Pad.
+•⁠  ⁠OpponentBeta drew Dudunsparce.
+•⁠  ⁠OpponentBeta shuffled their deck.
+OpponentBeta evolved Dunsparce to Dudunsparce on the Bench.
+OpponentBeta evolved Abra to Kadabra on the Bench.
+OpponentBeta's Kadabra used Psychic Draw.
+•⁠  ⁠OpponentBeta drew 2 cards.
+OpponentBeta played Dudunsparce.
+•⁠  ⁠OpponentBeta drew 3 cards.
+•⁠  ⁠OpponentBeta shuffled 2 cards into their deck.
+   • Dudunsparce, Dunsparce
+OpponentBeta evolved Dunsparce to Dudunsparce on the Bench.
+OpponentBeta played Dudunsparce.
+•⁠  ⁠OpponentBeta drew 3 cards.
+•⁠  ⁠OpponentBeta shuffled 2 cards into their deck.
+   • Dudunsparce, Dunsparce
+OpponentBeta played Poké Pad.
+•⁠  ⁠OpponentBeta drew Kadabra.
+•⁠  ⁠OpponentBeta shuffled their deck.
+OpponentBeta evolved Abra to Kadabra on the Bench.
+OpponentBeta's Kadabra used Psychic Draw.
+•⁠  ⁠OpponentBeta drew 2 cards.
+OpponentBeta played Dawn.
+•⁠  ⁠OpponentBeta drew 3 cards.
+   • Dunsparce, Dudunsparce, Alakazam
+•⁠  ⁠OpponentBeta shuffled their deck.
+OpponentBeta played Dunsparce to the Bench.
+OpponentBeta played Poké Pad.
+•⁠  ⁠OpponentBeta drew Abra.
+•⁠  ⁠OpponentBeta shuffled their deck.
+OpponentBeta played Abra to the Bench.
+OpponentBeta attached Enriching Energy to Dunsparce on the Bench.
+Enriching Energy was activated.
+•⁠  ⁠OpponentBeta drew 4 cards.
+OpponentBeta ended their turn.
+
+PlayerBeta's Turn
+PlayerBeta drew Crispin.
+PlayerBeta's Mega Kangaskhan ex used Run Errand.
+•⁠  ⁠PlayerBeta drew 2 cards.
+   • Night Stretcher, Basic Grass Energy
+PlayerBeta's Teal Mask Ogerpon ex used Teal Dance.
+•⁠  ⁠PlayerBeta attached Basic Grass Energy to Teal Mask Ogerpon ex on the Bench.
+•⁠  ⁠PlayerBeta drew Basic Grass Energy.
+PlayerBeta played Cyrano.
+•⁠  ⁠PlayerBeta drew 3 cards.
+   • Talonflame ex, Fezandipiti ex, Lillie's Clefairy ex
+•⁠  ⁠PlayerBeta shuffled their deck.
+PlayerBeta played Fezandipiti ex to the Bench.
+PlayerBeta played Talonflame ex to the Bench.
+PlayerBeta attached Basic Grass Energy to Talonflame ex on the Bench.
+PlayerBeta played Area Zero Underdepths to the Stadium spot.
+PlayerBeta played Lillie's Clefairy ex to the Bench.
+PlayerBeta attached Lillie's Pearl to Lillie's Clefairy ex on the Bench.
+PlayerBeta's Mega Kangaskhan ex used Rapid-Fire Combo on OpponentBeta’s Fezandipiti ex for 300 damage.
+•⁠  ⁠Damage breakdown:
+   • Base damage: 200 damage
+   • 2 heads: 100 damage
+   • Total damage: 300 damage
+
+•⁠  ⁠PlayerBeta flipped 3 coins, and 2 landed on heads.
+OpponentBeta's Fezandipiti ex was Knocked Out!
+PlayerBeta took 2 Prize cards.
+Ultra Ball was added to PlayerBeta's hand.
+Cyrano was added to PlayerBeta's hand.
+OpponentBeta's Dunsparce is now in the Active Spot.
+
+OpponentBeta's Turn
+OpponentBeta drew a card.
+OpponentBeta evolved Dunsparce to Dudunsparce in the Active Spot.
+OpponentBeta played Dudunsparce.
+•⁠  ⁠OpponentBeta drew 3 cards.
+•⁠  ⁠OpponentBeta shuffled 3 cards into their deck.
+   • Dudunsparce, Enriching Energy, Dunsparce
+OpponentBeta's Kadabra is now in the Active Spot.
+OpponentBeta evolved Kadabra to Alakazam in the Active Spot.
+OpponentBeta's Alakazam used Psychic Draw.
+•⁠  ⁠OpponentBeta drew 3 cards.
+OpponentBeta played Lillie's Clefairy ex to the Bench.
+OpponentBeta attached Basic Psychic Energy to Alakazam in the Active Spot.
+OpponentBeta attached Lillie's Pearl to Lillie's Clefairy ex on the Bench.
+OpponentBeta played Dunsparce to the Bench.
+OpponentBeta played Poké Pad.
+•⁠  ⁠OpponentBeta drew Kadabra.
+•⁠  ⁠OpponentBeta shuffled their deck.
+OpponentBeta evolved Abra to Kadabra on the Bench.
+OpponentBeta's Kadabra used Psychic Draw.
+•⁠  ⁠OpponentBeta drew 2 cards.
+OpponentBeta played Battle Cage to the Stadium spot.
+•⁠  ⁠PlayerBeta discarded Area Zero Underdepths.
+OpponentBeta played a card.
+•⁠  ⁠PlayerBeta discarded Meowth ex.
+OpponentBeta played Boss's Orders.
+•⁠  ⁠PlayerBeta's Talonflame ex was switched with PlayerBeta's Mega Kangaskhan ex to become the Active Pokémon.
+PlayerBeta's Talonflame ex is now in the Active Spot.
+OpponentBeta's Alakazam used Powerful Hand.
+•⁠  ⁠OpponentBeta put 28 damage counters on OpponentBeta's Talonflame ex.
+PlayerBeta's Talonflame ex was Knocked Out!
+Basic Grass Energy was discarded from PlayerBeta's Talonflame ex.
+OpponentBeta took 2 Prize cards.
+A card was added to OpponentBeta's hand.
+A card was added to OpponentBeta's hand.
+PlayerBeta's Mega Kangaskhan ex is now in the Active Spot.
+
+PlayerBeta's Turn
+PlayerBeta drew Chien-Pao.
+PlayerBeta played Area Zero Underdepths to the Stadium spot.
+•⁠  ⁠OpponentBeta discarded Battle Cage.
+PlayerBeta's Fezandipiti ex used Flip the Script.
+•⁠  ⁠PlayerBeta drew 3 cards.
+   • Basic Grass Energy, Basic Fighting Energy, Basic Psychic Energy
+PlayerBeta's Teal Mask Ogerpon ex used Teal Dance.
+•⁠  ⁠PlayerBeta attached Basic Grass Energy to Teal Mask Ogerpon ex on the Bench.
+•⁠  ⁠PlayerBeta drew Area Zero Underdepths.
+PlayerBeta's Mega Kangaskhan ex used Run Errand.
+•⁠  ⁠PlayerBeta drew 2 cards.
+   • Energy Switch, Basic Grass Energy
+PlayerBeta played Ultra Ball.
+•⁠  ⁠PlayerBeta discarded 2 cards.
+   • Cyrano, Basic Fighting Energy
+•⁠  ⁠PlayerBeta drew Lillie's Clefairy ex.
+•⁠  ⁠PlayerBeta shuffled their deck.
+PlayerBeta attached Basic Psychic Energy to Lillie's Clefairy ex on the Bench.
+PlayerBeta played Energy Switch.
+•⁠  ⁠PlayerBeta attached Basic Grass Energy to Lillie's Clefairy ex on the Bench.
+PlayerBeta retreated Mega Kangaskhan ex to the Bench.
+PlayerBeta's Lillie's Clefairy ex is now in the Active Spot.
+PlayerBeta played Night Stretcher.
+•⁠  ⁠PlayerBeta moved PlayerBeta's Talonflame ex to their hand.
+PlayerBeta played Talonflame ex to the Bench.
+PlayerBeta played Crispin.
+•⁠  ⁠PlayerBeta drew Basic Grass Energy.
+•⁠  ⁠PlayerBeta attached Basic Fighting Energy to Talonflame ex on the Bench.
+•⁠  ⁠PlayerBeta shuffled their deck.
+PlayerBeta's Lillie's Clefairy ex used Full Moon Rondo on OpponentBeta’s Alakazam for 220 damage.
+•⁠  ⁠Damage breakdown:
+   • Base damage: 20 damage
+   • 10 Benched Pokémon: 200 damage
+   • Total damage: 220 damage
+
+OpponentBeta's Alakazam was Knocked Out!
+•⁠  ⁠3 cards were discarded from OpponentBeta's Alakazam.
+   • Basic Psychic Energy, Kadabra, Abra
+PlayerBeta took a Prize card.
+Iron Leaves ex was added to PlayerBeta's hand.
+OpponentBeta's Kadabra is now in the Active Spot.
+
+OpponentBeta's Turn
+OpponentBeta drew a card.
+OpponentBeta attached Mist Energy to Lillie's Clefairy ex on the Bench.
+OpponentBeta played Wondrous Patch.
+•⁠  ⁠OpponentBeta attached Basic Psychic Energy to Lillie's Clefairy ex on the Bench.
+OpponentBeta evolved Kadabra to Alakazam in the Active Spot.
+OpponentBeta's Alakazam used Psychic Draw.
+•⁠  ⁠OpponentBeta drew 3 cards.
+OpponentBeta evolved Kadabra to Alakazam on the Bench.
+OpponentBeta's Alakazam used Psychic Draw.
+•⁠  ⁠OpponentBeta drew 3 cards.
+OpponentBeta played Buddy-Buddy Poffin.
+•⁠  ⁠OpponentBeta shuffled their deck.
+OpponentBeta played Buddy-Buddy Poffin.
+•⁠  ⁠OpponentBeta shuffled their deck.
+OpponentBeta played Hilda.
+•⁠  ⁠OpponentBeta drew 2 cards.
+   • Dudunsparce, Enriching Energy
+•⁠  ⁠OpponentBeta shuffled their deck.
+OpponentBeta evolved Dunsparce to Dudunsparce on the Bench.
+OpponentBeta played Genesect to the Bench.
+OpponentBeta attached Lillie's Pearl to Genesect on the Bench.
+OpponentBeta's Alakazam used Powerful Hand.
+•⁠  ⁠OpponentBeta put 30 damage counters on OpponentBeta's Lillie's Clefairy ex.
+PlayerBeta's Lillie's Clefairy ex was Knocked Out!
+•⁠  ⁠3 cards were discarded from PlayerBeta's Lillie's Clefairy ex.
+   • Basic Psychic Energy, Basic Grass Energy, Lillie's Pearl
+OpponentBeta took 2 Prize cards.
+A card was added to OpponentBeta's hand.
+A card was added to OpponentBeta's hand.
+PlayerBeta's Mega Kangaskhan ex is now in the Active Spot.
+
+PlayerBeta's Turn
+PlayerBeta drew Unfair Stamp.
+PlayerBeta's Teal Mask Ogerpon ex used Teal Dance.
+•⁠  ⁠PlayerBeta attached Basic Grass Energy to Teal Mask Ogerpon ex on the Bench.
+•⁠  ⁠PlayerBeta drew Wellspring Mask Ogerpon ex.
+PlayerBeta's Fezandipiti ex used Flip the Script.
+•⁠  ⁠PlayerBeta drew 3 cards.
+   • Night Stretcher, Judge, Basic Lightning Energy
+PlayerBeta attached Basic Lightning Energy to Talonflame ex on the Bench.
+PlayerBeta played Judge.
+•⁠  ⁠PlayerBeta shuffled 10 cards into their deck.
+   • Boss's Orders, Boss's Orders, Chien-Pao, Area Zero Underdepths, Basic Grass Energy, Lillie's Clefairy ex, Iron Leaves ex, Unfair Stamp, Wellspring Mask Ogerpon ex, Night Stretcher
+•⁠  ⁠OpponentBeta shuffled 17 cards into their deck.
+•⁠  ⁠PlayerBeta drew 4 cards.
+   • Raging Bolt ex, Ultra Ball, Teal Mask Ogerpon ex, Meowth ex
+•⁠  ⁠OpponentBeta drew 4 cards.
+PlayerBeta's Mega Kangaskhan ex used Run Errand.
+•⁠  ⁠PlayerBeta drew 2 cards.
+   • Energy Switch, Latias ex
+PlayerBeta's Mega Kangaskhan ex used Rapid-Fire Combo on OpponentBeta’s Alakazam for 200 damage.
+•⁠  ⁠Damage breakdown:
+   • Base damage: 200 damage
+   • 0 heads: 0 damage
+   • Total damage: 200 damage
+
+•⁠  ⁠PlayerBeta flipped a coin and it landed on tails.
+OpponentBeta's Alakazam was Knocked Out!
+•⁠  ⁠3 cards were discarded from OpponentBeta's Alakazam.
+   • Telepathic Psychic Energy, Kadabra, Abra
+PlayerBeta took a Prize card.
+Passimian was added to PlayerBeta's hand.
+OpponentBeta's Dudunsparce is now in the Active Spot.
+
+OpponentBeta's Turn
+OpponentBeta drew a card.
+OpponentBeta evolved Abra to Kadabra on the Bench.
+OpponentBeta's Kadabra used Psychic Draw.
+•⁠  ⁠OpponentBeta drew 2 cards.
+OpponentBeta attached Basic Psychic Energy to Alakazam on the Bench.
+OpponentBeta played Dudunsparce.
+•⁠  ⁠OpponentBeta drew 3 cards.
+•⁠  ⁠OpponentBeta shuffled 2 cards into their deck.
+   • Dudunsparce, Dunsparce
+OpponentBeta's Alakazam is now in the Active Spot.
+OpponentBeta played Dawn.
+•⁠  ⁠OpponentBeta drew 2 cards.
+   • Dunsparce, Dudunsparce
+•⁠  ⁠OpponentBeta shuffled their deck.
+OpponentBeta played Dunsparce to the Bench.
+OpponentBeta's Alakazam used Powerful Hand.
+•⁠  ⁠OpponentBeta put 16 damage counters on OpponentBeta's Mega Kangaskhan ex.
+
+PlayerBeta's Turn
+PlayerBeta drew Meowth ex.
+PlayerBeta's Mega Kangaskhan ex used Run Errand.
+•⁠  ⁠PlayerBeta drew 2 cards.
+   • Mega Kangaskhan ex, Basic Grass Energy
+PlayerBeta played Passimian to the Bench.
+PlayerBeta attached Basic Grass Energy to Passimian on the Bench.
+PlayerBeta played Energy Switch.
+•⁠  ⁠PlayerBeta attached Basic Fighting Energy to Passimian on the Bench.
+PlayerBeta played Ultra Ball.
+•⁠  ⁠PlayerBeta discarded 2 cards.
+   • Mega Kangaskhan ex, Raging Bolt ex
+•⁠  ⁠PlayerBeta drew Wellspring Mask Ogerpon ex.
+•⁠  ⁠PlayerBeta shuffled their deck.
+PlayerBeta played Meowth ex to the Bench.
+PlayerBeta's Meowth ex used Last-Ditch Catch.
+•⁠  ⁠PlayerBeta drew Boss's Orders.
+•⁠  ⁠PlayerBeta shuffled their deck.
+PlayerBeta played Boss's Orders.
+•⁠  ⁠OpponentBeta's Genesect was switched with OpponentBeta's Alakazam to become the Active Pokémon.
+OpponentBeta's Genesect is now in the Active Spot.
+PlayerBeta retreated Mega Kangaskhan ex to the Bench.
+PlayerBeta's Passimian is now in the Active Spot.
+PlayerBeta's Passimian used Coordinated Throwing on OpponentBeta’s Genesect for 120 damage.
+•⁠  ⁠Damage breakdown:
+   • 6 Pokémon: 120 damage
+
+OpponentBeta's Genesect was Knocked Out!
+Lillie's Pearl was discarded from OpponentBeta's Genesect.
+PlayerBeta took a Prize card.
+Basic Psychic Energy was added to PlayerBeta's hand.
+OpponentBeta's Alakazam is now in the Active Spot.
+
+OpponentBeta's Turn
+OpponentBeta drew a card.
+OpponentBeta evolved Dunsparce to Dudunsparce on the Bench.
+OpponentBeta attached Enriching Energy to Dudunsparce on the Bench.
+Enriching Energy was activated.
+•⁠  ⁠OpponentBeta drew 4 cards.
+OpponentBeta played Dudunsparce.
+•⁠  ⁠OpponentBeta drew 3 cards.
+•⁠  ⁠OpponentBeta shuffled 3 cards into their deck.
+   • Dudunsparce, Enriching Energy, Dunsparce
+OpponentBeta played Dawn.
+•⁠  ⁠OpponentBeta shuffled their deck.
+Opponent conceded. PlayerBeta wins

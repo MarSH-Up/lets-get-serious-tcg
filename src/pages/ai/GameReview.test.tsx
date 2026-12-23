@@ -35,6 +35,14 @@ vi.mock('@/ai/client/authToken', async importOriginal => ({
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
+// Review starting is paused in the app; these tests keep covering it with the flag off.
+const features = vi.hoisted(() => ({ paused: false }))
+vi.mock('@/constants/features', () => ({
+  get AI_REVIEW_PAUSED() {
+    return features.paused
+  },
+}))
+
 let desktop = false
 beforeAll(() => {
   if (globalThis.crypto?.subtle === undefined) vi.stubGlobal('crypto', webcrypto)
@@ -246,6 +254,7 @@ function renderScreen(options: { status?: AiStatus | null; h?: Harness; fetchImp
 }
 
 beforeEach(async () => {
+  features.paused = false
   desktop = false
   cloud.signedIn = true
   localStorage.clear()
@@ -1019,5 +1028,62 @@ describe('GameReview layout', () => {
     await waitFor(() => expect(screen.queryByText('Loading the game')).toBeNull())
     expect(wide.container.textContent?.replace(/\s+/g, ' ')).toBe(mobileText?.replace(/\s+/g, ' '))
     expect(wide.container.querySelector('.grid-cols-\\[minmax\\(0\\,2fr\\)_minmax\\(0\\,3fr\\)\\]')).not.toBeNull()
+  })
+})
+
+describe('GameReview while AI review is paused', () => {
+  beforeEach(() => {
+    features.paused = true
+  })
+
+  it('while paused, a game without a review shows "AI review is paused" and never asks for consent or status', async () => {
+    const fetchImpl = vi.fn(statusFetch(READY))
+    const { h } = renderScreen({ fetchImpl })
+    expect(await screen.findByText('AI review is paused.')).toBeTruthy()
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(h.post).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('button', { name: /turn on ai review/i })).toBeNull()
+    expect(screen.queryByText('What will be sent')).toBeNull()
+  })
+
+  it('while paused, a game without a log or a review does not send the player to import one', async () => {
+    await db.matchLogs.put(game({ gameLog: undefined }))
+    renderScreen()
+    expect(await screen.findByText('AI review is paused.')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /import game log/i })).toBeNull()
+  })
+
+  it('while paused, a stored review still renders with its findings and feedback', async () => {
+    const input = await currentInput()
+    const event = input.events.find(item => item.certainty === 'observed' && plainText(item.text))!
+    const output = makeOutput({ findings: [{ ...makeOutput().findings[0], evidence: [{ kind: 'log_event', ref: event.id, quote: null }] }] })
+    const id = await seedReview({ output })
+    const fetchImpl = vi.fn(statusFetch(READY))
+    renderScreen({ fetchImpl })
+    expect(await screen.findByText('Decided by play')).toBeTruthy()
+    expect(screen.getByText('A short review of the game.')).toBeTruthy()
+    expect(screen.getByText('Minor claim')).toBeTruthy()
+    expect(screen.getByText('The opponent hand is hidden')).toBeTruthy()
+    // The evidence still resolves to the event's own text, read on this device.
+    expect(await screen.findByText(`Turn ${event.turn} · ${event.text}`)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Agree' }))
+    await waitFor(async () => expect((await db.aiReviews.get(id))?.feedback.f1?.verdict).toBe('agree'))
+    expect(screen.getByRole('button', { name: 'Delete review' })).toBeTruthy()
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('while paused, there is no Run again or Review with AI button', async () => {
+    giveConsent(NOW.toISOString())
+    // A stale review is the case that offers another paid run when the feature is on.
+    await seedReview({ contentHash: 'older-content' })
+    const fetchImpl = vi.fn(statusFetch(READY))
+    renderScreen({ fetchImpl })
+    expect(await screen.findByText('This game changed after the review')).toBeTruthy()
+    expect(screen.getByText('AI review is paused.')).toBeTruthy()
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(screen.queryByRole('button', { name: /run again|review again|review with ai|review this game|try again|check again/i })).toBeNull()
+    expect(fetchImpl).not.toHaveBeenCalled()
   })
 })

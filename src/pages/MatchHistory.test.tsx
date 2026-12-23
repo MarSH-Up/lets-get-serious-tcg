@@ -8,6 +8,15 @@ import MatchHistory from './MatchHistory'
 import type { MatchLog, SeriesRow, Session, TestingPlan } from '../types'
 import { UndoConflictError, undo as repoUndo, type Mutation } from '../db/seriesRepo'
 import { db } from '../db/database'
+import { sampleReview } from '../ai/reviews/__fixtures__/review'
+
+// Review starting is paused in the app; the flag is off here unless a test turns it on.
+const features = vi.hoisted(() => ({ paused: false }))
+vi.mock('@/constants/features', () => ({
+  get AI_REVIEW_PAUSED() {
+    return features.paused
+  },
+}))
 
 const mutation = {
   before: { seriesId: 'bo3', row: null, games: [{ id: 'g1' }, { id: 'g2' }, { id: 'g3' }] },
@@ -622,4 +631,72 @@ describe('History review entry points', () => {
     expect(screen.getByText('G1')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Review with AI' })).toBeNull()
   })
+})
+
+describe('History while AI review is paused', () => {
+  const LOG = 'Turn # 1 - player-01\'s Turn'
+
+  function ReviewTarget() {
+    const { id } = useParams<{ id: string }>()
+    return <p>{`review of ${id}`}</p>
+  }
+
+  async function renderWithRoutes() {
+    render(
+      <MemoryRouter initialEntries={['/history']}>
+        <Routes>
+          <Route path="/history" element={<MatchHistory />} />
+          <Route path="/history/:id/review" element={<ReviewTarget />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.queryByLabelText('Loading history')).toBeNull())
+  }
+
+  beforeEach(async () => {
+    n = 0
+    features.paused = true
+    await db.aiReviews.clear()
+    seeded = [
+      game({ id: 'solo', seriesId: 'bo1', bestOf: 1, gameNumber: undefined, opponentDeck: 'Charizard ex', gameLog: LOG }),
+      game({ id: 'g1', seriesId: 'bo3', gameNumber: 1, result: 'win', gameLog: LOG }),
+      game({ id: 'g2', seriesId: 'bo3', gameNumber: 2, result: 'loss' }),
+    ]
+  })
+  afterEach(async () => {
+    features.paused = false
+    desktop = true
+    await db.aiReviews.clear()
+  })
+
+  it('while AI review is paused, a game with a log and no stored review offers no Review action', async () => {
+    await renderWithRoutes()
+    fireEvent.click(screen.getByText('Gardevoir ex'))
+    expect(screen.getByText('G1')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /review/i })).toBeNull()
+  })
+
+  it.each([['desktop', true], ['mobile', false]])(
+    'while paused, a game with a stored review offers View review and navigates to it (%s)',
+    async (_layout, isDesktop) => {
+      desktop = isDesktop
+      // g2 has no log any more: the stored review is what counts.
+      await db.aiReviews.bulkAdd([
+        sampleReview({ id: 'r-solo', gameId: 'solo' }),
+        sampleReview({ id: 'r-g2', gameId: 'g2', inputHash: 'hash-g2' }),
+      ])
+      await renderWithRoutes()
+      fireEvent.click(await screen.findByRole('button', { name: 'View review' }))
+      expect(await screen.findByText('review of solo')).toBeTruthy()
+      cleanup()
+
+      await renderWithRoutes()
+      fireEvent.click(screen.getByText('Gardevoir ex'))
+      // The BO1 and G2 only: G1 has a log but no stored review.
+      await waitFor(() => expect(screen.getAllByRole('button', { name: 'View review' })).toHaveLength(2))
+      expect(screen.queryByRole('button', { name: 'Review with AI' })).toBeNull()
+      fireEvent.click(within(screen.getByText('G2').closest('div') as HTMLElement).getByRole('button', { name: 'View review' }))
+      expect(await screen.findByText('review of g2')).toBeTruthy()
+    },
+  )
 })
